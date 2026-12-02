@@ -58,6 +58,9 @@ const (
 	SegmentSplitEven = "even"
 	// SegmentSplitPercent gives each target its percentage; the percentages sum to exactly 100.
 	SegmentSplitPercent = "percent"
+	// SegmentSplitMetric spreads each day's pool by a business metric's shares of that day. A
+	// segment reads it once the console has set it; an update does not take it yet.
+	SegmentSplitMetric = "metric"
 )
 
 // SegmentSplit is how a shared segment's pool is spread. Per currency the shares sum to the pool

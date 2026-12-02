@@ -22,15 +22,17 @@ const swapsTheKey = "swaps COSTFLUENT_API_KEY with t.Setenv"
 // resource.ParallelTest, with the reason it cannot run beside the others. Go finishes every serial
 // top-level test before it releases the parallel ones, so the two kinds never overlap.
 var serialAcceptanceTests = map[string]string{
-	"TestAccApp_email":                                 swapsTheKey,
-	"TestAccApp_webhookGeneratedSecret":                swapsTheKey,
-	"TestAccApp_webhookNullSecretKeepsTheGeneratedOne": swapsTheKey,
-	"TestAccApp_webhookSecretRemoved":                  swapsTheKey,
-	"TestAccTeam_withWorkspaceAccess":                  swapsTheKey,
-	"TestAccTeamMember_lookedUpByEmail":                swapsTheKey,
-	"TestAccAnomalies_readTheSeededAnomalies":          swapsTheKey,
-	"TestAccCommitments_readTheSeededCommitments":      swapsTheKey,
-	"TestAccSavingsItems_readTheSeededFindings":        swapsTheKey,
+	"TestAccApp_email":                                            swapsTheKey,
+	"TestAccApp_webhookGeneratedSecret":                           swapsTheKey,
+	"TestAccApp_webhookNullSecretKeepsTheGeneratedOne":            swapsTheKey,
+	"TestAccApp_webhookSecretRemoved":                             swapsTheKey,
+	"TestAccTeam_descriptionAndVisibility":                        swapsTheKey,
+	"TestAccTeam_withWorkspaceAccess":                             swapsTheKey,
+	"TestAccTeam_accessKeptUnderATokenThatCannotViewItsWorkspace": swapsTheKey,
+	"TestAccTeamMember_lookedUpByEmail":                           swapsTheKey,
+	"TestAccAnomalies_readTheSeededAnomalies":                     swapsTheKey,
+	"TestAccCommitments_readTheSeededCommitments":                 swapsTheKey,
+	"TestAccSavingsItems_readTheSeededFindings":                   swapsTheKey,
 }
 
 const resourcePackagePath = "github.com/hashicorp/terraform-plugin-testing/helper/resource"

@@ -158,7 +158,7 @@ resource "costfluent_cost_report" "checkout_team" {
 
 Required:
 
-- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup. Cluster and Namespace group Kubernetes cost by the cluster and namespace it was allocated to.
+- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily. Cluster and Namespace group Kubernetes cost by the cluster and namespace it was allocated to.
 
 Optional:
 

@@ -127,3 +127,22 @@ func TestProviderAutomaticSyncingDefaultsToOn(t *testing.T) {
 		t.Fatal("enable_automatic_syncing defaults to false, want true")
 	}
 }
+
+// An apply that omits hourly_cost keeps the server's default, off, without planning a change on
+// every run.
+func TestProviderHourlyCostDefaultsToOff(t *testing.T) {
+	t.Parallel()
+	var resp resource.SchemaResponse
+	(&ProviderResource{}).Schema(context.Background(), resource.SchemaRequest{}, &resp)
+
+	attribute := resp.Schema.Attributes["hourly_cost"].(schema.BoolAttribute)
+	if !attribute.Optional || !attribute.Computed {
+		t.Fatalf("hourly_cost optional %v computed %v, want both", attribute.Optional, attribute.Computed)
+	}
+	var value defaults.BoolResponse
+	attribute.Default.DefaultBool(context.Background(), defaults.BoolRequest{}, &value)
+
+	if value.PlanValue.ValueBool() {
+		t.Fatal("hourly_cost defaults to true, want false")
+	}
+}

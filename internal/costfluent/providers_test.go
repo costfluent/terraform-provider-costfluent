@@ -24,6 +24,19 @@ func TestProviderDecodes(t *testing.T) {
 	}
 }
 
+func TestProviderDecodesTheSampleMarker(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"id":"prv_1","type":"custom","key":"custom","displayName":"Sample data","status":"active",
+		"syncFrequencyMinutes":360,"enableAutomaticSyncing":true,"isSample":true,"createdAt":"2026-09-01T00:00:00Z"}`})
+
+	p, err := c.GetProvider(context.Background(), "prv_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.IsSample {
+		t.Fatalf("decoded %+v, want the sample connection marked", p)
+	}
+}
+
 func TestProviderDecodesAutomaticSyncingOff(t *testing.T) {
 	c, _ := testClient(t, stub{200, `{"id":"prv_1","type":"cloud","key":"aws","displayName":"AWS prod","status":"active",
 		"syncFrequencyMinutes":10080,"enableAutomaticSyncing":false,"createdAt":"2026-09-01T00:00:00Z"}`})
@@ -222,4 +235,36 @@ func matching[T ~string](values []T, want []string) int {
 		}
 	}
 	return n
+}
+
+func TestProviderDecodesHourlyCost(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"id":"prv_1","type":"cloud","key":"gcp","displayName":"GCP","status":"active",
+		"syncFrequencyMinutes":360,"enableAutomaticSyncing":true,"hourlyCost":true,"createdAt":"2026-09-01T00:00:00Z"}`})
+
+	p, err := c.GetProvider(context.Background(), "prv_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !p.HourlyCost {
+		t.Fatalf("decoded %+v, want hourly cost on", p)
+	}
+}
+
+func TestUpdateProviderSendsHourlyCostOnlyWhenSet(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		c, got := testClient(t, stub{200, providerJSON})
+
+		if _, err := c.UpdateProvider(context.Background(), "prv_1", &UpdateProviderInput{HourlyCost: &on}); err != nil {
+			t.Fatal(err)
+		}
+		wantBody(t, (*got)[0], "hourlyCost", on)
+	}
+
+	c, got := testClient(t, stub{200, providerJSON})
+	if _, err := c.UpdateProvider(context.Background(), "prv_1", &UpdateProviderInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := (*got)[0].Body["hourlyCost"]; sent {
+		t.Error("an unset HourlyCost was sent, which would change the stored choice")
+	}
 }

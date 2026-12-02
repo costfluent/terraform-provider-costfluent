@@ -28,6 +28,8 @@ type CostReport struct {
 	// Filter is the cost filter as its JSON document, the same one the app puts in its URL.
 	// Nil means the report asks for no filter.
 	Filter *string `json:"filter,omitempty"`
+	// SavedFilterID is the saved filter the report is read through on top of Filter; nil for none.
+	SavedFilterID *string `json:"savedFilterId,omitempty"`
 
 	// GroupBy is the slots the report breaks its window down by, outermost first; empty for one
 	// total.
@@ -36,8 +38,9 @@ type CostReport struct {
 	Settings  CostReportSettings `json:"settings"`
 	CreatedAt *time.Time         `json:"createdAt,omitempty"`
 	UpdatedAt *time.Time         `json:"updatedAt,omitempty"`
-	// IsDefault marks the workspace's default report: the unfiltered report every workspace is
-	// created with, listed first, which cannot be deleted. The Public API only reads it.
+	// IsDefault marks the workspace's default report, All costs: the unfiltered report every
+	// workspace is created with, listed first, which cannot be deleted and keeps its title, filter
+	// and folder. The Public API only reads it.
 	IsDefault bool `json:"isDefault"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
@@ -62,6 +65,8 @@ func CostGroupDimensions() []string {
 		"ServiceSubcategory", "UsageUnit", "ChargeClass", "Tagged", "ResourceId", "CommitmentStatus",
 		"CommitmentType", "PricingCategory", "Sku", "CommitmentId", "Operation", "ChargeDescription",
 		"ResourceType", "ProductFamily", "SkuId", "InvoiceId", "InvoiceIssuer", "BillingPeriod", "ResourceGroup",
+		"AvailabilityZone", "ChargeFrequency", "Marketplace", "RegionCountry", "Workload", "NodePool",
+		"MachineType", "MachineFamily",
 	}
 }
 
@@ -268,6 +273,14 @@ type CostReportData struct {
 	// earliest of theirs, when the API knows it. A later day may still change.
 	DataThrough *string `json:"dataThrough,omitempty"`
 
+	// SettledThrough is the last day whose cost has settled, as on CostDataMeta. A bin after it is
+	// still arriving and can still change.
+	SettledThrough *string `json:"settledThrough,omitempty"`
+
+	// IncludesSampleData is true when the report reads the sample connection a new organization
+	// starts with, so part or all of its cost is synthetic sample data.
+	IncludesSampleData bool `json:"includesSampleData"`
+
 	// UnitCost is the report's business metric in its unit cost calculation, when it names one.
 	UnitCost *CostReportUnitCost `json:"unitCost,omitempty"`
 
@@ -286,6 +299,11 @@ type CostReportData struct {
 	// ClusterNames names each cluster id the series and breakdown key by its connection's display
 	// name, for a report grouped by cluster; nil when none has one.
 	ClusterNames map[string]string `json:"clusterNames,omitempty"`
+
+	// ConnectionsWithoutHours, for a preview binned by hour, lists the provider ids of the report's
+	// connections with no hourly cost in the window, whose cost is missing from every hour rather
+	// than zero; empty for every other bin.
+	ConnectionsWithoutHours []string `json:"connectionsWithoutHours,omitempty"`
 }
 
 // CostReportForecast is a report's forecast, period by period, from the first day whose cost is
@@ -311,16 +329,19 @@ type CostReportForecastPoint struct {
 // UnitCostGrossMargin, and nil for every other calculation and measure; it is also nil when the
 // costs mix currencies, and then neither of those two has a value in any period. Average is the
 // window's figure over the periods that have one: the ratio of the totals per unit, the margin of
-// the totals for a gross margin, and nil for UnitCostMetricValue.
+// the totals for a gross margin, and nil for UnitCostMetricValue. MetricChangePercent is the
+// metric's change over the days the summary's ChangePercent compares, each period rolled up as the
+// metric says; nil when the report does not compare or those earlier days hold no or a zero amount.
 type CostReportUnitCost struct {
-	MetricID    string                    `json:"metricId"`
-	Name        string                    `json:"name"`
-	Unit        string                    `json:"unit"`
-	Calculation string                    `json:"calculation"`
-	Scale       int                       `json:"scale"`
-	Currency    *string                   `json:"currency,omitempty"`
-	Average     *Decimal                  `json:"average,omitempty"`
-	Series      []CostReportUnitCostPoint `json:"series"`
+	MetricID            string                    `json:"metricId"`
+	Name                string                    `json:"name"`
+	Unit                string                    `json:"unit"`
+	Calculation         string                    `json:"calculation"`
+	Scale               int                       `json:"scale"`
+	Currency            *string                   `json:"currency,omitempty"`
+	Average             *Decimal                  `json:"average,omitempty"`
+	MetricChangePercent *float64                  `json:"metricChangePercent,omitempty"`
+	Series              []CostReportUnitCostPoint `json:"series"`
 }
 
 // CostReportUnitCostPoint is one period's metric amount and calculated Value: the cost or usage per
@@ -364,7 +385,9 @@ type UnitQuantity struct {
 
 // CostReportPeriod is one period of the report's series, split by its groups.
 type CostReportPeriod struct {
-	Date   string            `json:"date,omitempty"`
+	Date string `json:"date,omitempty"`
+	// Hour is the UTC hour the period starts at, on Date, for a preview binned by hour; nil otherwise.
+	Hour   *time.Time        `json:"hour,omitempty"`
 	Groups []CostReportGroup `json:"groups"`
 }
 
@@ -418,12 +441,90 @@ type CostReportComparisonPoint struct {
 	Date         string  `json:"date,omitempty"`
 	PreviousDate string  `json:"previousDate,omitempty"`
 	Cost         Decimal `json:"cost"`
+	// Hour and PreviousHour are the UTC hours paired, for a preview binned by hour; nil otherwise.
+	Hour         *time.Time `json:"hour,omitempty"`
+	PreviousHour *time.Time `json:"previousHour,omitempty"`
 }
 
 // GetCostReportData returns the numbers a saved report shows, computed now.
 func (c *Client) GetCostReportData(ctx context.Context, workspaceID, reportID string) (*CostReportData, error) {
 	path := "/v1/cost-reports/" + url.PathEscape(reportID) + "/data"
 	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, path, workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var data CostReportData
+	if err := c.do(req, &data); err != nil {
+		return nil, err
+	}
+	return &data, nil
+}
+
+// CostReportSQLDialects are the engines GetCostReportSQL writes for.
+var CostReportSQLDialects = []string{"bigquery", "snowflake", "athena", "duckdb", "clickhouse"}
+
+// CostReportSQL is the SQL behind a saved report over the bucket export's FOCUS columns, reading
+// FROM focus_costs, the table to replace with the warehouse table over the export. SQL is nil when
+// the report uses a setting the export cannot express; Unsupported names each, with its reason.
+type CostReportSQL struct {
+	Dialect     string                 `json:"dialect"`
+	SQL         *string                `json:"sql"`
+	Unsupported []CostReportSQLRefusal `json:"unsupported"`
+}
+
+// CostReportSQLRefusal is one report setting the export cannot express, such as groupBy.segment.
+type CostReportSQLRefusal struct {
+	Setting string `json:"setting"`
+	Reason  string `json:"reason"`
+}
+
+// GetCostReportSQL returns the SQL behind a saved report in one engine's syntax (see
+// CostReportSQLDialects), for the window the report's data read resolves today.
+func (c *Client) GetCostReportSQL(ctx context.Context, workspaceID, reportID, dialect string) (*CostReportSQL, error) {
+	path := "/v1/cost-reports/" + url.PathEscape(reportID) + "/sql"
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, path, workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+	q := req.URL.Query()
+	q.Set("dialect", dialect)
+	req.URL.RawQuery = q.Encode()
+
+	var sql CostReportSQL
+	if err := c.do(req, &sql); err != nil {
+		return nil, err
+	}
+	return &sql, nil
+}
+
+// PreviewCostReportInput is a report definition to read without saving it: CreateCostReportInput's
+// fields but its title, folder and chart axis, read as there, so a preview worth keeping is saved by
+// a create with the same values. WorkspaceID falls back to the client's default workspace.
+type PreviewCostReportInput struct {
+	WorkspaceID  string                   `json:"workspaceId"`
+	ChartType    *string                  `json:"chartType,omitempty"`
+	DateBin      *string                  `json:"dateBin,omitempty"`
+	DateInterval *string                  `json:"dateInterval,omitempty"`
+	StartDate    *string                  `json:"startDate,omitempty"`
+	EndDate      *string                  `json:"endDate,omitempty"`
+	Filter       *string                  `json:"filter,omitempty"`
+	Settings     *CostReportSettingsInput `json:"settings,omitempty"`
+	GroupBy      []Grouping               `json:"groupBy,omitzero"`
+}
+
+// PreviewCostReport returns the numbers a report with this definition would show, computed now and
+// stored nowhere: what GetCostReportData answers for the report CreateCostReport saves from the same
+// fields, and a definition the create refuses is refused the same way. It needs viewCosts, and
+// viewCostReports too for a definition that charts a business metric. A preview is a POST without
+// an Idempotency-Key, so the client resends it after a rate limit only, never after a server error.
+func (c *Client) PreviewCostReport(ctx context.Context, input *PreviewCostReportInput) (*CostReportData, error) {
+	body := *input
+	var err error
+	if body.WorkspaceID, err = c.requireWorkspace(body.WorkspaceID); err != nil {
+		return nil, err
+	}
+	req, err := c.newRequest(ctx, http.MethodPost, "/v1/cost-reports/preview", &body)
 	if err != nil {
 		return nil, err
 	}
@@ -481,4 +582,114 @@ func (c *Client) DeleteCostReport(ctx context.Context, workspaceID, reportID str
 	}
 	applyOptions(req, opts)
 	return c.do(req, nil)
+}
+
+// CostReportMonthSnapshotSummary is one month a saved report recorded. On its workspace's record
+// day (Workspace.RecordDay) each saved report keeps a copy of the previous month; the live figures
+// keep following the providers' corrections and the record never changes.
+type CostReportMonthSnapshotSummary struct {
+	// Month is the month, yyyy-MM.
+	Month      string    `json:"month"`
+	RecordedAt time.Time `json:"recordedAt"`
+	// Total is nil when the report named no single currency for the month.
+	Total    *Decimal `json:"total,omitempty"`
+	Currency *string  `json:"currency,omitempty"`
+}
+
+// CostReportMonthSnapshot is one recorded month: what the report read on the record day, the
+// connections whose collector still re-reads it, and what has moved the live month since.
+type CostReportMonthSnapshot struct {
+	Month           string                       `json:"month"`
+	RecordedAt      time.Time                    `json:"recordedAt"`
+	Total           *Decimal                     `json:"total,omitempty"`
+	Currency        *string                      `json:"currency,omitempty"`
+	ConversionNotes []string                     `json:"conversionNotes"`
+	Rows            []CostReportMonthSnapshotRow `json:"rows"`
+	StillReread     []CostReportMonthStillReread `json:"stillReread"`
+	MovedBy         CostReportMonthSnapshotMoves `json:"movedBy"`
+}
+
+// CostReportMonthSnapshotRow is one group of the recorded breakdown, or the rest past the report's
+// group limit (IsOther, with no keys).
+type CostReportMonthSnapshotRow struct {
+	Keys     []string `json:"keys"`
+	Currency *string  `json:"currency,omitempty"`
+	IsOther  bool     `json:"isOther"`
+	Cost     Decimal  `json:"cost"`
+	Unit     *string  `json:"unit,omitempty"`
+}
+
+// CostReportMonthStillReread is a connection whose collector re-reads the month through
+// ReReadThrough (yyyy-MM-dd), so the live month may still move by routine until then.
+type CostReportMonthStillReread struct {
+	ProviderID    string `json:"providerId"`
+	Name          string `json:"name"`
+	ReReadThrough string `json:"reReadThrough"`
+}
+
+// CostReportMonthSnapshotMoves is what changed the live month after it was recorded.
+type CostReportMonthSnapshotMoves struct {
+	// Restated names the connections whose provider restated the month after the record.
+	Restated []CostReportMonthRestatement `json:"restated"`
+	// Rules names the allocation rules, segments and virtual tags created, changed or deleted after
+	// it; each restates past months when a report is read.
+	Rules []CostReportMonthRuleChange `json:"rules"`
+	// DefinitionChanged is true when the report's filter, groupings or settings were edited since.
+	DefinitionChanged bool `json:"definitionChanged"`
+}
+
+// CostReportMonthRestatement is a connection's latest restatement of the month.
+type CostReportMonthRestatement struct {
+	ProviderID string    `json:"providerId"`
+	Name       string    `json:"name"`
+	RestatedAt time.Time `json:"restatedAt"`
+}
+
+// CostReportMonthRuleChange is a rule's latest change; Kind is AllocationRule, Segment or VirtualTag.
+type CostReportMonthRuleChange struct {
+	Kind      string    `json:"kind"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	ChangedAt time.Time `json:"changedAt"`
+	Deleted   bool      `json:"deleted"`
+}
+
+// ListCostReportMonthSnapshots lists every month a saved report recorded within the plan's
+// history, newest first, walking every page.
+func (c *Client) ListCostReportMonthSnapshots(ctx context.Context, workspaceID, reportID string) ([]CostReportMonthSnapshotSummary, error) {
+	return listAll(maxPageSize, func(p *PageOptions) (*ListResponse[CostReportMonthSnapshotSummary], error) {
+		return c.ListCostReportMonthSnapshotsPage(ctx, workspaceID, reportID, p)
+	})
+}
+
+// ListCostReportMonthSnapshotsPage returns one page of the months a saved report recorded, newest
+// first, with the links naming the next; nil page reads the API's first page at its default size.
+func (c *Client) ListCostReportMonthSnapshotsPage(ctx context.Context, workspaceID, reportID string, page *PageOptions) (*ListResponse[CostReportMonthSnapshotSummary], error) {
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, "/v1/cost-reports/"+url.PathEscape(reportID)+"/month-snapshots", workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+	page.apply(req)
+
+	var resp ListResponse[CostReportMonthSnapshotSummary]
+	if err := c.do(req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// GetCostReportMonthSnapshot reads one month (yyyy-MM) a saved report recorded, with what has moved
+// the live month since. A month not recorded, or before the plan's history, is a not-found error.
+func (c *Client) GetCostReportMonthSnapshot(ctx context.Context, workspaceID, reportID, month string) (*CostReportMonthSnapshot, error) {
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet,
+		"/v1/cost-reports/"+url.PathEscape(reportID)+"/month-snapshots/"+url.PathEscape(month), workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var snapshot CostReportMonthSnapshot
+	if err := c.do(req, &snapshot); err != nil {
+		return nil, err
+	}
+	return &snapshot, nil
 }

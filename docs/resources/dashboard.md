@@ -16,16 +16,21 @@ Manages a Costfluent dashboard. Its widgets are costfluent_dashboard_widget reso
 # Default dashboard for the workspace
 resource "costfluent_dashboard" "executive" {
   title         = "Executive Overview"
+  description   = "This month's cost for the leadership review."
+  tags          = ["finance", "leadership"]
   is_default    = true
   date_interval = "thisMonth"
   date_bin      = "day"
 }
 
-# Quarterly view, binned by week
+# Quarterly view, binned by week, every report widget compared with the quarter before, and
+# the widgets that opt in with use_dashboard_grouping broken down by team
 resource "costfluent_dashboard" "engineering" {
-  title         = "Engineering Costs"
-  date_interval = "lastQuarter"
-  date_bin      = "week"
+  title           = "Engineering Costs"
+  date_interval   = "lastQuarter"
+  date_bin        = "week"
+  comparison_mode = "previousPeriod"
+  group_by        = [{ dimension = "Tag", key = "team" }]
 }
 
 # Every widget on this dashboard reads its report over August, week by week
@@ -58,18 +63,34 @@ resource "costfluent_dashboard" "production" {
 
 ### Optional
 
+- `comparison_mode` (String) What every CostReport widget on the dashboard compares with: previousPeriod or samePeriodLastYear. A widget whose range sets a comparison_mode of its own keeps it. Remove it to leave each report's own comparison.
 - `date_bin` (String) Period each point covers: day, week, month or quarter.
 - `date_interval` (String) Window the dashboard shows, such as last30Days, last3CompleteMonths (the three whole months before this one), throughNext3Months (the first of this month to the last day of the third month after it; a widget whose report shows its forecast fills the days to come) or custom. https://docs.costfluent.com/api/dashboards lists every value.
+- `description` (String) What the dashboard is for, plain text of 1 to 500 characters. Remove it to clear the description.
 - `end_date` (String) Last day of a custom date_interval, YYYY-MM-DD; required with custom and ignored otherwise.
+- `group_by` (Attributes List) Up to 3 slots, outermost first and no slot twice, that the dashboard's CostReport widgets with use_dashboard_grouping = true break their cost down by in place of their report's grouping. Remove it to clear the dashboard's grouping. (see [below for nested schema](#nestedatt--group_by))
 - `is_default` (Boolean) Whether this is the workspace's default dashboard, of which a workspace has at most one. True makes it the default in place, taking the default from the dashboard that had it, and an apply takes it back when another dashboard has become the default since. False clears it, leaving the workspace without a default. Omitted, it follows the workspace: a default moved to or from it elsewhere plans no change. Set is_default = true on at most one dashboard per workspace, or they take the default from each other on every apply.
+- `owner_id` (String) ID of the member answerable for the dashboard, who must be able to view the workspace's dashboards. Unset, the dashboard is owned by the member whose token created it, or by no one for an organization token without a creator; removing it keeps the current owner.
 - `saved_filter_id` (String) ID of a saved filter in the same workspace. Every report widget on the dashboard is read through it, on top of its report's own filter. Remove it to detach the filter.
-- `start_date` (String) First day of a custom date_interval, YYYY-MM-DD; required with custom and ignored otherwise. Every report widget on the dashboard is read over the dashboard's range.
+- `start_date` (String) First day of a custom date_interval, YYYY-MM-DD; required with custom and ignored otherwise. Every report widget on the dashboard is read over the dashboard's range, unless the widget sets a range of its own.
+- `tags` (Set of String) At most ten labels of 1 to 40 characters each, which the console filters dashboards by. Tags differing only in case are one. Remove the attribute to clear them.
 - `workspace_id` (String) Workspace ID. When omitted, the provider's default workspace at creation is recorded and kept, so a later change to the provider's default does not move it.
 
 ### Read-Only
 
 - `created_at` (String) Creation timestamp.
 - `id` (String) Dashboard ID.
+
+<a id="nestedatt--group_by"></a>
+### Nested Schema for `group_by`
+
+Required:
+
+- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily.
+
+Optional:
+
+- `key` (String) What the dimension needs to name a group, and only Tag and VirtualTag take one: the tag key, at most 128 characters, for Tag; the `id` of a `costfluent_virtual_tag`, not its `key`, for VirtualTag.
 
 ## Import
 

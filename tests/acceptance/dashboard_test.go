@@ -255,6 +255,95 @@ resource "costfluent_dashboard_widget" "text" {
 `
 }
 
+// A description and tags round trip, are read back on import, and removing them clears both.
+func TestAccDashboard_descriptionAndTags(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	described := `
+  description = "What each team spends"
+  tags        = ["finance", "platform"]
+`
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_dashboard", dashboardExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccDashboardWith(rName, described),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "description", "What each team spends"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "tags.#", "2"),
+					resource.TestCheckTypeSetElemAttr("costfluent_dashboard.test", "tags.*", "platform"),
+				),
+			},
+			testAccImportPlansNothing("costfluent_dashboard.test"),
+			{
+				Config: testAccDashboardWith(rName, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.test", "description"),
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.test", "tags.#"),
+				),
+			},
+		},
+	})
+}
+
+// A comparison and a grouping round trip, are read back on import, are replaced together, and
+// removing them clears both.
+func TestAccDashboard_context(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	grouped := `
+  comparison_mode = "previousPeriod"
+  group_by        = [{ dimension = "ServiceName" }, { dimension = "Tag", key = "team" }]
+`
+	regrouped := `
+  comparison_mode = "samePeriodLastYear"
+  group_by        = [{ dimension = "Region" }]
+`
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_dashboard", dashboardExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccDashboardWith(rName, grouped),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "comparison_mode", "previousPeriod"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "group_by.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "group_by.1.dimension", "Tag"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "group_by.1.key", "team"),
+				),
+			},
+			testAccImportPlansNothing("costfluent_dashboard.test"),
+			{
+				Config: testAccDashboardWith(rName, regrouped),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "comparison_mode", "samePeriodLastYear"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "group_by.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.test", "group_by.0.dimension", "Region"),
+				),
+			},
+			{
+				Config: testAccDashboardWith(rName, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.test", "comparison_mode"),
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.test", "group_by.#"),
+				),
+			},
+		},
+	})
+}
+
+func testAccDashboardWith(name, attributes string) string {
+	return testAccWorkspaceFixture(name) + fmt.Sprintf(`
+resource "costfluent_dashboard" "test" {
+  workspace_id = costfluent_workspace.fixture.id
+  title        = %q
+%s}
+`, name, attributes)
+}
+
 func testAccDashboardConfig(name, title, dateInterval, dateBin string) string {
 	return testAccWorkspaceFixture(name) + fmt.Sprintf(`
 resource "costfluent_dashboard" "test" {

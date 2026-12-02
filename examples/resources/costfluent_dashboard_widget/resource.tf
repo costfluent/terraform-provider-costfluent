@@ -6,6 +6,7 @@ resource "costfluent_workspace" "production" {
 resource "costfluent_dashboard" "engineering" {
   workspace_id = costfluent_workspace.production.id
   title        = "Engineering Costs"
+  group_by     = [{ dimension = "Tag", key = "team" }]
 }
 
 resource "costfluent_cost_report" "by_service" {
@@ -19,8 +20,30 @@ resource "costfluent_dashboard_widget" "spend" {
   dashboard_id   = costfluent_dashboard.engineering.id
   cost_report_id = costfluent_cost_report.by_service.id
   title          = "Spend by service"
+  display        = "chart"
+  palette        = "muted"
+  # Its own year by month beside a dashboard that shows the last 30 days
+  range    = { date_interval = "last12Months", date_bin = "month" }
+  position = { x = 0, y = 0, w = 8, h = 4 }
+}
+
+# The ten services that grew most, the rest folded into Other, beside last period's cost
+resource "costfluent_dashboard_widget" "growth" {
+  workspace_id   = costfluent_workspace.production.id
+  dashboard_id   = costfluent_dashboard.engineering.id
+  cost_report_id = costfluent_cost_report.by_service.id
+  title          = "Fastest growing services"
   display        = "table"
-  position       = { x = 0, y = 0, w = 8, h = 4 }
+  table_options = {
+    view               = "group"
+    sort               = "change"
+    top                = 10
+    show_previous_cost = true
+    show_change        = true
+  }
+  # Grouped by the dashboard's group_by in place of the report's
+  use_dashboard_grouping = true
+  position               = { x = 0, y = 4, w = 8, h = 4 }
 }
 
 # Words beside the numbers, rendered as markdown emphasis without HTML

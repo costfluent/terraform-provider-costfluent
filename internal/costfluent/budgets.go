@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -71,6 +72,16 @@ type Budget struct {
 	Alerts       []BudgetAlert `json:"alerts,omitempty"`
 	CreatedAt    time.Time     `json:"createdAt"`
 	UpdatedAt    *time.Time    `json:"updatedAt,omitempty"`
+	// Split is the dimension a cost budget's lines split its cost by; nil for a budget without lines.
+	Split *BudgetSplit `json:"split,omitempty"`
+	// CarryOn says whether a day after the last stored period falls in a period carrying the last
+	// amount on (true), or the budget ends with its last stored period (false).
+	CarryOn bool `json:"carryOn"`
+	// Lines are the budget's lines by value, each one value of Split. "Everything else" is each
+	// period's amount minus its lines; GetBudgetGrid reads each line's spend.
+	Lines []BudgetLine `json:"lines,omitempty"`
+	// Versions are the named versions of the amounts, oldest first.
+	Versions []BudgetVersion `json:"versions,omitempty"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
@@ -84,6 +95,50 @@ type BudgetPeriod struct {
 	StartDate string  `json:"startDate"`
 	EndDate   string  `json:"endDate"`
 	Amount    Decimal `json:"amount"`
+}
+
+// BudgetSplit is the cost dimension a budget's lines split its cost by, named as the cost data
+// methods name it (serviceName, subAccount, tag, virtualTag); Key is the tag key for tag and the
+// virtual tag's ID for virtualTag, nil for every other dimension.
+type BudgetSplit struct {
+	Dimension string  `json:"dimension"`
+	Key       *string `json:"key,omitempty"`
+}
+
+// BudgetLine is one line of a budget: one value of its split, with an owning team, the channels its
+// spend thresholds notify, and an amount for each stored period.
+type BudgetLine struct {
+	Value   string             `json:"value"`
+	TeamID  *string            `json:"teamId,omitempty"`
+	AppIDs  []string           `json:"appIds,omitempty"`
+	Amounts []BudgetLineAmount `json:"amounts,omitempty"`
+}
+
+// BudgetLineAmount is a line's amount for the stored period starting on PeriodStart (YYYY-MM-DD).
+type BudgetLineAmount struct {
+	PeriodStart string  `json:"periodStart"`
+	Amount      Decimal `json:"amount"`
+}
+
+// BudgetLineInput sets a line: one value of the budget's split, at most 50 a budget, with Amount for
+// every stored period or Amounts, one for each stored period by the day it starts, exactly one of
+// the two. No period's lines may add up to more than its amount. TeamID is the owning team and
+// AppIDs the channels the line's spend thresholds notify, both of the organization.
+type BudgetLineInput struct {
+	Value   string             `json:"value"`
+	TeamID  *string            `json:"teamId,omitempty"`
+	AppIDs  []string           `json:"appIds,omitempty"`
+	Amount  *Decimal           `json:"amount,omitempty"`
+	Amounts []BudgetLineAmount `json:"amounts,omitempty"`
+}
+
+// BudgetVersion is a named copy of a budget's amounts, its periods' and its lines'. Active says the
+// live amounts are this version's, so every amount edit rewrites it.
+type BudgetVersion struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"createdAt"`
 }
 
 // The bases a budget alert threshold is held against: BudgetAlertBasisActual the spend so far in
@@ -188,6 +243,11 @@ type CreateBudgetInput struct {
 	SegmentID     *string            `json:"segmentId,omitempty"`
 	CostReportID  *string            `json:"costReportId,omitempty"`
 	AppIDs        []string           `json:"appIds,omitempty"`
+	// Split and Lines split a cost budget into lines; Lines need Split.
+	Split *BudgetSplit      `json:"split,omitempty"`
+	Lines []BudgetLineInput `json:"lines,omitempty"`
+	// CarryOn false ends the budget with its last stored period; nil carries the last amount on.
+	CarryOn *bool `json:"carryOn,omitempty"`
 }
 
 // CreateBudget creates a new budget
@@ -225,6 +285,15 @@ type UpdateBudgetInput struct {
 	AppIDs          *[]string           `json:"appIds,omitempty"`
 	UsageUnit       *string             `json:"usageUnit,omitempty"`
 	Alerts          *[]BudgetAlertInput `json:"alerts,omitempty"`
+	// Split moves the lines onto another dimension, dropping them unless Lines gives new ones; nil
+	// leaves it. Lines replaces the lines by value: a kept value keeps whether it fired this period
+	// and its amounts in saved versions; nil leaves them. ClearSplit removes the split and every
+	// line, and is refused beside either.
+	Split      *BudgetSplit       `json:"split,omitempty"`
+	Lines      *[]BudgetLineInput `json:"lines,omitempty"`
+	ClearSplit bool               `json:"clearSplit,omitempty"`
+	// CarryOn sets whether the last amount carries on after the last stored period; nil leaves it.
+	CarryOn *bool `json:"carryOn,omitempty"`
 }
 
 // UpdateBudget updates an existing budget
@@ -240,6 +309,121 @@ func (c *Client) UpdateBudget(ctx context.Context, id string, input *UpdateBudge
 // DeleteBudget removes a budget
 func (c *Client) DeleteBudget(ctx context.Context, id string, opts ...RequestOption) error {
 	req, err := c.newRequest(ctx, http.MethodDelete, "/v1/budgets/"+url.PathEscape(id), nil)
+	if err != nil {
+		return err
+	}
+	applyOptions(req, opts)
+	return c.do(req, nil)
+}
+
+// The kinds of a budget grid row. More values may be added.
+const (
+	BudgetGridRowTotal          = "total"
+	BudgetGridRowLine           = "line"
+	BudgetGridRowEverythingElse = "everythingElse"
+)
+
+// BudgetGrid is a cost budget's budget, actual, forecast and delta for its total, each line and
+// everything else, period by period.
+type BudgetGrid struct {
+	BudgetID string `json:"budgetId"`
+	Name     string `json:"name"`
+	Currency string `json:"currency"`
+	// VersionID is the saved version whose amounts the budget column shows; nil for the live ones.
+	VersionID *string            `json:"versionId,omitempty"`
+	Periods   []BudgetGridPeriod `json:"periods,omitempty"`
+	// Rows are the total first, then each line by value, then everything else.
+	Rows []BudgetGridRow `json:"rows,omitempty"`
+}
+
+// BudgetGridPeriod is one period of a grid, its first and last day (YYYY-MM-DD) both counted.
+type BudgetGridPeriod struct {
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+}
+
+// BudgetGridRow is one row of a grid: Kind is BudgetGridRowTotal, BudgetGridRowLine or
+// BudgetGridRowEverythingElse; Value and TeamID are a line's. Cells hold one per period, in order.
+type BudgetGridRow struct {
+	Kind   string           `json:"kind"`
+	Value  *string          `json:"value,omitempty"`
+	TeamID *string          `json:"teamId,omitempty"`
+	Cells  []BudgetGridCell `json:"cells,omitempty"`
+}
+
+// BudgetGridCell is one row's figures for one period. Actual is unset for a period that has not
+// started or spend that cannot be measured (SpendAvailability says which); Forecast and its bounds
+// are the total row's alone, for the current period and later ones ending within six months; Delta
+// is the actual, else the forecast, minus Budget, unset when there is neither.
+type BudgetGridCell struct {
+	Budget             Decimal `json:"budget"`
+	Actual             Decimal `json:"actual,omitempty"`
+	Forecast           Decimal `json:"forecast,omitempty"`
+	ForecastLowerBound Decimal `json:"forecastLowerBound,omitempty"`
+	ForecastUpperBound Decimal `json:"forecastUpperBound,omitempty"`
+	Delta              Decimal `json:"delta,omitempty"`
+	SpendAvailability  *string `json:"spendAvailability,omitempty"`
+}
+
+// BudgetGridOptions picks a grid's window and amounts: StartDate (YYYY-MM-DD) is a day in its first
+// period, six periods before the current one when unset; Periods is 1 to 12, 12 when unset;
+// VersionID shows a saved version's amounts instead of the live ones.
+type BudgetGridOptions struct {
+	StartDate string
+	Periods   int
+	VersionID string
+}
+
+// GetBudgetGrid reads a cost budget's grid. A usage budget has none.
+func (c *Client) GetBudgetGrid(ctx context.Context, id string, opts *BudgetGridOptions) (*BudgetGrid, error) {
+	req, err := c.newRequest(ctx, http.MethodGet, "/v1/budgets/"+url.PathEscape(id)+"/grid", nil)
+	if err != nil {
+		return nil, err
+	}
+	if opts != nil {
+		q := req.URL.Query()
+		setIf(q, "startDate", opts.StartDate)
+		if opts.Periods > 0 {
+			q.Set("periods", strconv.Itoa(opts.Periods))
+		}
+		setIf(q, "versionId", opts.VersionID)
+		req.URL.RawQuery = q.Encode()
+	}
+
+	var grid BudgetGrid
+	if err := c.do(req, &grid); err != nil {
+		return nil, err
+	}
+	return &grid, nil
+}
+
+// SaveBudgetVersion saves the budget's amounts as they stand as a version named name, 1 to 100
+// characters unique within the budget, up to 12 a budget, and returns the budget.
+func (c *Client) SaveBudgetVersion(ctx context.Context, id, name string, opts ...RequestOption) (*Budget, error) {
+	req, err := c.newRequest(ctx, http.MethodPost, "/v1/budgets/"+url.PathEscape(id)+"/versions", map[string]string{"name": name})
+	if err != nil {
+		return nil, err
+	}
+	applyOptions(req, opts)
+	return c.doBudget(req)
+}
+
+// ActivateBudgetVersion copies a saved version's amounts into the budget, makes it the active one
+// and returns the budget. A fired threshold the amounts no longer reach is armed again.
+func (c *Client) ActivateBudgetVersion(ctx context.Context, id, versionID string, opts ...RequestOption) (*Budget, error) {
+	req, err := c.newRequest(ctx, http.MethodPost,
+		"/v1/budgets/"+url.PathEscape(id)+"/versions/"+url.PathEscape(versionID)+"/activate", nil)
+	if err != nil {
+		return nil, err
+	}
+	applyOptions(req, opts)
+	return c.doBudget(req)
+}
+
+// DeleteBudgetVersion deletes a saved version; the budget's amounts stay as they are.
+func (c *Client) DeleteBudgetVersion(ctx context.Context, id, versionID string, opts ...RequestOption) error {
+	req, err := c.newRequest(ctx, http.MethodDelete,
+		"/v1/budgets/"+url.PathEscape(id)+"/versions/"+url.PathEscape(versionID), nil)
 	if err != nil {
 		return err
 	}

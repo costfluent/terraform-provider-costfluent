@@ -67,9 +67,11 @@ func fakeWorkspaces(api *fakeapi.Server) {
 				"conversionMethod":               "monthlyAverage",
 				"enableAutomaticSyncing":         true,
 				"blendCommitmentDiscounts":       false,
+				"idleCapacitySpread":             "off",
 				"anomaliesExcludeMarketplace":    true,
 				"anomaliesExcludeCommitmentFees": true,
 				"anomalyNotificationThreshold":   "0.00000000",
+				"recordDay":                      16,
 				"reportDefaults": map[string]any{
 					"dateInterval": "thisMonth", "dateBin": "day", "includeCredits": false,
 					"includeRefunds": false, "includeTax": true, "amortize": true,
@@ -140,6 +142,7 @@ func TestWorkspaceLifecycleSendsTheContractShape(t *testing.T) {
 					resource.TestCheckResourceAttr("costfluent_workspace.w", "enable_automatic_syncing", "true"),
 					resource.TestCheckResourceAttr("costfluent_workspace.w", "blend_commitment_discounts", "false"),
 					resource.TestCheckResourceAttr("costfluent_workspace.w", "time_zone", "UTC"),
+					resource.TestCheckResourceAttr("costfluent_workspace.w", "record_day", "16"),
 					resource.TestCheckResourceAttr("costfluent_workspace.w", "provider_count", "0"),
 					resource.TestCheckResourceAttr("costfluent_workspace.w", "created_at", "2026-10-01T09:30:00Z"),
 					resource.TestCheckNoResourceAttr("costfluent_workspace.w", "updated_at"),
@@ -299,6 +302,84 @@ func TestWorkspaceBlendCommitmentDiscountsIsAppliedAndChangedInPlace(t *testing.
 			},
 		},
 	})
+}
+
+// A workspace starts with idle capacity as its own line. A configuration that spreads it is applied
+// as the create's settings update, a change to another spread sends that value alone, removing the
+// attribute sends off, and the next plan is empty.
+func TestWorkspaceIdleCapacitySpreadIsAppliedAndChangedInPlace(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeWorkspaces(api)
+	lastUpdate := func() fakeapi.Request {
+		return api.LastRequest(http.MethodPut, "/v1/workspaces/"+workspaceOnlyID(t, api))
+	}
+	sentOnly := func(want string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if update := lastUpdate(); len(update.Body) != 1 || update.Body["idleCapacitySpread"] != want {
+				return fmt.Errorf("update body = %s, want idleCapacitySpread %q only", update.Raw, want)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: workspaceConfig(api, "Platform", "  idle_capacity_spread = \"byCluster\"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_workspace.w", "idle_capacity_spread", "byCluster"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/workspaces")
+						if _, sent := create.Body["idleCapacitySpread"]; sent {
+							return fmt.Errorf("create body = %s, want the spread left to the settings update", create.Raw)
+						}
+						return nil
+					},
+					sentOnly("byCluster"),
+				),
+			},
+			{
+				Config: workspaceConfig(api, "Platform", "  idle_capacity_spread = \"byNode\"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_workspace.w", "idle_capacity_spread", "byNode"),
+					sentOnly("byNode"),
+				),
+			},
+			{
+				Config: workspaceConfig(api, "Platform", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_workspace.w", "idle_capacity_spread", "off"),
+					sentOnly("off"),
+				),
+			},
+			{
+				Config:   workspaceConfig(api, "Platform", ""),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+// A spread the API does not take is refused at plan, before any request.
+func TestWorkspaceIdleCapacitySpreadRefusesAnUnknownValue(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeWorkspaces(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:      workspaceConfig(api, "Platform", "  idle_capacity_spread = \"byPod\"\n"),
+				ExpectError: regexp.MustCompile(`idle_capacity_spread`),
+			},
+		},
+	})
+	if ids := api.IDs("/v1/workspaces"); len(ids) != 0 {
+		t.Fatalf("workspaces = %v, want none created", ids)
+	}
 }
 
 func TestWorkspaceTimeZoneIsSentOnCreateAndChangedInPlace(t *testing.T) {
@@ -876,4 +957,75 @@ func TestWorkspaceCapabilityRefusalNamesTheCapability(t *testing.T) {
 			return nil
 		},
 	})
+}
+
+// A workspace records on the 16th. A configuration that names another day is applied as the
+// create's settings update, leaving it out later sends 16 alone, and the next plan is empty.
+func TestWorkspaceRecordDayIsAppliedAndChangedInPlace(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeWorkspaces(api)
+	lastUpdate := func() fakeapi.Request {
+		return api.LastRequest(http.MethodPut, "/v1/workspaces/"+workspaceOnlyID(t, api))
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: workspaceConfig(api, "Platform", "  record_day = 3\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_workspace.w", "record_day", "3"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/workspaces")
+						if _, sent := create.Body["recordDay"]; sent {
+							return fmt.Errorf("create body = %s, want the day left to the settings update", create.Raw)
+						}
+						if update := lastUpdate(); len(update.Body) != 1 || update.Body["recordDay"] != float64(3) {
+							return fmt.Errorf("settings body = %s, want recordDay 3 only", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: workspaceConfig(api, "Platform", ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("costfluent_workspace.w", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_workspace.w", "record_day", "16"),
+					func(*terraform.State) error {
+						if update := lastUpdate(); len(update.Body) != 1 || update.Body["recordDay"] != float64(16) {
+							return fmt.Errorf("update body = %s, want recordDay 16 only", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config:   workspaceConfig(api, "Platform", ""),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+// A day the API refuses is refused at plan, before any request.
+func TestWorkspaceRecordDayOutsideOneToTwentyEightIsRefusedAtPlan(t *testing.T) {
+	t.Parallel()
+	for _, day := range []string{"0", "29"} {
+		api := fakeapi.New(t)
+		fakeWorkspaces(api)
+		resource.UnitTest(t, resource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps: []resource.TestStep{{
+				Config:      workspaceConfig(api, "Platform", "  record_day = "+day+"\n"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`record_day value must be between 1 and 28`),
+			}},
+		})
+	}
 }

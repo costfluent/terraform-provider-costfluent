@@ -16,7 +16,7 @@ terraform {
   required_providers {
     costfluent = {
       source  = "costfluent/costfluent"
-      version = "~> 0.8.0"
+      version = "~> 0.9.0"
     }
   }
 }
@@ -115,7 +115,7 @@ data "costfluent_aws_provider_info" "this" {}
 
 module "costfluent_aws" {
   source  = "costfluent/cost-access/aws"
-  version = "~> 0.5"
+  version = "~> 0.6"
 
   costfluent_principal_arn = data.costfluent_aws_provider_info.this.principal_arn
   external_id              = data.costfluent_aws_provider_info.this.external_id

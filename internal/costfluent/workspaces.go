@@ -7,6 +7,22 @@ import (
 	"time"
 )
 
+// IdleCapacitySpread is how a workspace's cost reads place each Kubernetes cluster's idle capacity,
+// spelled as the Public API sends it. A new value may appear, so a client should tolerate one it
+// does not list. TestIdleCapacitySpreadsMatchTheContract holds this list to the API's declared values.
+type IdleCapacitySpread string
+
+const (
+	IdleCapacitySpreadOff       IdleCapacitySpread = "off"
+	IdleCapacitySpreadByCluster IdleCapacitySpread = "byCluster"
+	IdleCapacitySpreadByNode    IdleCapacitySpread = "byNode"
+)
+
+// IdleCapacitySpreads returns every value the Public API declares, in the contract's order.
+func IdleCapacitySpreads() []IdleCapacitySpread {
+	return []IdleCapacitySpread{IdleCapacitySpreadOff, IdleCapacitySpreadByCluster, IdleCapacitySpreadByNode}
+}
+
 // Workspace represents a Costfluent workspace.
 //
 // The currency settings follow one rule: the conversion selection overrides the display
@@ -23,25 +39,36 @@ import (
 // rather than leave it on the usage AWS applied it to. Billed figures, connection totals and
 // commitment coverage do not change. Only an Owner can change it.
 //
+// IdleCapacitySpread is where every figure of the workspace puts each Kubernetes cluster's idle
+// capacity: IdleCapacitySpreadOff keeps it as its own __idle__ namespace, IdleCapacitySpreadByCluster
+// and IdleCapacitySpreadByNode share each cluster-day's, or node-day's, idle among the rows that ran
+// there in proportion to their cost. A cluster's total does not change. Only an Owner can change it.
+//
 // TimeZone is the IANA zone the workspace's calendar runs in: its "today", its budget and alert
 // periods and the default for its report notifications. Cost rows keep the provider's UTC day.
+//
+// RecordDay is the day of the month, 1 to 28 in the workspace's zone, on which each saved cost
+// report keeps a copy of the previous month, read beside the live figures, which keep following
+// the providers' corrections. Only an Owner can change it.
 type Workspace struct {
-	ID                       string         `json:"id"`
-	Name                     string         `json:"name"`
-	Currency                 string         `json:"currency"`
-	EnableCurrencyConversion bool           `json:"enableCurrencyConversion"`
-	ConversionCurrency       *string        `json:"conversionCurrency,omitempty"`
-	ConversionMethod         string         `json:"conversionMethod,omitempty"`
-	EnableAutomaticSyncing   bool           `json:"enableAutomaticSyncing"`
-	BlendCommitmentDiscounts bool           `json:"blendCommitmentDiscounts"`
-	TimeZone                 string         `json:"timeZone"`
-	ReportDefaults           ReportDefaults `json:"reportDefaults"`
+	ID                       string             `json:"id"`
+	Name                     string             `json:"name"`
+	Currency                 string             `json:"currency"`
+	EnableCurrencyConversion bool               `json:"enableCurrencyConversion"`
+	ConversionCurrency       *string            `json:"conversionCurrency,omitempty"`
+	ConversionMethod         string             `json:"conversionMethod,omitempty"`
+	EnableAutomaticSyncing   bool               `json:"enableAutomaticSyncing"`
+	BlendCommitmentDiscounts bool               `json:"blendCommitmentDiscounts"`
+	IdleCapacitySpread       IdleCapacitySpread `json:"idleCapacitySpread"`
+	TimeZone                 string             `json:"timeZone"`
+	ReportDefaults           ReportDefaults     `json:"reportDefaults"`
 	// AnomaliesExcludeMarketplace and AnomaliesExcludeCommitmentFees leave those charges out of
 	// anomaly detection; AnomalyNotificationThreshold is the smallest increase over its baseline,
 	// in the workspace currency, an anomaly must reach to be notified (0 notifies every one).
 	AnomaliesExcludeMarketplace    bool       `json:"anomaliesExcludeMarketplace"`
 	AnomaliesExcludeCommitmentFees bool       `json:"anomaliesExcludeCommitmentFees"`
 	AnomalyNotificationThreshold   Decimal    `json:"anomalyNotificationThreshold"`
+	RecordDay                      int        `json:"recordDay"`
 	ProviderCount                  int        `json:"providerCount"`
 	CreatedAt                      time.Time  `json:"createdAt"`
 	UpdatedAt                      *time.Time `json:"updatedAt,omitempty"`
@@ -150,11 +177,13 @@ type UpdateWorkspaceInput struct {
 	ConversionMethod               *string              `json:"conversionMethod,omitempty"`
 	EnableAutomaticSyncing         *bool                `json:"enableAutomaticSyncing,omitempty"`
 	BlendCommitmentDiscounts       *bool                `json:"blendCommitmentDiscounts,omitempty"`
+	IdleCapacitySpread             *IdleCapacitySpread  `json:"idleCapacitySpread,omitempty"`
 	TimeZone                       *string              `json:"timeZone,omitempty"`
 	ReportDefaults                 *ReportDefaultsInput `json:"reportDefaults,omitempty"`
 	AnomaliesExcludeMarketplace    *bool                `json:"anomaliesExcludeMarketplace,omitempty"`
 	AnomaliesExcludeCommitmentFees *bool                `json:"anomaliesExcludeCommitmentFees,omitempty"`
 	AnomalyNotificationThreshold   *Decimal             `json:"anomalyNotificationThreshold,omitempty"`
+	RecordDay                      *int                 `json:"recordDay,omitempty"`
 }
 
 // UpdateWorkspace updates an existing workspace

@@ -134,6 +134,12 @@ func TestAccDashboardWidget_lifecycle(t *testing.T) {
 					resource.TestCheckNoResourceAttr("costfluent_dashboard.test", "saved_filter_id"),
 					resource.TestCheckResourceAttr("costfluent_dashboard_widget.report", "title", "Spend by service"),
 					resource.TestCheckResourceAttr("costfluent_dashboard_widget.report", "display", "kpi"),
+					resource.TestCheckResourceAttr("costfluent_dashboard_widget.report", "palette", "muted"),
+					resource.TestCheckResourceAttr("costfluent_dashboard_widget.report", "table_options.view", "period"),
+					resource.TestCheckResourceAttr("costfluent_dashboard_widget.report", "table_options.top", "5"),
+					resource.TestCheckResourceAttr("costfluent_dashboard_widget.report", "range.date_interval", "last12Months"),
+					resource.TestCheckResourceAttr("costfluent_dashboard_widget.report", "range.date_bin", "month"),
+					resource.TestCheckResourceAttr("costfluent_dashboard_widget.report", "use_dashboard_grouping", "true"),
 					resource.TestCheckResourceAttr("costfluent_dashboard_widget.text", "content", "Spend is flat"),
 				),
 			},
@@ -161,7 +167,10 @@ func TestAccDashboardWidget_lifecycle(t *testing.T) {
 func testAccWidgets(reportTitle, display, content string) string {
 	displayAttr := ""
 	if display != "" {
-		displayAttr = fmt.Sprintf("  display        = %q\n", display)
+		// The update step changes the palette, the table, the range and the dashboard grouping with the
+		// display, so all reach the API in one update.
+		displayAttr = fmt.Sprintf("  display        = %q\n  palette        = \"muted\"\n  table_options  = { view = \"period\", top = 5 }\n"+
+			"  range          = { date_interval = \"last12Months\", date_bin = \"month\" }\n  use_dashboard_grouping = true\n", display)
 	}
 	return fmt.Sprintf(`
 resource "costfluent_dashboard_widget" "report" {

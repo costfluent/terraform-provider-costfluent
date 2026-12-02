@@ -90,6 +90,29 @@ func TestGetMeReadsTheAgentWritesSetting(t *testing.T) {
 	}
 }
 
+// ConsoleURL is the root of the console this API serves, which links into it are built on; an API
+// that predates the field leaves it empty, which a client reads as no link to give.
+func TestGetMeReadsTheConsoleURL(t *testing.T) {
+	for name, c := range map[string]struct {
+		body string
+		want string
+	}{
+		"sent":                     {`{"organizationId":"org_1","tokenType":"organization","tokenName":"ci","capabilities":[],"consoleUrl":"https://console.example.test"}`, "https://console.example.test"},
+		"an API without the field": {`{"organizationId":"org_1","tokenType":"organization","tokenName":"ci","capabilities":[]}`, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			client, _ := testClient(t, stub{200, c.body})
+			me, err := client.GetMe(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if me.ConsoleURL != c.want {
+				t.Errorf("ConsoleURL = %q, want %q", me.ConsoleURL, c.want)
+			}
+		})
+	}
+}
+
 func TestGetMeReturnsTheAPIError(t *testing.T) {
 	c, _ := testClient(t, stub{401, `{"title":"Authentication Error","status":401,"code":"unauthorized","retryable":false}`})
 

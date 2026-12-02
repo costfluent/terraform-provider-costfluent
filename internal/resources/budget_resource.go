@@ -24,6 +24,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
@@ -32,6 +33,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 )
 
 var (
@@ -54,6 +56,12 @@ const (
 
 // budgetMaxUsageUnitLength is the Public API's bound on a usage budget's unit.
 const budgetMaxUsageUnitLength = 64
+
+// budgetMaxLines and budgetMaxLineValueLength are the Public API's bounds on a budget's lines.
+const (
+	budgetMaxLines           = 50
+	budgetMaxLineValueLength = 512
+)
 
 var isoDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
 
@@ -89,6 +97,45 @@ type BudgetResourceModel struct {
 	Status            types.String  `tfsdk:"status"`
 	CreatedAt         types.String  `tfsdk:"created_at"`
 	UpdatedAt         types.String  `tfsdk:"updated_at"`
+	Split             types.Object  `tfsdk:"split"`
+	Lines             types.List    `tfsdk:"lines"`
+	CarryOn           types.Bool    `tfsdk:"carry_on"`
+}
+
+type BudgetSplitModel struct {
+	Dimension types.String `tfsdk:"dimension"`
+	Key       types.String `tfsdk:"key"`
+}
+
+var budgetSplitAttrTypes = map[string]attr.Type{
+	"dimension": types.StringType,
+	"key":       types.StringType,
+}
+
+type BudgetLineModel struct {
+	Value   types.String `tfsdk:"value"`
+	TeamID  types.String `tfsdk:"team_id"`
+	AppIDs  types.List   `tfsdk:"app_ids"`
+	Amount  types.String `tfsdk:"amount"`
+	Amounts types.List   `tfsdk:"amounts"`
+}
+
+type BudgetLineAmountModel struct {
+	PeriodStart types.String `tfsdk:"period_start"`
+	Amount      types.String `tfsdk:"amount"`
+}
+
+var budgetLineAmountAttrTypes = map[string]attr.Type{
+	"period_start": types.StringType,
+	"amount":       types.StringType,
+}
+
+var budgetLineAttrTypes = map[string]attr.Type{
+	"value":   types.StringType,
+	"team_id": types.StringType,
+	"app_ids": types.ListType{ElemType: types.StringType},
+	"amount":  types.StringType,
+	"amounts": types.ListType{ElemType: types.ObjectType{AttrTypes: budgetLineAmountAttrTypes}},
 }
 
 type BudgetAlertModel struct {
@@ -151,7 +198,7 @@ func NewBudgetResource() resource.Resource {
 
 func (r *BudgetResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Version: 2,
+		Version: 3,
 		Description: "Manages a Costfluent budget: a start date, a cadence of interval_count days, weeks, months or " +
 			"years, and an amount for each period, either one amount for every period or periods listed one " +
 			"by one. measure says what the amounts count: money in currency for a cost budget, or a quantity " +
@@ -346,6 +393,93 @@ func (r *BudgetResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 					},
 				},
 			},
+			"split": schema.SingleNestedAttribute{
+				Optional: true,
+				Description: "The cost dimension a cost budget's lines split its cost by. Lines require it; a usage " +
+					"budget takes none. Changing it drops the lines unless lines gives new ones; removing it removes " +
+					"every line, and the amounts stay.",
+				Attributes: map[string]schema.Attribute{
+					"dimension": schema.StringAttribute{
+						Required: true,
+						Description: "A cost grouping dimension, as the cost data endpoints name it: serviceName, " +
+							"subAccount, region, tag or virtualTag, among others.",
+					},
+					"key": schema.StringAttribute{
+						Optional:    true,
+						Description: "The tag key for tag, the virtual tag's ID for virtualTag; omitted for every other dimension.",
+					},
+				},
+			},
+			"lines": schema.ListNestedAttribute{
+				Optional: true,
+				Description: "Up to 50 lines, each one value of split with its own amount, owning team and channels. " +
+					"\"Everything else\" is each period's amount minus its lines, so no period's lines may add up to " +
+					"more than its amount. Changing them updates the budget in place: a line kept at the same value " +
+					"keeps whether it fired this period, a new one starts armed, and one left out is removed. State " +
+					"keeps the order configuration gives them, but an import reads them in value order, so a " +
+					"configuration listing them in another order plans to reorder an imported budget's lines.",
+				Validators: []validator.List{
+					listvalidator.SizeAtMost(budgetMaxLines),
+					listvalidator.AlsoRequires(path.MatchRoot("split")),
+				},
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"value": schema.StringAttribute{
+							Required:    true,
+							Description: "The value of split the line budgets, such as Amazon EC2 for serviceName.",
+							Validators: []validator.String{
+								stringvalidator.UTF8LengthBetween(1, budgetMaxLineValueLength),
+								stringvalidator.RegexMatches(notBlank, "must not be blank"),
+							},
+						},
+						"team_id": schema.StringAttribute{
+							Optional:    true,
+							Description: "The team owning the line.",
+						},
+						"app_ids": schema.ListAttribute{
+							Optional:    true,
+							ElementType: types.StringType,
+							Description: "Notification channels the line's spend thresholds deliver to, besides the in-product notification.",
+							Validators:  []validator.List{listvalidator.UniqueValues()},
+						},
+						"amount": schema.StringAttribute{
+							Optional: true,
+							Description: "The line's amount for every stored period, as a decimal string with at most two " +
+								"decimals; 0 is allowed. Exactly one of amount and amounts.",
+							Validators: []validator.String{
+								validators.Decimal(),
+								stringvalidator.ExactlyOneOf(path.MatchRelative().AtParent().AtName("amounts")),
+							},
+						},
+						"amounts": schema.ListNestedAttribute{
+							Optional:    true,
+							Description: "The line's amount for each stored period, by the day the period starts.",
+							Validators:  []validator.List{listvalidator.SizeBetween(1, budgetMaxPeriods)},
+							NestedObject: schema.NestedAttributeObject{
+								Attributes: map[string]schema.Attribute{
+									"period_start": schema.StringAttribute{
+										Required:    true,
+										Description: "First day of the stored period (YYYY-MM-DD).",
+										Validators:  []validator.String{stringvalidator.RegexMatches(isoDate, "must be a date as YYYY-MM-DD")},
+									},
+									"amount": schema.StringAttribute{
+										Required:    true,
+										Description: "The line's amount for that period, as a decimal string with at most two decimals.",
+										Validators:  []validator.String{validators.Decimal()},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			"carry_on": schema.BoolAttribute{
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(true),
+				Description: "Whether a day after the last stored period falls in a period carrying the last amount on " +
+					"(true, the default) or the budget ends with its last stored period (false).",
+			},
 			"current_spend": schema.StringAttribute{
 				Computed:    true,
 				Description: "Spend so far in the current period, as an exact decimal string; for a usage budget, the quantity in usage_unit.",
@@ -439,6 +573,10 @@ func (r *BudgetResource) ValidateConfig(ctx context.Context, req resource.Valida
 	// An unknown value is set to something at apply, which may be null: it fails only a requirement.
 	given := func(v types.String) bool { return !v.IsNull() && !v.IsUnknown() }
 
+	if config.Measure.ValueString() == costfluent.MeasureUsage && (!config.Split.IsNull() || !config.Lines.IsNull()) {
+		resp.Diagnostics.AddAttributeError(path.Root("split"), "Unexpected split",
+			"A usage budget counts one quantity and splits into no lines; remove split and lines, or set measure to cost.")
+	}
 	if config.Measure.ValueString() != costfluent.MeasureUsage {
 		if given(config.UsageUnit) {
 			resp.Diagnostics.AddAttributeError(path.Root("usage_unit"), "Unexpected usage_unit",
@@ -514,6 +652,17 @@ func (r *BudgetResource) Create(ctx context.Context, req resource.CreateRequest,
 		if resp.Diagnostics.HasError() {
 			return
 		}
+	}
+	input.Split = plannedSplit(ctx, plan.Split, &resp.Diagnostics)
+	if lines, ok := plannedLines(ctx, plan.Lines, &resp.Diagnostics); ok {
+		input.Lines = lines
+	}
+	// Carrying on is the API's default, so only an ending budget says so.
+	if !plan.CarryOn.IsNull() && !plan.CarryOn.IsUnknown() && !plan.CarryOn.ValueBool() {
+		input.CarryOn = plan.CarryOn.ValueBoolPointer()
+	}
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
 	budget, err := r.client.CreateBudget(ctx, input)
@@ -602,6 +751,28 @@ func (r *BudgetResource) Update(ctx context.Context, req resource.UpdateRequest,
 		if resp.Diagnostics.HasError() {
 			return
 		}
+	}
+
+	// A removed split clears it with every line; otherwise a changed split or changed lines send both,
+	// the lines whole, because the API replaces them by value.
+	if plan.Split.IsNull() {
+		input.ClearSplit = !state.Split.IsNull()
+	} else if !plan.Split.Equal(state.Split) || !sameLines(ctx, plan.Lines, state.Lines) ||
+		// New periods would otherwise carry each line's last amount into them, which the lines
+		// configured do not say; sent whole, the API holds the lines to the periods as configured.
+		input.Periods != nil || input.Amount != nil {
+		input.Split = plannedSplit(ctx, plan.Split, &resp.Diagnostics)
+		lines, _ := plannedLines(ctx, plan.Lines, &resp.Diagnostics)
+		if lines == nil {
+			lines = []costfluent.BudgetLineInput{}
+		}
+		input.Lines = &lines
+	}
+	if !plan.CarryOn.IsUnknown() && !plan.CarryOn.Equal(state.CarryOn) {
+		input.CarryOn = plan.CarryOn.ValueBoolPointer()
+	}
+	if resp.Diagnostics.HasError() {
+		return
 	}
 
 	var budget *costfluent.Budget
@@ -767,6 +938,7 @@ func mapBudgetToModel(b *costfluent.Budget, model *BudgetResourceModel) diag.Dia
 	model.HistoryFloor = types.StringPointerValue(b.HistoryFloor)
 	model.State = types.StringValue(b.State)
 	model.Status = types.StringValue(b.Status)
+	model.CarryOn = types.BoolValue(b.CarryOn)
 	model.CreatedAt = types.StringValue(b.CreatedAt.Format(time.RFC3339))
 	if b.UpdatedAt != nil {
 		model.UpdatedAt = types.StringValue(b.UpdatedAt.Format(time.RFC3339))
@@ -775,8 +947,9 @@ func mapBudgetToModel(b *costfluent.Budget, model *BudgetResourceModel) diag.Dia
 	}
 
 	var diags diag.Diagnostics
+	diags.Append(mapBudgetSplit(b, model)...)
 	if model.Amount.IsNull() {
-		diags = mapBudgetPeriods(b.Periods, model)
+		diags.Append(mapBudgetPeriods(b.Periods, model)...)
 	} else {
 		model.Periods = types.ListNull(types.ObjectType{AttrTypes: budgetPeriodAttrTypes})
 	}
@@ -843,13 +1016,207 @@ func mapBudgetPeriods(periods []costfluent.BudgetPeriod, model *BudgetResourceMo
 	return append(diags, d...)
 }
 
+// plannedSplit is the configured split to send, nil when there is none.
+func plannedSplit(ctx context.Context, object types.Object, diags *diag.Diagnostics) *costfluent.BudgetSplit {
+	if object.IsNull() || object.IsUnknown() {
+		return nil
+	}
+	var m BudgetSplitModel
+	diags.Append(object.As(ctx, &m, basetypes.ObjectAsOptions{})...)
+	return &costfluent.BudgetSplit{Dimension: m.Dimension.ValueString(), Key: knownString(m.Key)}
+}
+
+// plannedLines is the configured lines to send, and false when there are none.
+func plannedLines(ctx context.Context, list types.List, diags *diag.Diagnostics) ([]costfluent.BudgetLineInput, bool) {
+	if list.IsNull() || list.IsUnknown() {
+		return nil, false
+	}
+	var models []BudgetLineModel
+	diags.Append(list.ElementsAs(ctx, &models, false)...)
+	lines := make([]costfluent.BudgetLineInput, 0, len(models))
+	for _, m := range models {
+		line := costfluent.BudgetLineInput{Value: m.Value.ValueString(), TeamID: knownString(m.TeamID)}
+		if !m.AppIDs.IsNull() && !m.AppIDs.IsUnknown() {
+			diags.Append(m.AppIDs.ElementsAs(ctx, &line.AppIDs, false)...)
+		}
+		if !m.Amount.IsNull() && !m.Amount.IsUnknown() {
+			amount := costfluent.Decimal(m.Amount.ValueString())
+			line.Amount = &amount
+		}
+		if !m.Amounts.IsNull() && !m.Amounts.IsUnknown() {
+			var amounts []BudgetLineAmountModel
+			diags.Append(m.Amounts.ElementsAs(ctx, &amounts, false)...)
+			for _, a := range amounts {
+				line.Amounts = append(line.Amounts, costfluent.BudgetLineAmount{
+					PeriodStart: a.PeriodStart.ValueString(),
+					Amount:      costfluent.Decimal(a.Amount.ValueString()),
+				})
+			}
+		}
+		lines = append(lines, line)
+	}
+	return lines, !diags.HasError()
+}
+
+// sameLines holds two line lists equal when they name the same lines in the same order with the
+// same owners, channels and amounts, an amount being the same number whatever its scale.
+func sameLines(ctx context.Context, plan, state types.List) bool {
+	var diags diag.Diagnostics
+	planned, ok := plannedLines(ctx, plan, &diags)
+	stored, stateOK := plannedLines(ctx, state, &diags)
+	if !ok || !stateOK {
+		return ok == stateOK
+	}
+	return slices.EqualFunc(planned, stored, func(a, b costfluent.BudgetLineInput) bool {
+		sameAmount := (a.Amount == nil) == (b.Amount == nil) && (a.Amount == nil || a.Amount.Equal(*b.Amount))
+		return a.Value == b.Value && sameStringPointer(a.TeamID, b.TeamID) && slices.Equal(a.AppIDs, b.AppIDs) && sameAmount &&
+			slices.EqualFunc(a.Amounts, b.Amounts, func(x, y costfluent.BudgetLineAmount) bool {
+				return x.PeriodStart == y.PeriodStart && x.Amount.Equal(y.Amount)
+			})
+	})
+}
+
+// sameSet holds two lists of distinct strings equal when they hold the same strings.
+func sameSet(a, b []string) bool {
+	sortedA, sortedB := slices.Clone(a), slices.Clone(b)
+	slices.Sort(sortedA)
+	slices.Sort(sortedB)
+	return slices.Equal(sortedA, sortedB)
+}
+
+func sameStringPointer(a, b *string) bool {
+	return (a == nil) == (b == nil) && (a == nil || *a == *b)
+}
+
+// mapBudgetSplit takes the API's split and lines. Lines keep the order state or configuration gave
+// them, a line only the API names following in the API's order. A line written with one amount
+// keeps it while every period carries that amount, each amount written at another scale keeps it,
+// and an imported line takes one amount when its periods carry the same.
+func mapBudgetSplit(b *costfluent.Budget, model *BudgetResourceModel) diag.Diagnostics {
+	ctx := context.Background()
+	var diags diag.Diagnostics
+	if b.Split == nil {
+		model.Split = types.ObjectNull(budgetSplitAttrTypes)
+	} else {
+		split, d := types.ObjectValueFrom(ctx, budgetSplitAttrTypes, BudgetSplitModel{
+			Dimension: types.StringValue(b.Split.Dimension),
+			Key:       types.StringPointerValue(b.Split.Key),
+		})
+		model.Split = split
+		diags.Append(d...)
+	}
+
+	var prior []BudgetLineModel
+	if !model.Lines.IsNull() && !model.Lines.IsUnknown() {
+		diags.Append(model.Lines.ElementsAs(ctx, &prior, false)...)
+	}
+	if len(b.Lines) == 0 && (model.Lines.IsNull() || model.Lines.IsUnknown()) {
+		// A budget without lines holds null, which the absent attribute plans; `lines = []` keeps its empty list.
+		model.Lines = types.ListNull(types.ObjectType{AttrTypes: budgetLineAttrTypes})
+		return diags
+	}
+
+	byValue := make(map[string]costfluent.BudgetLine, len(b.Lines))
+	for _, line := range b.Lines {
+		byValue[line.Value] = line
+	}
+	ordered := make([]costfluent.BudgetLine, 0, len(b.Lines))
+	priorByValue := map[string]BudgetLineModel{}
+	for _, p := range prior {
+		priorByValue[p.Value.ValueString()] = p
+		if line, ok := byValue[p.Value.ValueString()]; ok {
+			ordered = append(ordered, line)
+			delete(byValue, p.Value.ValueString())
+		}
+	}
+	for _, line := range b.Lines {
+		if _, left := byValue[line.Value]; left {
+			ordered = append(ordered, line)
+		}
+	}
+
+	models := make([]BudgetLineModel, 0, len(ordered))
+	for _, line := range ordered {
+		m, d := mapBudgetLine(line, priorByValue[line.Value])
+		diags.Append(d...)
+		models = append(models, m)
+	}
+	list, d := types.ListValueFrom(ctx, types.ObjectType{AttrTypes: budgetLineAttrTypes}, models)
+	model.Lines = list
+	return append(diags, d...)
+}
+
+func mapBudgetLine(line costfluent.BudgetLine, prior BudgetLineModel) (BudgetLineModel, diag.Diagnostics) {
+	ctx := context.Background()
+	var diags diag.Diagnostics
+	m := BudgetLineModel{
+		Value:   types.StringValue(line.Value),
+		TeamID:  types.StringPointerValue(line.TeamID),
+		AppIDs:  types.ListNull(types.StringType),
+		Amount:  types.StringNull(),
+		Amounts: types.ListNull(types.ObjectType{AttrTypes: budgetLineAmountAttrTypes}),
+	}
+	if len(line.AppIDs) > 0 || (!prior.AppIDs.IsNull() && !prior.AppIDs.IsUnknown()) {
+		// The API answers a line's channels by id; the order configuration gave them stays while
+		// they are the same channels.
+		appIDs := line.AppIDs
+		var written []string
+		if !prior.AppIDs.IsNull() && !prior.AppIDs.IsUnknown() {
+			diags.Append(prior.AppIDs.ElementsAs(ctx, &written, false)...)
+		}
+		if len(written) == len(appIDs) && sameSet(written, appIDs) {
+			appIDs = written
+		}
+		var d diag.Diagnostics
+		m.AppIDs, d = types.ListValueFrom(ctx, types.StringType, appIDs)
+		diags.Append(d...)
+	}
+
+	uniform := len(line.Amounts) > 0
+	for _, a := range line.Amounts {
+		uniform = uniform && a.Amount.Equal(line.Amounts[0].Amount)
+	}
+	amountsWritten := !prior.Amounts.IsNull() && !prior.Amounts.IsUnknown()
+	if uniform && !amountsWritten {
+		m.Amount = keepDecimal(prior.Amount, line.Amounts[0].Amount)
+		return m, diags
+	}
+
+	var priorAmounts []BudgetLineAmountModel
+	if amountsWritten {
+		diags.Append(prior.Amounts.ElementsAs(ctx, &priorAmounts, false)...)
+	}
+	// The API answers a line's amounts in period order; those configuration wrote keep its order
+	// and scale, and any other follows in the API's order.
+	byStart := make(map[string]costfluent.Decimal, len(line.Amounts))
+	for _, a := range line.Amounts {
+		byStart[a.PeriodStart] = a.Amount
+	}
+	amounts := make([]BudgetLineAmountModel, 0, len(line.Amounts))
+	for _, p := range priorAmounts {
+		if api, ok := byStart[p.PeriodStart.ValueString()]; ok {
+			amounts = append(amounts, BudgetLineAmountModel{PeriodStart: p.PeriodStart, Amount: keepDecimal(p.Amount, api)})
+			delete(byStart, p.PeriodStart.ValueString())
+		}
+	}
+	for _, a := range line.Amounts {
+		if _, left := byStart[a.PeriodStart]; left {
+			amounts = append(amounts, BudgetLineAmountModel{PeriodStart: types.StringValue(a.PeriodStart), Amount: keepDecimal(types.StringNull(), a.Amount)})
+		}
+	}
+	list, d := types.ListValueFrom(ctx, types.ObjectType{AttrTypes: budgetLineAmountAttrTypes}, amounts)
+	m.Amounts = list
+	return m, append(diags, d...)
+}
+
 // UpgradeState carries each prior version straight to the current one, as the framework runs only
 // the upgrader of the stored version. Version 0 is state written by v0.2.1 and earlier, upgraded onto
 // the cadence: a float amount and a period become a decimal string and interval_count and
 // interval_unit, and the API's values take their camelCase wire spelling. Version 0 is also the
 // state of the builds after v0.2.1 that stored the cadence with its unit capitalised. The two shapes
 // disagree on the type of amount, so that state is read as JSON rather than through a prior schema.
-// Version 1 predates forecast thresholds, so every alert in it held the spend.
+// Version 1 predates forecast thresholds, so every alert in it held the spend. Versions 1 and 2
+// predate carry_on, so every budget in them carried its last amount on.
 func (r *BudgetResource) UpgradeState(ctx context.Context) map[int64]resource.StateUpgrader {
 	var current resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &current)
@@ -858,6 +1225,8 @@ func (r *BudgetResource) UpgradeState(ctx context.Context) map[int64]resource.St
 		// Version 1 is this schema without alerts[].basis: decoding fills an attribute the stored
 		// state lacks with null, as it does for those added within version 1, such as measure.
 		1: {PriorSchema: &current.Schema, StateUpgrader: upgradeBudgetStateV1},
+		// Version 2 is this schema without split, lines and carry_on, which decode as null.
+		2: {PriorSchema: &current.Schema, StateUpgrader: upgradeBudgetStateV2},
 	}
 }
 
@@ -880,6 +1249,17 @@ func upgradeBudgetStateV1(ctx context.Context, req resource.UpgradeStateRequest,
 		model.Alerts, d = types.ListValueFrom(ctx, types.ObjectType{AttrTypes: budgetAlertAttrTypes}, alerts)
 		resp.Diagnostics.Append(d...)
 	}
+	model.CarryOn = types.BoolValue(true)
+	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
+}
+
+func upgradeBudgetStateV2(ctx context.Context, req resource.UpgradeStateRequest, resp *resource.UpgradeStateResponse) {
+	var model BudgetResourceModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &model)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	model.CarryOn = types.BoolValue(true)
 	resp.Diagnostics.Append(resp.State.Set(ctx, model)...)
 }
 
@@ -929,6 +1309,10 @@ func upgradeBudgetStateV0(ctx context.Context, req resource.UpgradeStateRequest,
 		// A zero-valued types.List has no element type, which State.Set refuses.
 		Unconverted:  types.ListNull(types.ObjectType{AttrTypes: budgetCurrencyAmountAttrTypes}),
 		HistoryFloor: types.StringNull(),
+		// Every budget before lines carried its last amount on.
+		Split:   types.ObjectNull(budgetSplitAttrTypes),
+		Lines:   types.ListNull(types.ObjectType{AttrTypes: budgetLineAttrTypes}),
+		CarryOn: types.BoolValue(true),
 	}
 	if percent, ok := prior["percent_used"].(json.Number); ok {
 		if f, err := percent.Float64(); err == nil {

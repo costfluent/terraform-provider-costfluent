@@ -10,8 +10,12 @@ import (
 // Team is a group of the organization's members that workspace access is granted to. Every
 // organization has one system team, Everyone, which cannot be renamed or deleted.
 type Team struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Description is what the team is for; nil for none.
+	Description *string `json:"description"`
+	// Visibility is who lists the team: organization, or members (its own and whoever manages teams).
+	Visibility   string    `json:"visibility"`
 	IsSystemTeam bool      `json:"isSystemTeam"`
 	MemberCount  int       `json:"memberCount"`
 	CreatedAt    time.Time `json:"createdAt"`
@@ -24,8 +28,12 @@ func (t *Team) setETag(etag string) { t.ETag = etag }
 
 // TeamDetail is a team with its members and the workspaces it has an access level on.
 type TeamDetail struct {
-	ID              string                `json:"id"`
-	Name            string                `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Description is what the team is for; nil for none.
+	Description *string `json:"description"`
+	// Visibility is who lists the team: organization, or members (its own and whoever manages teams).
+	Visibility      string                `json:"visibility"`
 	IsSystemTeam    bool                  `json:"isSystemTeam"`
 	Members         []TeamMember          `json:"members"`
 	WorkspaceAccess []TeamWorkspaceAccess `json:"workspaceAccess"`
@@ -94,9 +102,13 @@ func (c *Client) GetTeam(ctx context.Context, id string) (*TeamDetail, error) {
 	return &team, nil
 }
 
-// CreateTeamInput names a new team; names are unique in the organization.
+// CreateTeamInput names a new team; names are unique in the organization. Description, at most
+// 500 characters, and Visibility, organization or members, are optional: omitted, the team has no
+// description and is listed to the organization.
 type CreateTeamInput struct {
-	Name string `json:"name"`
+	Name        string  `json:"name"`
+	Description *string `json:"description,omitempty"`
+	Visibility  string  `json:"visibility,omitempty"`
 }
 
 // CreateTeam creates a team with no members and no workspace access.
@@ -113,12 +125,16 @@ func (c *Client) CreateTeam(ctx context.Context, input *CreateTeamInput) (*Team,
 	return &team, nil
 }
 
-// UpdateTeamInput renames a team.
+// UpdateTeamInput renames a team and sets its description and visibility. A nil Description or an
+// empty Visibility keeps the team's; an empty Description clears it.
 type UpdateTeamInput struct {
-	Name string `json:"name"`
+	Name        string  `json:"name"`
+	Description *string `json:"description,omitempty"`
+	Visibility  string  `json:"visibility,omitempty"`
 }
 
-// UpdateTeam renames a team. The Everyone team cannot be renamed.
+// UpdateTeam renames a team and sets its description and visibility. The Everyone team cannot be
+// changed.
 func (c *Client) UpdateTeam(ctx context.Context, id string, input *UpdateTeamInput, opts ...RequestOption) (*Team, error) {
 	req, err := c.newRequest(ctx, http.MethodPut, teamPath(id), input)
 	if err != nil {

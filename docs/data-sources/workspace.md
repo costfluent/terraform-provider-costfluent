@@ -45,5 +45,6 @@ output "workspace_currency" {
 - `created_at` (String) Creation timestamp.
 - `currency` (String) Default currency.
 - `enable_automatic_syncing` (Boolean) Whether Costfluent collects from this workspace's data sources on its own schedule.
+- `idle_capacity_spread` (String) Where every figure of this workspace puts each Kubernetes cluster's idle capacity: `off`, its own Idle capacity line, or spread `byCluster` or `byNode` onto the workloads that ran there.
 - `time_zone` (String) IANA time zone the workspace's calendar runs in, such as Europe/Berlin.
 - `updated_at` (String) Last update timestamp.

@@ -168,3 +168,66 @@ func TestUpdateWorkspaceLeavesAnUnnamedBlendOut(t *testing.T) {
 		t.Errorf("an unset blend was sent: %v", (*got)[0].Body)
 	}
 }
+
+// The idle capacity spread is sent only when an update names it, and read back from the workspace
+// the API answers with.
+func TestUpdateWorkspaceSendsTheIdleCapacitySpread(t *testing.T) {
+	for _, spread := range IdleCapacitySpreads() {
+		c, got := testClient(t, stub{200, fmt.Sprintf(`{"id":"ws_1","name":"Prod","idleCapacitySpread":%q}`, spread)})
+
+		ws, err := c.UpdateWorkspace(context.Background(), "ws_1", &UpdateWorkspaceInput{IdleCapacitySpread: &spread})
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := (*got)[0].Body
+		if len(body) != 1 || body["idleCapacitySpread"] != string(spread) {
+			t.Fatalf("sent %v, want only idleCapacitySpread = %q", body, spread)
+		}
+		if ws.IdleCapacitySpread != spread {
+			t.Fatalf("read %q, want %q", ws.IdleCapacitySpread, spread)
+		}
+	}
+
+	c, got := testClient(t, stub{200, `{"id":"ws_1","name":"Prod","idleCapacitySpread":"byNode"}`})
+	syncing := false
+	if _, err := c.UpdateWorkspace(context.Background(), "ws_1", &UpdateWorkspaceInput{EnableAutomaticSyncing: &syncing}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := (*got)[0].Body["idleCapacitySpread"]; sent {
+		t.Errorf("an unset spread was sent: %v", (*got)[0].Body)
+	}
+}
+
+func TestIdleCapacitySpreadsMatchTheContract(t *testing.T) {
+	wantContractValues(t, "IdleCapacitySpread", IdleCapacitySpreads())
+}
+
+// The record day is sent only when an update names it and read back from the workspace the API
+// answers with.
+func TestUpdateWorkspaceSendsTheRecordDay(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"id":"ws_1","name":"Prod","recordDay":3}`},
+		stub{200, `{"id":"ws_1","name":"Renamed","recordDay":3}`})
+
+	day := 3
+	ws, err := c.UpdateWorkspace(context.Background(), "ws_1", &UpdateWorkspaceInput{RecordDay: &day})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := (*got)[0].Body
+	if len(body) != 1 || body["recordDay"] != float64(3) {
+		t.Fatalf("sent %v, want only recordDay = 3", body)
+	}
+	if ws.RecordDay != 3 {
+		t.Fatalf("read %+v, want recordDay = 3", ws)
+	}
+
+	name := "Renamed"
+	if _, err := c.UpdateWorkspace(context.Background(), "ws_1", &UpdateWorkspaceInput{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := (*got)[1].Body["recordDay"]; sent {
+		t.Errorf("an unset record day was sent: %v", (*got)[1].Body)
+	}
+}

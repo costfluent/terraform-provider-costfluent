@@ -25,6 +25,8 @@ func fakeProviders(api *fakeapi.Server) {
 				syncing = true
 			}
 			return map[string]any{
+				// The create takes no hourly cost; a connection starts without it.
+				"hourlyCost":             false,
 				"enableAutomaticSyncing": syncing,
 				"type":                   "cloud",
 				"key":                    body["key"],
@@ -46,7 +48,7 @@ func fakeProviders(api *fakeapi.Server) {
 		Apply: func(obj, body map[string]any) {
 			// An empty description is stored and returned as the empty string; clearDescription
 			// removes it.
-			for _, k := range []string{"displayName", "description", "externalId", "syncFrequencyMinutes", "enableAutomaticSyncing"} {
+			for _, k := range []string{"displayName", "description", "externalId", "syncFrequencyMinutes", "enableAutomaticSyncing", "hourlyCost"} {
 				if v, ok := body[k]; ok {
 					obj[k] = v
 				}
@@ -256,6 +258,95 @@ func TestProviderAutomaticSyncingUpdateSendsOnlyTheChangedField(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("costfluent_provider.aws", "enable_automatic_syncing", "true"),
 					onlySyncing(true),
+				),
+			},
+		},
+	})
+}
+
+// Hourly cost asked for on create is switched on by one update right after it, which the create's
+// body does not carry, and the next plan is clean.
+func TestProviderHourlyCostOnCreateIsSwitchedOnByOneUpdate(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeProviders(api)
+	config := providerLifecycleConfig(api, providerRoleArn, "  hourly_cost = true\n")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_provider.aws", "hourly_cost", "true"),
+					func(*terraform.State) error {
+						if _, sent := api.LastRequest(http.MethodPost, "/v1/providers").Body["hourlyCost"]; sent {
+							return fmt.Errorf("the create sent hourlyCost, which it does not take")
+						}
+						updates := api.Requests(http.MethodPut, "/v1/providers/"+providerOnlyID(t, api))
+						if len(updates) != 1 || len(updates[0].Body) != 1 || updates[0].Body["hourlyCost"] != true {
+							return fmt.Errorf("follow-up updates = %d, last %v, want one sending only hourlyCost true", len(updates), updates)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: config, PlanOnly: true},
+		},
+	})
+}
+
+// A connection created without hourly cost sends no update for it, and turning it on and off later
+// is an update in place that sends only the flag.
+func TestProviderHourlyCostUpdateSendsOnlyTheChangedField(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeProviders(api)
+	onlyHourly := func(want bool) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			update := api.LastRequest(http.MethodPut, "/v1/providers/"+providerOnlyID(t, api))
+			if len(update.Body) != 1 || update.Body["hourlyCost"] != want {
+				return fmt.Errorf("update body = %s, want only hourlyCost %v", update.Raw, want)
+			}
+			return nil
+		}
+	}
+	on := providerLifecycleConfig(api, providerRoleArn, "  hourly_cost = true\n")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: providerLifecycleConfig(api, providerRoleArn, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_provider.aws", "hourly_cost", "false"),
+					func(*terraform.State) error {
+						if n := len(api.Requests(http.MethodPut, "/v1/providers/"+providerOnlyID(t, api))); n != 0 {
+							return fmt.Errorf("create sent %d follow-up updates, want none", n)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: on,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("costfluent_provider.aws", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_provider.aws", "hourly_cost", "true"),
+					onlyHourly(true),
+				),
+			},
+			{Config: on, PlanOnly: true},
+			{
+				// Removing the attribute returns to the default, off.
+				Config: providerLifecycleConfig(api, providerRoleArn, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_provider.aws", "hourly_cost", "false"),
+					onlyHourly(false),
 				),
 			},
 		},

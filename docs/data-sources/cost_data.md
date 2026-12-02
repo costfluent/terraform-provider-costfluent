@@ -58,14 +58,15 @@ output "eu_west_total" {
 ### Optional
 
 - `filter` (String) Cost filter expression.
-- `granularity` (String) Period each row covers: day, week, month, quarter, or cumulative for daily points that each carry the window's running total. Defaults to day.
-- `group_by` (List of String) Up to three slots to group by, outermost first, each a dimension or `Dimension:key`: Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup. Tag needs the tag key (`Tag:team`), VirtualTag the virtual tag token; Segment and VirtualTag need a workspace. Each row's `dimensions` is keyed by the slot as written here.
+- `granularity` (String) Period each row covers: day, week, month, quarter, cumulative for daily points that each carry the window's running total, or hour for UTC hours, each row carrying its hour, over at most 31 days within the last 62, from the connections with hourly_cost on. Defaults to day.
+- `group_by` (List of String) Up to three slots to group by, outermost first, each a dimension or `Dimension:key`: Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily. Tag needs the tag key (`Tag:team`), VirtualTag the virtual tag token; Segment and VirtualTag need a workspace. Each row's `dimensions` is keyed by the slot as written here.
 - `limit` (Number) Maximum number of rows to return, from 1 to 5000. Defaults to 5000.
 - `measure` (String) What each row's `quantity` holds beside its cost: `usage`, the consumed quantity, one row per `unit`, or `count`, the distinct resources. Omitted, or `cost`, leaves `quantity` and `unit` null.
 - `workspace_id` (String) Workspace ID. Uses the provider's workspace if not specified, and the whole organization when neither is set.
 
 ### Read-Only
 
+- `connections_without_hours` (List of String) With granularity hour, the IDs of the connections with no hourly cost in the window, whose cost is missing from every hour rather than zero; empty otherwise.
 - `currency` (String) Currency of the total.
 - `data` (Attributes List) Cost rows. (see [below for nested schema](#nestedatt--data))
 - `total_cost` (String) Total cost of the rows in `currency`; rows of spend no exchange rate converts keep their billing currency and are not in it.
@@ -81,6 +82,7 @@ Read-Only:
 - `currency` (String) Currency of the row.
 - `date` (String) First day of the period the row covers.
 - `dimensions` (Map of String) Group values for this row, keyed by slot, such as `ServiceName` or `Tag:team`.
+- `hour` (String) With granularity hour, the UTC hour the row starts at (RFC 3339), on date; null otherwise.
 - `list_cost` (String) Cost at list prices.
 - `quantity` (Number) With `measure = "usage"` the consumed quantity in `unit`, with `count` the distinct resources; null for cost.
 - `unit` (String) With `measure = "usage"` the provider's consumed unit, such as `Hours`; null otherwise.

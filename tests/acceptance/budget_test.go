@@ -540,3 +540,63 @@ resource "costfluent_budget" "test" {
 }
 `, name, amounts)
 }
+
+// A budget split by service reads back its split and lines in the configured order, imports with
+// nothing to change when the configuration lists its lines in value order, the order an import
+// reads them in, replaces its lines in place and ends when carry_on turns off, and loses its lines
+// with its split.
+func TestAccBudget_lines(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	// An import has no configuration to take the order from, and the API answers lines by value.
+	importStep := testAccImportPlansNothing("costfluent_budget.test")
+	importStep.Config = testAccBudgetConfigWithChannels(rName, `split = { dimension = "serviceName" }
+  lines = [
+    { value = "Amazon EC2", amount = "500" },
+    { value = "Amazon S3", amount = "200" },
+  ]`)
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_budget", budgetExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccBudgetConfigWithChannels(rName, `split = { dimension = "serviceName" }
+  lines = [
+    { value = "Amazon S3", amount = "200" },
+    { value = "Amazon EC2", amount = "500" },
+  ]`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.test", "split.dimension", "serviceName"),
+					resource.TestCheckResourceAttr("costfluent_budget.test", "lines.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_budget.test", "lines.0.value", "Amazon S3"),
+					resource.TestCheckResourceAttr("costfluent_budget.test", "lines.1.amount", "500"),
+					resource.TestCheckResourceAttr("costfluent_budget.test", "carry_on", "true"),
+				),
+			},
+			importStep,
+			{
+				Config: testAccBudgetConfigWithChannels(rName, `split = { dimension = "serviceName" }
+  carry_on = false
+  lines = [{ value = "Amazon EC2", amount = "600" }]`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.test", "lines.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_budget.test", "lines.0.amount", "600"),
+					resource.TestCheckResourceAttr("costfluent_budget.test", "carry_on", "false"),
+				),
+			},
+			{
+				Config: testAccBudgetConfigWithChannels(rName, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "lines.#"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "split.dimension"),
+				),
+			},
+			{
+				Config: testAccBudgetConfigWithChannels(rName, `split = { dimension = "serviceName" }
+  lines = [{ value = "Amazon EC2", amount = "1001" }]`),
+				ExpectError: regexp.MustCompile(`add up to 1001`),
+			},
+		},
+	})
+}

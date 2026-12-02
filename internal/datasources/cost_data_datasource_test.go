@@ -295,3 +295,62 @@ data "costfluent_cost_data" "c" {
 		})
 	}
 }
+
+// An hourly read carries each row's UTC hour and the connections without hours; a daily row has no
+// hour, and a read by any other granularity names no connection.
+func TestCostDataDataSourceReadsTheHours(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	api.Handle("GET /v1/costs", func(fakeapi.Request) fakeapi.Response {
+		return fakeapi.JSON(map[string]any{
+			"links": map[string]any{"self": "/v1/costs"},
+			"data": []map[string]any{
+				{"date": "2026-11-27", "hour": "2026-11-27T14:00:00Z", "cost": "5.00000000", "listCost": "5.00000000", "amortizedCost": "5.00000000", "currency": "EUR"},
+			},
+			"meta": map[string]any{
+				"startDate": "2026-11-27", "endDate": "2026-11-27", "granularity": "hour",
+				"totalRecords": 1, "totalCost": "5.00000000", "currency": "EUR", "connectionsWithoutHours": []string{"prv_aws"},
+			},
+		})
+	})
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: api.ProviderBlock(fmt.Sprintf("workspace = %q", testWorkspace)) + `
+data "costfluent_cost_data" "c" {
+  start_date  = "2026-11-27"
+  end_date    = "2026-11-27"
+  granularity = "hour"
+}
+`,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "data.0.hour", "2026-11-27T14:00:00Z"),
+				resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "connections_without_hours.#", "1"),
+				resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "connections_without_hours.0", "prv_aws"),
+			),
+		}},
+	})
+}
+
+func TestCostDataDataSourceDailyRowsHaveNoHour(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostData(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: api.ProviderBlock(fmt.Sprintf("workspace = %q", testWorkspace)) + `
+data "costfluent_cost_data" "c" {
+  start_date = "2026-09-01"
+  end_date   = "2026-09-30"
+}
+`,
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckNoResourceAttr("data.costfluent_cost_data.c", "data.0.hour"),
+				resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "connections_without_hours.#", "0"),
+			),
+		}},
+	})
+}

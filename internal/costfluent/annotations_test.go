@@ -3,9 +3,10 @@ package costfluent
 import (
 	"context"
 	"testing"
+	"time"
 )
 
-const noteJSON = `{"id":"ann_1","date":"2026-10-20","source":"manual","text":"Reserved instances bought",
+const noteJSON = `{"id":"ann_1","date":"2026-10-20","source":"manual","text":"Reserved instances bought","category":"business",
 	"costReportIds":["crp_1","crp_2"],"createdByUserId":"usr_1","createdAt":"2026-10-21T08:00:00Z"}`
 
 const budgetFiringJSON = `{"id":"ann_2","date":"2026-10-22","source":"budgetAlert","costReportIds":["crp_1"],
@@ -38,10 +39,11 @@ func TestListAnnotationsSendsEveryFilter(t *testing.T) {
 	}
 	note, firing := list.Data[0], list.Data[1]
 	if note.Source != "manual" || note.Text == nil || *note.Text != "Reserved instances bought" ||
+		note.Category == nil || *note.Category != "business" ||
 		len(note.CostReportIDs) != 2 || note.CreatedByUserID == nil || note.ResolvedAt != nil || note.ETag != "" {
 		t.Fatalf("decoded the note as %+v", note)
 	}
-	if firing.Source != "budgetAlert" || firing.Text != nil || firing.BudgetID == nil || *firing.BudgetID != "bdg_1" ||
+	if firing.Source != "budgetAlert" || firing.Text != nil || firing.Category != nil || firing.BudgetID == nil || *firing.BudgetID != "bdg_1" ||
 		firing.SourceName == nil || *firing.SourceName != "Production" ||
 		firing.ThresholdPercent == nil || *firing.ThresholdPercent != 80 ||
 		firing.ThresholdBasis == nil || *firing.ThresholdBasis != "forecast" ||
@@ -267,5 +269,142 @@ func TestAnnotationUpdateOfAnAlertsFiringIsAConflict(t *testing.T) {
 	})
 	if !IsConflict(err) {
 		t.Fatalf("got %v, want a conflict", err)
+	}
+}
+
+const wholeWorkspaceNoteJSON = `{"id":"ann_3","date":"2026-10-21","source":"manual","text":"Deployed api 2.4","costReportIds":[],
+	"wholeWorkspace":true,"tags":["release","env:prod"],"url":"https://ci.example.com/runs/42",
+	"context":[{"key":"commit","value":"3f2a9c1"}],"occurredAt":"2026-10-20T23:30:00Z",
+	"appliesTo":"[{\"field\":\"Provider\",\"operator\":\"In\",\"values\":[\"aws\"]}]","createdAt":"2026-10-21T08:00:00Z"}`
+
+func TestCreateAnnotationSendsAWholeWorkspaceNoteAndDecodesWhatItCarries(t *testing.T) {
+	c, got := testClient(t, stub{201, wholeWorkspaceNoteJSON})
+	at := time.Date(2026, 10, 20, 23, 30, 0, 0, time.UTC)
+
+	annotation, err := c.CreateAnnotation(context.Background(), &CreateAnnotationInput{
+		Text:           "Deployed api 2.4",
+		CostReportIDs:  []string{},
+		WholeWorkspace: true,
+		Tags:           []string{"Release", "env:prod"},
+		URL:            "https://ci.example.com/runs/42",
+		Context:        []AnnotationContextEntry{{Key: "commit", Value: "3f2a9c1"}},
+		OccurredAt:     &at,
+		AppliesTo:      `[{"field":"Provider","operator":"In","values":["aws"]}]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantBody(t, g, "wholeWorkspace", true)
+	wantBody(t, g, "url", "https://ci.example.com/runs/42")
+	wantBody(t, g, "occurredAt", "2026-10-20T23:30:00Z")
+	if _, sent := g.Body["date"]; sent {
+		t.Error("sent an empty date; a note naming its instant leaves the day to the server")
+	}
+	if tags, _ := g.Body["tags"].([]any); len(tags) != 2 || tags[0] != "Release" {
+		t.Errorf("sent tags %v", g.Body["tags"])
+	}
+	if pairs, _ := g.Body["context"].([]any); len(pairs) != 1 {
+		t.Errorf("sent context %v", g.Body["context"])
+	}
+	if !annotation.WholeWorkspace || len(annotation.Tags) != 2 || annotation.URL == nil ||
+		len(annotation.Context) != 1 || annotation.Context[0].Value != "3f2a9c1" ||
+		annotation.OccurredAt == nil || !annotation.OccurredAt.Equal(at) || annotation.AppliesTo == nil {
+		t.Fatalf("decoded %+v", annotation)
+	}
+}
+
+func TestCreateAnnotationOnReportsSendsNoneOfTheOptionalFields(t *testing.T) {
+	c, got := testClient(t, stub{201, noteJSON})
+
+	if _, err := c.CreateAnnotation(context.Background(), &CreateAnnotationInput{
+		Date: "2026-10-20", Text: "n", CostReportIDs: []string{"crp_1"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"wholeWorkspace", "tags", "url", "context", "occurredAt", "appliesTo"} {
+		if _, sent := (*got)[0].Body[field]; sent {
+			t.Errorf("sent %s on a note that sets none", field)
+		}
+	}
+}
+
+func TestUpdateAnnotationLeavesNilFieldsOutAndSendsEmptyOnesToClearThem(t *testing.T) {
+	c, got := testClient(t, stub{200, wholeWorkspaceNoteJSON}, stub{200, wholeWorkspaceNoteJSON})
+	ctx := context.Background()
+
+	if _, err := c.UpdateAnnotation(ctx, "ws_1", "ann_3", &UpdateAnnotationInput{
+		Date: "2026-10-21", Text: "Deployed api 2.4.1", CostReportIDs: []string{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	empty, none, clear := "", []string{}, []AnnotationContextEntry{}
+	if _, err := c.UpdateAnnotation(ctx, "ws_1", "ann_3", &UpdateAnnotationInput{
+		Text: "Deployed api 2.4.1", CostReportIDs: []string{}, URL: &empty, Tags: &none, Context: &clear,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, field := range []string{"wholeWorkspace", "tags", "url", "context", "occurredAt", "appliesTo"} {
+		if _, sent := (*got)[0].Body[field]; sent {
+			t.Errorf("the first update sent %s; a field left nil keeps the note's", field)
+		}
+	}
+	second := (*got)[1].Body
+	if second["url"] != "" {
+		t.Errorf("sent url %v; an empty one clears it", second["url"])
+	}
+	if tags, ok := second["tags"].([]any); !ok || len(tags) != 0 {
+		t.Errorf("sent tags %v; an empty list clears them", second["tags"])
+	}
+	if pairs, ok := second["context"].([]any); !ok || len(pairs) != 0 {
+		t.Errorf("sent context %v; an empty list clears it", second["context"])
+	}
+	if _, sent := second["date"]; sent {
+		t.Error("sent an empty date")
+	}
+}
+
+func TestListAnnotationsSendsTheSearchRepeatingEachListedValue(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"https://api.test/v1/annotations"},"data":[]}`})
+
+	if _, err := c.ListAnnotations(context.Background(), "ws_1", &ListAnnotationsOptions{
+		Text: "graviton", Sources: []string{"manual", "budgetAlert"}, Categories: []string{"business"},
+		Tags: []string{"release", "env:prod"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantQuery(t, g, "text", "graviton")
+	wantQuery(t, g, "categories", "business")
+	if sources := g.Query["sources"]; len(sources) != 2 || sources[0] != "manual" || sources[1] != "budgetAlert" {
+		t.Errorf("sent sources %v", sources)
+	}
+	if tags := g.Query["tags"]; len(tags) != 2 || tags[1] != "env:prod" {
+		t.Errorf("sent tags %v", tags)
+	}
+}
+
+func TestListChangeEventsSendsTheRangeAndDecodesACommitmentWithoutALink(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"https://api.test/v1/change-events"},"data":[
+		{"kind":"deployment","subject":"acme/shop","label":"production","url":"https://github.com/acme/shop/deployments","occurredAt":"2026-10-20T14:30:00Z"},
+		{"kind":"commitmentStarted","subject":"Production RIs","label":"ReservedInstance","occurredAt":"2026-10-12T00:00:00Z"}]}`})
+
+	list, err := c.ListChangeEvents(context.Background(), "ws_1", &ListChangeEventsOptions{
+		StartDate: "2026-10-01", EndDate: "2026-10-31", PageOptions: PageOptions{Page: 2, Limit: 50},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "GET", "/v1/change-events")
+	wantQuery(t, g, "workspaceId", "ws_1")
+	wantQuery(t, g, "startDate", "2026-10-01")
+	wantQuery(t, g, "endDate", "2026-10-31")
+	wantQuery(t, g, "page", "2")
+	wantQuery(t, g, "limit", "50")
+	if len(list.Data) != 2 || list.Data[0].URL == nil || list.Data[1].URL != nil ||
+		list.Data[1].Kind != "commitmentStarted" || list.Data[1].Subject != "Production RIs" {
+		t.Fatalf("decoded %+v", list.Data)
 	}
 }

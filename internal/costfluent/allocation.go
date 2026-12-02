@@ -243,3 +243,69 @@ func (c *Client) GetAllocationCoverage(
 	}
 	return &coverage, nil
 }
+
+// PreviewAllocationRuleInput is a candidate rule and the window to try it over. StartDate and
+// EndDate are calendar days in YYYY-MM-DD form, both included, at most 366 days apart. Filter is
+// CQL text or the cost filter JSON document. Priority places the candidate among the saved rules
+// (lower wins); nil takes the API's default, 100. WorkspaceID falls back to the client's default.
+type PreviewAllocationRuleInput struct {
+	WorkspaceID string `json:"workspaceId"`
+	StartDate   string `json:"startDate"`
+	EndDate     string `json:"endDate"`
+	Filter      string `json:"filter"`
+	SegmentID   string `json:"segmentId"`
+	Priority    *int   `json:"priority,omitempty"`
+}
+
+// AllocationRulePreview is what a candidate rule would move in one billing currency: the cost and
+// rows it would claim, coverage before and after, and each segment's allocation before and after,
+// which says which segments it takes cost from. MatchedCost is what its filter matches whichever
+// rule claims it, and ClaimedEarlier the earlier enabled rules that already claim part of that.
+type AllocationRulePreview struct {
+	BillingCurrency  string                       `json:"billingCurrency"`
+	MovedCost        Decimal                      `json:"movedCost"`
+	MovedRecordCount int64                        `json:"movedRecordCount"`
+	CoverageBefore   float64                      `json:"coverageBefore"`
+	CoverageAfter    float64                      `json:"coverageAfter"`
+	SegmentChanges   []AllocationRuleSegmentDelta `json:"segmentChanges"`
+	MatchedCost      Decimal                      `json:"matchedCost"`
+	ClaimedEarlier   []AllocationRuleClaim        `json:"claimedEarlier"`
+}
+
+// AllocationRuleClaim is an earlier rule that claims part of what a candidate matches, and that part.
+type AllocationRuleClaim struct {
+	RuleID string  `json:"ruleId"`
+	Name   string  `json:"name"`
+	Cost   Decimal `json:"cost"`
+}
+
+// AllocationRuleSegmentDelta is one segment's allocation without and with the candidate rule.
+type AllocationRuleSegmentDelta struct {
+	Name            string  `json:"name"`
+	CostCentre      string  `json:"costCentre"`
+	AllocatedBefore Decimal `json:"allocatedBefore"`
+	AllocatedAfter  Decimal `json:"allocatedAfter"`
+	Delta           Decimal `json:"delta"`
+}
+
+// PreviewAllocationRule shows what a rule would move before it exists, one entry per billing
+// currency, and saves nothing. It needs viewCostAllocation and viewCosts. A preview is a POST
+// without an Idempotency-Key, so the client resends it after a rate limit only, never after a
+// server error.
+func (c *Client) PreviewAllocationRule(ctx context.Context, input *PreviewAllocationRuleInput) ([]AllocationRulePreview, error) {
+	body := *input
+	var err error
+	if body.WorkspaceID, err = c.requireWorkspace(body.WorkspaceID); err != nil {
+		return nil, err
+	}
+	req, err := c.newRequest(ctx, http.MethodPost, "/v1/allocation/rules/preview", &body)
+	if err != nil {
+		return nil, err
+	}
+
+	var preview []AllocationRulePreview
+	if err := c.do(req, &preview); err != nil {
+		return nil, err
+	}
+	return preview, nil
+}

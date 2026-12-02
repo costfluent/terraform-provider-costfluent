@@ -231,3 +231,107 @@ func TestCostEstimateChangesMatchTheContract(t *testing.T) {
 func TestCostEstimateStatesMatchTheContract(t *testing.T) {
 	wantContractValues(t, "CostEstimateState", CostEstimateStates())
 }
+
+// A list leaves each estimate's resources out; a pull request's estimate names no plan.
+func TestListCostEstimatesSendsItsFiltersAndReadsOnePage(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"/v1/cost-estimates?page=1","next":"/v1/cost-estimates?page=2"},
+		"data":[{"id":"est_1","workspaceId":"wsp_1","repository":"acme/infra","pullRequest":42,"plan":null,"source":"infracost",
+		"sourceVersion":"0.10.41","commit":"0123abc","url":"https://github.com/acme/infra/pull/42","currency":"EUR",
+		"tag":{"key":"costfluent-estimate","value":"acme-infra-42"},"state":"reconciled","appliedOn":"2026-09-01",
+		"outcome":"reconciled",` + plannedJSON + `,"actual":{"monthlyCostBefore":"10.00000000","monthlyCostAfter":"40.00000000",
+		"monthlyChange":"30.00000000","monthlyVariance":"4.87654322","billingCurrency":"USD","exchangeRate":"0.92000000"},
+		"resourceCount":2,"resources":null,"createdAt":"2026-08-30T10:00:00Z","updatedAt":"2026-08-31T10:00:00Z",
+		"closedAt":"2026-10-02T00:00:00Z"}]}`})
+
+	estimates, err := c.ListCostEstimates(context.Background(), "ws_1", &ListCostEstimatesOptions{
+		State: CostEstimateStateReconciled, Repository: "acme/infra", PullRequest: 42, Plan: "nightly",
+		PageOptions: PageOptions{Page: 1, Limit: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "GET", "/v1/cost-estimates")
+	for key, want := range map[string]string{
+		"workspaceId": "ws_1", "state": "reconciled", "repository": "acme/infra", "pullRequest": "42", "plan": "nightly",
+		"page": "1", "limit": "10",
+	} {
+		wantQuery(t, g, key, want)
+	}
+	if !estimates.Links.HasNextPage() || len(estimates.Data) != 1 {
+		t.Fatalf("decoded %+v", estimates)
+	}
+	e := estimates.Data[0]
+	if e.ID != "est_1" || e.WorkspaceID != "wsp_1" || e.Repository == nil || *e.Repository != "acme/infra" ||
+		e.PullRequest == nil || *e.PullRequest != 42 || e.Plan != nil || e.Source != "infracost" || e.Currency != "EUR" ||
+		e.Tag == nil || e.Tag.Value != "acme-infra-42" || e.State != CostEstimateStateReconciled ||
+		e.AppliedOn == nil || *e.AppliedOn != "2026-09-01" || e.Outcome == nil || *e.Outcome != CostEstimateOutcomeReconciled ||
+		e.Planned.MonthlyChange != "25.12345678" || e.Planned.UnpricedResources != 1 || e.ResourceCount != 2 ||
+		e.Resources != nil || e.UpdatedAt == nil || e.ClosedAt == nil {
+		t.Fatalf("decoded %+v", e)
+	}
+	if e.Actual == nil || e.Actual.MonthlyVariance != "4.87654322" || e.Actual.BillingCurrency == nil ||
+		*e.Actual.BillingCurrency != "USD" || e.Actual.ExchangeRate == nil || *e.Actual.ExchangeRate != "0.92000000" {
+		t.Fatalf("decoded actual %+v", e.Actual)
+	}
+}
+
+func TestListCostEstimatesWithoutOptionsSendsOnlyTheWorkspace(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"/v1/cost-estimates"},"data":[]}`})
+
+	if _, err := c.ListCostEstimates(context.Background(), "", nil); err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantQuery(t, g, "workspaceId", "ws_default")
+	if len(g.Query) != 1 {
+		t.Errorf("query %v, want the workspace alone", g.Query)
+	}
+}
+
+// An open estimate has no outcome and no measured figures; each resource carries its planned cost,
+// nil when unpriced, and once reconciled whether the reconciliation found it.
+func TestGetCostEstimateReadsEachResource(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"est_1","workspaceId":"wsp_1","repository":null,"pullRequest":null,"plan":"nightly",
+		"source":"infracost","sourceVersion":null,"commit":null,"url":null,"currency":"EUR","tag":null,"state":"applied",
+		"appliedOn":"2026-09-01","outcome":null,` + plannedJSON + `,"actual":null,"resourceCount":2,
+		"resources":[{"address":"aws_instance.web","type":"aws_instance","change":"replace","monthlyCostBefore":"10.00000000",
+		"monthlyCostAfter":"35.12345678","plannedChange":"25.12345678","resourceIds":["i-0abc"],"appliedResourceIds":["i-0def"],
+		"match":"matched","actualMonthlyCostBefore":"10.00000000","actualMonthlyCostAfter":"40.00000000","actualChange":"30.00000000"},
+		{"address":"aws_s3_bucket.logs","type":"aws_s3_bucket","change":"create","monthlyCostBefore":null,"monthlyCostAfter":null,
+		"plannedChange":null,"resourceIds":[],"appliedResourceIds":[],"match":null,"actualMonthlyCostBefore":null,
+		"actualMonthlyCostAfter":null,"actualChange":null}],"createdAt":"2026-08-30T10:00:00Z","updatedAt":null,"closedAt":null}`})
+
+	estimate, err := c.GetCostEstimate(context.Background(), "est_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "GET", "/v1/cost-estimates/est_1")
+	// The estimate's id names its workspace; the operation takes none.
+	if len(g.Query) != 0 {
+		t.Errorf("query %v, want none", g.Query)
+	}
+	if estimate.Plan == nil || *estimate.Plan != "nightly" || estimate.Repository != nil || estimate.Tag != nil ||
+		estimate.Outcome != nil || estimate.Actual != nil || estimate.State != CostEstimateStateApplied || len(estimate.Resources) != 2 {
+		t.Fatalf("decoded %+v", estimate)
+	}
+	web, logs := estimate.Resources[0], estimate.Resources[1]
+	if web.Address != "aws_instance.web" || web.Change != CostEstimateChangeReplace || web.PlannedChange == nil ||
+		*web.PlannedChange != "25.12345678" || web.AppliedResourceIDs[0] != "i-0def" || web.Match == nil ||
+		*web.Match != CostEstimateLineMatched || web.ActualChange == nil || *web.ActualChange != "30.00000000" {
+		t.Fatalf("decoded %+v", web)
+	}
+	if logs.MonthlyCostAfter != nil || logs.PlannedChange != nil || logs.Match != nil || logs.ActualMonthlyCostAfter != nil ||
+		len(logs.ResourceIDs) != 0 {
+		t.Fatalf("decoded %+v", logs)
+	}
+}
+
+func TestCostEstimateOutcomesMatchTheContract(t *testing.T) {
+	wantContractValues(t, "CostEstimateOutcome", CostEstimateOutcomes())
+}
+
+func TestCostEstimateLineMatchesMatchTheContract(t *testing.T) {
+	wantContractValues(t, "CostEstimateLineMatch", CostEstimateLineMatches())
+}

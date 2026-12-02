@@ -35,20 +35,26 @@ type VirtualTagResource struct {
 }
 
 type VirtualTagResourceModel struct {
-	ID               types.String          `tfsdk:"id"`
-	WorkspaceID      types.String          `tfsdk:"workspace_id"`
-	Key              types.String          `tfsdk:"key"`
-	Description      types.String          `tfsdk:"description"`
-	DefaultValue     types.String          `tfsdk:"default_value"`
-	CollapsedTagKeys types.List            `tfsdk:"collapsed_tag_keys"`
-	Rules            []VirtualTagRuleModel `tfsdk:"rule"`
-	CreatedAt        types.String          `tfsdk:"created_at"`
-	UpdatedAt        types.String          `tfsdk:"updated_at"`
+	ID               types.String                  `tfsdk:"id"`
+	WorkspaceID      types.String                  `tfsdk:"workspace_id"`
+	Key              types.String                  `tfsdk:"key"`
+	Description      types.String                  `tfsdk:"description"`
+	DefaultValue     types.String                  `tfsdk:"default_value"`
+	CollapsedTagKeys types.List                    `tfsdk:"collapsed_tag_keys"`
+	Rules            []VirtualTagRuleModel         `tfsdk:"rule"`
+	ValueMap         []VirtualTagValueMappingModel `tfsdk:"value_map"`
+	CreatedAt        types.String                  `tfsdk:"created_at"`
+	UpdatedAt        types.String                  `tfsdk:"updated_at"`
 }
 
 type VirtualTagRuleModel struct {
 	Value  types.String `tfsdk:"value"`
 	Filter types.String `tfsdk:"filter"`
+}
+
+type VirtualTagValueMappingModel struct {
+	Spellings []types.String `tfsdk:"spellings"`
+	Value     types.String   `tfsdk:"value"`
 }
 
 // virtualTagDescriptionMaxLength is the API's limit on a virtual tag description.
@@ -170,6 +176,33 @@ func (r *VirtualTagResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					},
 				},
 			},
+			"value_map": schema.ListNestedBlock{
+				Description: "Spellings that read as one value, whether a collapsed tag key or a rule gave them, such as prod and prd " +
+					"as production. Spellings compare without case and the API stores them lowercased; one spelling belongs to one entry. " +
+					"At most 100 entries.",
+				Validators: []validator.List{
+					listvalidator.SizeAtMost(100),
+				},
+				NestedObject: schema.NestedBlockObject{
+					Attributes: map[string]schema.Attribute{
+						"spellings": schema.ListAttribute{
+							Required:    true,
+							ElementType: types.StringType,
+							Description: "The spellings that read as value.",
+							Validators: []validator.List{
+								listvalidator.SizeAtLeast(1),
+							},
+						},
+						"value": schema.StringAttribute{
+							Required:    true,
+							Description: "The value they read as.",
+							Validators: []validator.String{
+								stringvalidator.LengthBetween(1, 256),
+							},
+						},
+					},
+				},
+			},
 		},
 	}
 }
@@ -195,6 +228,7 @@ func (r *VirtualTagResource) Create(ctx context.Context, req resource.CreateRequ
 		DefaultValue:     knownString(plan.DefaultValue),
 		CollapsedTagKeys: collapsed,
 		Rules:            virtualTagRulesOf(plan.Rules),
+		ValueMap:         virtualTagValueMapOf(plan.ValueMap),
 	})
 	if err != nil {
 		createFailed(ctx, resp, "Failed to create virtual tag", err, plan.WorkspaceID)
@@ -245,6 +279,7 @@ func (r *VirtualTagResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 	rules := virtualTagRulesOf(plan.Rules)
+	valueMap := virtualTagValueMapOf(plan.ValueMap)
 
 	tag, err := r.client.UpdateVirtualTag(ctx, state.ID.ValueString(), &costfluent.UpdateVirtualTagInput{
 		WorkspaceID:       state.WorkspaceID.ValueString(),
@@ -255,6 +290,7 @@ func (r *VirtualTagResource) Update(ctx context.Context, req resource.UpdateRequ
 		ClearDefaultValue: plan.DefaultValue.IsNull(),
 		CollapsedTagKeys:  &collapsed,
 		Rules:             &rules,
+		ValueMap:          &valueMap,
 	}, ifMatch(ctx, req.Private, &resp.Diagnostics))
 	if changedOutsideTerraform(err, &resp.Diagnostics, "Virtual tag", false) {
 		return
@@ -307,6 +343,40 @@ func virtualTagRulesOf(rules []VirtualTagRuleModel) []costfluent.VirtualTagRule 
 	return out
 }
 
+func virtualTagValueMapOf(entries []VirtualTagValueMappingModel) []costfluent.VirtualTagValueMapping {
+	out := make([]costfluent.VirtualTagValueMapping, 0, len(entries))
+	for _, entry := range entries {
+		spellings := make([]string, 0, len(entry.Spellings))
+		for _, spelling := range entry.Spellings {
+			spellings = append(spellings, spelling.ValueString())
+		}
+		out = append(out, costfluent.VirtualTagValueMapping{Spellings: spellings, Value: entry.Value.ValueString()})
+	}
+	return out
+}
+
+// valueMapModelOf writes the stored value map into the model. The API lowercases each spelling, so
+// a configured spelling equal to the stored one but for case is kept as configured, which plans no
+// change that is not one.
+func valueMapModelOf(stored []costfluent.VirtualTagValueMapping, configured []VirtualTagValueMappingModel) []VirtualTagValueMappingModel {
+	if len(stored) == 0 {
+		return nil
+	}
+	out := make([]VirtualTagValueMappingModel, 0, len(stored))
+	for i, entry := range stored {
+		spellings := make([]types.String, 0, len(entry.Spellings))
+		for j, spelling := range entry.Spellings {
+			if i < len(configured) && j < len(configured[i].Spellings) && strings.EqualFold(configured[i].Spellings[j].ValueString(), spelling) {
+				spellings = append(spellings, configured[i].Spellings[j])
+				continue
+			}
+			spellings = append(spellings, types.StringValue(spelling))
+		}
+		out = append(out, VirtualTagValueMappingModel{Spellings: spellings, Value: types.StringValue(entry.Value)})
+	}
+	return out
+}
+
 // mapVirtualTagToModel writes the stored tag into the model. A filter the API returns in a
 // different form that means the same keeps the configured string, and an unset collapsed_tag_keys
 // stays unset while the API holds none, so neither plans a change that is not one.
@@ -343,6 +413,7 @@ func mapVirtualTagToModel(
 		rules = append(rules, VirtualTagRuleModel{Value: types.StringValue(rule.Value), Filter: filter})
 	}
 	model.Rules = rules
+	model.ValueMap = valueMapModelOf(t.ValueMap, model.ValueMap)
 
 	return diags
 }

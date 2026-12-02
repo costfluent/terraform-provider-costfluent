@@ -3,6 +3,7 @@ package datasources
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/apidiag"
 	"github.com/costfluent/terraform-provider-costfluent/internal/costfluent"
@@ -36,10 +37,13 @@ type CostDataDataSourceModel struct {
 	TotalCost    types.String `tfsdk:"total_cost"`
 	TotalRecords types.Int64  `tfsdk:"total_records"`
 	Currency     types.String `tfsdk:"currency"`
+	// ConnectionsWithoutHours names, for an hourly read, the connections whose cost no hour holds.
+	ConnectionsWithoutHours types.List `tfsdk:"connections_without_hours"`
 }
 
 type CostDataRowModel struct {
 	Date          types.String  `tfsdk:"date"`
+	Hour          types.String  `tfsdk:"hour"`
 	Dimensions    types.Map     `tfsdk:"dimensions"`
 	Cost          types.String  `tfsdk:"cost"`
 	ListCost      types.String  `tfsdk:"list_cost"`
@@ -51,6 +55,7 @@ type CostDataRowModel struct {
 
 var costDataRowAttrTypes = map[string]attr.Type{
 	"date":           types.StringType,
+	"hour":           types.StringType,
 	"dimensions":     types.MapType{ElemType: types.StringType},
 	"cost":           types.StringType,
 	"list_cost":      types.StringType,
@@ -86,7 +91,7 @@ func (d *CostDataDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 			},
 			"granularity": schema.StringAttribute{
 				Optional:    true,
-				Description: "Period each row covers: day, week, month, quarter, or cumulative for daily points that each carry the window's running total. Defaults to day.",
+				Description: "Period each row covers: day, week, month, quarter, cumulative for daily points that each carry the window's running total, or hour for UTC hours, each row carrying its hour, over at most 31 days within the last 62, from the connections with hourly_cost on. Defaults to day.",
 			},
 			"group_by": schema.ListAttribute{
 				Optional:    true,
@@ -127,6 +132,10 @@ func (d *CostDataDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 							Computed:    true,
 							Description: "First day of the period the row covers.",
 						},
+						"hour": schema.StringAttribute{
+							Computed:    true,
+							Description: "With granularity hour, the UTC hour the row starts at (RFC 3339), on date; null otherwise.",
+						},
 						"dimensions": schema.MapAttribute{
 							Computed:    true,
 							ElementType: types.StringType,
@@ -162,6 +171,11 @@ func (d *CostDataDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 			"total_cost": schema.StringAttribute{
 				Computed:    true,
 				Description: "Total cost of the rows in `currency`; rows of spend no exchange rate converts keep their billing currency and are not in it.",
+			},
+			"connections_without_hours": schema.ListAttribute{
+				Computed:    true,
+				ElementType: types.StringType,
+				Description: "With granularity hour, the IDs of the connections with no hourly cost in the window, whose cost is missing from every hour rather than zero; empty otherwise.",
 			},
 			"total_records": schema.Int64Attribute{
 				Computed:    true,
@@ -234,6 +248,7 @@ func (d *CostDataDataSource) Read(ctx context.Context, req datasource.ReadReques
 		resp.Diagnostics.Append(diags...)
 		rows[i] = CostDataRowModel{
 			Date:          types.StringValue(row.Date),
+			Hour:          hourValue(row.Hour),
 			Dimensions:    dims,
 			Cost:          decimalValue(row.Cost),
 			ListCost:      decimalValue(row.ListCost),
@@ -249,8 +264,19 @@ func (d *CostDataDataSource) Read(ctx context.Context, req datasource.ReadReques
 	config.TotalCost = decimalValue(result.Meta.TotalCost)
 	config.TotalRecords = types.Int64Value(int64(result.Meta.TotalRecords))
 	config.Currency = types.StringValue(result.Meta.Currency)
+	withoutHours, diags := types.ListValueFrom(ctx, types.StringType, append([]string{}, result.Meta.ConnectionsWithoutHours...))
+	resp.Diagnostics.Append(diags...)
+	config.ConnectionsWithoutHours = withoutHours
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &config)...)
+}
+
+// hourValue is a row's UTC hour as RFC 3339, null for a row of any other granularity.
+func hourValue(hour *time.Time) types.String {
+	if hour == nil {
+		return types.StringNull()
+	}
+	return types.StringValue(hour.UTC().Format(time.RFC3339))
 }
 
 // slotsByCanonicalKey maps the key the API answers each slot under to the slot as configured. The

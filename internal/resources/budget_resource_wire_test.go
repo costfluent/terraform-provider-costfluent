@@ -72,6 +72,9 @@ func fakeBudgets(api *fakeapi.Server) {
 				}
 				obj["amount"] = eightDecimals(body["amount"])
 			}
+			obj["carryOn"] = body["carryOn"] != false
+			obj["split"] = body["split"]
+			setLines(obj, body["lines"])
 			return obj
 		},
 		Apply: func(obj, body map[string]any) {
@@ -114,9 +117,54 @@ func fakeBudgets(api *fakeapi.Server) {
 					a.(map[string]any)["appIds"] = channels(ids)
 				}
 			}
+			if body["clearSplit"] == true {
+				obj["split"] = nil
+				setLines(obj, nil)
+			}
+			if split, ok := body["split"]; ok {
+				obj["split"] = split
+			}
+			if lines, ok := body["lines"]; ok {
+				setLines(obj, lines)
+			}
+			if carryOn, ok := body["carryOn"]; ok {
+				obj["carryOn"] = carryOn
+			}
 			obj["updatedAt"] = "2026-10-04T12:00:00Z"
 		},
 	})
+}
+
+// setLines stores sent lines as the API answers them: ordered by value, each with one amount per
+// stored period at eight decimals, a single amount repeated over every period.
+func setLines(obj map[string]any, sent any) {
+	lines := []any{}
+	items, _ := sent.([]any)
+	for _, item := range items {
+		line := item.(map[string]any)
+		amounts := []any{}
+		if given, ok := line["amounts"].([]any); ok {
+			for _, a := range given {
+				a := a.(map[string]any)
+				amounts = append(amounts, map[string]any{"periodStart": a["periodStart"], "amount": eightDecimals(a["amount"])})
+			}
+		} else {
+			for _, p := range obj["periods"].([]any) {
+				amounts = append(amounts, map[string]any{"periodStart": p.(map[string]any)["startDate"], "amount": eightDecimals(line["amount"])})
+			}
+		}
+		// The API keeps a line's amounts in period order and its channels by id.
+		slices.SortFunc(amounts, func(a, b any) int {
+			return cmp.Compare(a.(map[string]any)["periodStart"].(string), b.(map[string]any)["periodStart"].(string))
+		})
+		appIDs := slices.Clone(channels(line["appIds"]))
+		slices.SortFunc(appIDs, func(a, b any) int { return cmp.Compare(a.(string), b.(string)) })
+		lines = append(lines, map[string]any{"value": line["value"], "teamId": line["teamId"], "appIds": appIDs, "amounts": amounts})
+	}
+	slices.SortFunc(lines, func(a, b any) int {
+		return cmp.Compare(a.(map[string]any)["value"].(string), b.(map[string]any)["value"].(string))
+	})
+	obj["lines"] = lines
 }
 
 // replaceAlerts is the sent thresholds in the API's order: a basis left out is actual, one kept at
@@ -1477,4 +1525,163 @@ func TestBudgetAmountOutsideTheAPIsRuleIsRefusedAtPlan(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A split budget sends its split, its lines and carry on; state keeps the configured order and the
+// amount a line was written with; an edit sends the lines whole, a removed split clears them, and
+// an import plans nothing.
+func TestBudgetSplitLinesAndCarryOn(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+	lastUpdate := func() fakeapi.Request {
+		return api.LastRequest(http.MethodPut, "/v1/budgets/"+budgetOnlyID(t, api))
+	}
+	split := `  split = { dimension = "tag", key = "team" }
+  carry_on = false
+  lines = [
+    { value = "search", amount = "100", team_id = "team_0000000000000000000001", app_ids = ["app_email"] },
+    { value = "payments", amounts = [
+      { period_start = "2026-10-01", amount = "200.0" },
+      { period_start = "2026-11-01", amount = "250" },
+    ] },
+  ]
+`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: budgetConfig(api, "Platform", "500", split),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.b", "split.dimension", "tag"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "split.key", "team"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "carry_on", "false"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.0.value", "search"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.0.amount", "100"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "lines.0.amounts.#"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.0.team_id", "team_0000000000000000000001"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.0.app_ids.0", "app_email"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.1.value", "payments"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.1.amounts.0.amount", "200.0"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.1.amounts.1.amount", "250"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/budgets")
+						lines, _ := create.Body["lines"].([]any)
+						sentSplit, _ := create.Body["split"].(map[string]any)
+						switch {
+						case sentSplit["dimension"] != "tag" || sentSplit["key"] != "team":
+							return fmt.Errorf("create split = %s", create.Raw)
+						case create.Body["carryOn"] != false || len(lines) != 2:
+							return fmt.Errorf("create body = %s", create.Raw)
+						case lines[0].(map[string]any)["amount"] != "100" || lines[1].(map[string]any)["amounts"] == nil:
+							return fmt.Errorf("create lines = %v", lines)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				// The same configuration plans nothing: the lines' order and scales hold.
+				Config:   budgetConfig(api, "Platform", "500", split),
+				PlanOnly: true,
+			},
+			{
+				Config: budgetConfig(api, "Platform", "500", `  split = { dimension = "tag", key = "team" }
+  lines = [{ value = "search", amount = "150" }]
+`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "carry_on", "true"),
+					func(*terraform.State) error {
+						update := lastUpdate()
+						lines, _ := update.Body["lines"].([]any)
+						if len(lines) != 1 || update.Body["carryOn"] != true || update.Body["split"] == nil {
+							return fmt.Errorf("update body = %s", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:            "costfluent_budget.b",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"workspace_id"},
+			},
+			{
+				Config: budgetConfig(api, "Platform", "500", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "split.dimension"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "lines.#"),
+					func(*terraform.State) error {
+						update := lastUpdate()
+						if update.Body["clearSplit"] != true || len(update.Body) != 1 {
+							return fmt.Errorf("update body = %s, want only clearSplit", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func TestBudgetLinesRefusedAtPlan(t *testing.T) {
+	t.Parallel()
+
+	for name, attrs := range map[string]string{
+		"lines without a split":     "  lines = [{ value = \"search\", amount = \"1\" }]\n",
+		"a line with both amounts":  "  split = { dimension = \"serviceName\" }\n  lines = [{ value = \"EC2\", amount = \"1\", amounts = [{ period_start = \"2026-10-01\", amount = \"1\" }] }]\n",
+		"a line with no amount":     "  split = { dimension = \"serviceName\" }\n  lines = [{ value = \"EC2\" }]\n",
+		"a blank value":             "  split = { dimension = \"serviceName\" }\n  lines = [{ value = \" \", amount = \"1\" }]\n",
+		"a split on a usage budget": usageBudgetAttrs("Tokens") + "  split = { dimension = \"serviceName\" }\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			api := fakeapi.New(t)
+			fakeBudgets(api)
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: factories,
+				Steps: []resource.TestStep{{
+					Config:      budgetConfig(api, "Platform", "500", attrs),
+					PlanOnly:    true,
+					ExpectError: regexp.MustCompile(`(?i)split|amount|lines|value`),
+				}},
+			})
+		})
+	}
+}
+
+// Configuration names a line's channels and amounts in any order, and an empty lines list; the API
+// answers them in its own order, which state must not take over, or the apply is inconsistent.
+func TestBudgetLinesKeepTheConfiguredOrder(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+	unordered := `  split = { dimension = "serviceName" }
+  lines = [{ value = "EC2", app_ids = ["app_b", "app_a"], amounts = [
+    { period_start = "2026-11-01", amount = "20" },
+    { period_start = "2026-10-01", amount = "10" },
+  ] }]
+`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: budgetConfig(api, "Platform", "500", unordered),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.0.app_ids.0", "app_b"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "lines.0.amounts.0.period_start", "2026-11-01"),
+				),
+			},
+			{Config: budgetConfig(api, "Platform", "500", unordered), PlanOnly: true},
+			{
+				Config: budgetConfig(api, "Platform", "500", "  split = { dimension = \"serviceName\" }\n  lines = []\n"),
+				Check:  resource.TestCheckResourceAttr("costfluent_budget.b", "lines.#", "0"),
+			},
+			{Config: budgetConfig(api, "Platform", "500", "  split = { dimension = \"serviceName\" }\n  lines = []\n"), PlanOnly: true},
+		},
+	})
 }

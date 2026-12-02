@@ -3,7 +3,12 @@ package costfluent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestCreateCostReportReadsItBack(t *testing.T) {
@@ -281,7 +286,7 @@ func TestGetCostReportDataReadsTheReportsNumbers(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"summary":{"totalCost":"12.50000000","currency":"USD","measure":"cost","comparedThrough":"2026-10-10","comparedCost":"11.00000000","previousComparedThrough":"2026-09-10"},
 		"series":[{"date":"2026-10-01","groups":[{"keys":["AmazonEC2"],"cost":"12.50000000","currency":"USD"}]}],
 		"breakdown":[{"keys":["AmazonEC2"],"cost":"12.50000000","percent":100}],
-		"startDate":"2026-10-01","endDate":"2026-10-31","dataThrough":"2026-10-12"}`})
+		"startDate":"2026-10-01","endDate":"2026-10-31","dataThrough":"2026-10-12","settledThrough":"2026-10-11","includesSampleData":true}`})
 
 	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
 	if err != nil {
@@ -290,11 +295,37 @@ func TestGetCostReportDataReadsTheReportsNumbers(t *testing.T) {
 	wantRequest(t, (*got)[0], "GET", "/v1/cost-reports/rpt_1/data")
 	wantQuery(t, (*got)[0], "workspaceId", "ws_1")
 	if data.Summary.TotalCost == nil || *data.Summary.TotalCost != "12.50000000" || len(data.Series) != 1 ||
-		len(data.Series[0].Groups) != 1 || data.Breakdown[0].Percent != 100 || data.DataThrough == nil ||
+		len(data.Series[0].Groups) != 1 || data.Breakdown[0].Percent != 100 || data.DataThrough == nil || !data.IncludesSampleData ||
+		data.SettledThrough == nil || *data.SettledThrough != "2026-10-11" ||
 		data.Summary.ComparedThrough == nil || *data.Summary.ComparedThrough != "2026-10-10" ||
 		data.Summary.ComparedCost == nil || *data.Summary.ComparedCost != "11.00000000" ||
 		data.Summary.PreviousComparedThrough == nil || *data.Summary.PreviousComparedThrough != "2026-09-10" {
 		t.Fatalf("decoded %+v", data)
+	}
+}
+
+func TestGetCostReportSQLReadsTheSQLOrTheReasons(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"dialect":"bigquery","sql":"SELECT 1 FROM focus_costs","unsupported":[]}`},
+		stub{200, `{"dialect":"snowflake","sql":null,"unsupported":[{"setting":"groupBy.segment","reason":"It is Costfluent's own allocation."}]}`})
+
+	written, err := c.GetCostReportSQL(context.Background(), "ws_1", "rpt_1", "bigquery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "GET", "/v1/cost-reports/rpt_1/sql")
+	wantQuery(t, (*got)[0], "workspaceId", "ws_1")
+	wantQuery(t, (*got)[0], "dialect", "bigquery")
+	if written.Dialect != "bigquery" || written.SQL == nil || *written.SQL != "SELECT 1 FROM focus_costs" || len(written.Unsupported) != 0 {
+		t.Fatalf("decoded %+v", written)
+	}
+
+	refused, err := c.GetCostReportSQL(context.Background(), "ws_1", "rpt_2", "snowflake")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused.SQL != nil || len(refused.Unsupported) != 1 || refused.Unsupported[0].Setting != "groupBy.segment" {
+		t.Fatalf("decoded %+v", refused)
 	}
 }
 
@@ -370,6 +401,7 @@ func TestGetCostReportDataReadsEachUsageGroupsUnitPrice(t *testing.T) {
 func TestGetCostReportDataReadsTheUnitCost(t *testing.T) {
 	c, _ := testClient(t, stub{200, `{"summary":{},"series":[],"breakdown":[],
 		"unitCost":{"metricId":"bmt_1","name":"Customers","unit":"customer","currency":"EUR","average":"2.50000000",
+		"metricChangePercent":50,
 		"series":[{"date":"2026-09-01","metricAmount":"40.00000000","unitCost":"2.50000000"},{"date":"2026-09-02"}]}}`})
 
 	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
@@ -378,7 +410,8 @@ func TestGetCostReportDataReadsTheUnitCost(t *testing.T) {
 	}
 	u := data.UnitCost
 	if u == nil || u.MetricID != "bmt_1" || u.Average == nil || *u.Average != "2.50000000" || len(u.Series) != 2 ||
-		u.Series[0].UnitCost == nil || *u.Series[0].UnitCost != "2.50000000" || u.Series[1].UnitCost != nil {
+		u.Series[0].UnitCost == nil || *u.Series[0].UnitCost != "2.50000000" || u.Series[1].UnitCost != nil ||
+		u.MetricChangePercent == nil || *u.MetricChangePercent != 50 {
 		t.Fatalf("decoded %+v", u)
 	}
 }
@@ -713,4 +746,237 @@ func TestGetCostReportDataFallsBackToTheDefaultWorkspace(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantQuery(t, (*got)[0], "workspaceId", "ws_default")
+}
+
+// A preview sends the definition a create would save, without a title or a folder, and answers what
+// GetCostReportData answers for the saved report.
+func TestPreviewCostReportSendsTheDefinitionAndReadsTheData(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"summary":{"totalCost":"12.50000000","currency":"USD","measure":"cost"},
+		"series":[{"date":"2026-10-01","groups":[{"keys":["AmazonEC2"],"cost":"12.50000000","currency":"USD"}]}],
+		"breakdown":[{"keys":["AmazonEC2"],"cost":"12.50000000","percent":100}],
+		"startDate":"2026-10-01","endDate":"2026-10-31","dataThrough":"2026-10-12"}`})
+
+	data, err := c.PreviewCostReport(context.Background(), &PreviewCostReportInput{
+		DateInterval: ptr("lastMonth"), ChartType: ptr("bar"), DateBin: ptr("day"), Filter: ptr("costs.provider = 'aws'"),
+		GroupBy:  []Grouping{{Dimension: "Tag", Key: ptr("team")}},
+		Settings: &CostReportSettingsInput{CompareToLastPeriod: ptr(true), ComparisonMode: ComparisonModeSamePeriodLastYear},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "POST", "/v1/cost-reports/preview")
+	if len(g.Query) != 0 {
+		t.Errorf("query %v, want none: the workspace goes in the body", g.Query)
+	}
+	for key, want := range map[string]any{
+		"workspaceId": "ws_default", "dateInterval": "lastMonth", "chartType": "bar", "dateBin": "day",
+		"filter": "costs.provider = 'aws'",
+	} {
+		wantBody(t, g, key, want)
+	}
+	for _, key := range []string{"title", "folderId", "chartAxis", "startDate", "endDate"} {
+		if v, sent := g.Body[key]; sent {
+			t.Errorf("sent %s = %v, which a preview does not take or was not set", key, v)
+		}
+	}
+	if groupBy, _ := g.Body["groupBy"].([]any); len(groupBy) != 1 {
+		t.Errorf("groupBy = %v, want one slot", g.Body["groupBy"])
+	} else if slot, _ := groupBy[0].(map[string]any); slot["dimension"] != "Tag" || slot["key"] != "team" {
+		t.Errorf("groupBy = %v", g.Body["groupBy"])
+	}
+	if settings, _ := g.Body["settings"].(map[string]any); settings["compareToLastPeriod"] != true ||
+		settings["comparisonMode"] != ComparisonModeSamePeriodLastYear || len(settings) != 2 {
+		t.Errorf("settings = %v", g.Body["settings"])
+	}
+	if data.Summary.TotalCost == nil || *data.Summary.TotalCost != "12.50000000" || len(data.Series) != 1 ||
+		data.Breakdown[0].Percent != 100 || data.DataThrough == nil || *data.DataThrough != "2026-10-12" {
+		t.Fatalf("decoded %+v", data)
+	}
+}
+
+// GroupBy reads as on a create: nil leaves the API's default grouping, empty asks for one total.
+func TestPreviewCostReportGroupBy(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"summary":{},"series":[],"breakdown":[]}`}, stub{200, `{"summary":{},"series":[],"breakdown":[]}`})
+
+	for _, groupBy := range [][]Grouping{nil, {}} {
+		if _, err := c.PreviewCostReport(context.Background(), &PreviewCostReportInput{WorkspaceID: "ws_1", GroupBy: groupBy}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantBody(t, (*got)[0], "workspaceId", "ws_1")
+	if v, sent := (*got)[0].Body["groupBy"]; sent {
+		t.Errorf("nil GroupBy sent %v", v)
+	}
+	if v, _ := (*got)[1].Body["groupBy"].([]any); v == nil || len(v) != 0 {
+		t.Errorf("empty GroupBy sent %v, want []", (*got)[1].Body["groupBy"])
+	}
+}
+
+// A preview stores nothing, but it is a POST without an Idempotency-Key: the transport resends it
+// after a rate limit, which refuses before any endpoint runs, and never after a server error, where
+// it cannot tell the preview did not run.
+func TestPreviewCostReportIsResentAfterARateLimitOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   int32
+	}{
+		{"rate limited", http.StatusTooManyRequests, 2},
+		{"server error", http.StatusBadGateway, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var posts atomic.Int32
+			c := retryingClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if key := r.Header.Get(idempotencyKeyHeader); key != "" {
+					t.Errorf("sent %s %q with a preview", idempotencyKeyHeader, key)
+				}
+				if posts.Add(1) == 1 {
+					w.Header().Set("Content-Type", "application/problem+json")
+					w.Header().Set("Retry-After", "1")
+					w.WriteHeader(tc.status)
+					_, _ = fmt.Fprintf(w, `{"status":%d,"title":"refused"}`, tc.status)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"summary":{},"series":[],"breakdown":[]}`)
+			})
+			recordSleeps(c)
+
+			_, err := c.PreviewCostReport(context.Background(), &PreviewCostReportInput{WorkspaceID: "ws_1"})
+			if tc.status == http.StatusTooManyRequests && err != nil {
+				t.Fatalf("err = %v, want the resent preview's answer", err)
+			}
+			if tc.status == http.StatusBadGateway && !IsServerError(err) {
+				t.Fatalf("err = %v, want the server error", err)
+			}
+			if posts.Load() != tc.want {
+				t.Fatalf("POST sent %d times, want %d", posts.Load(), tc.want)
+			}
+		})
+	}
+}
+
+func TestGetCostReportReadsItsSavedFilter(t *testing.T) {
+	c, _ := testClient(t,
+		stub{200, `{"id":"rpt_1","title":"Scoped","savedFilterId":"sf_1"}`},
+		stub{200, `{"id":"rpt_2","title":"Unscoped","savedFilterId":null}`},
+	)
+
+	scoped, err := c.GetCostReport(context.Background(), "ws_1", "rpt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if scoped.SavedFilterID == nil || *scoped.SavedFilterID != "sf_1" {
+		t.Fatalf("decoded saved filter %v, want sf_1", scoped.SavedFilterID)
+	}
+	unscoped, err := c.GetCostReport(context.Background(), "ws_1", "rpt_2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unscoped.SavedFilterID != nil {
+		t.Fatalf("decoded saved filter %v, want none", *unscoped.SavedFilterID)
+	}
+}
+
+// A preview binned by hour reads each period's hour, the comparison's paired hours and the
+// connections without hours.
+func TestPreviewCostReportByTheHourReadsTheHours(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"summary":{"totalCost":"6.00000000","currency":"USD","measure":"cost"},
+		"series":[{"date":"2026-11-27","hour":"2026-11-27T09:00:00Z","groups":[{"keys":[],"cost":"6.00000000"}]}],
+		"breakdown":[],"startDate":"2026-11-27","endDate":"2026-11-27",
+		"comparison":{"startDate":"2026-11-26","endDate":"2026-11-26","samePeriodLastYear":false,
+			"series":[{"date":"2026-11-27","previousDate":"2026-11-26","hour":"2026-11-27T09:00:00Z","previousHour":"2026-11-26T09:00:00Z","cost":"4.00000000"}]},
+		"connectionsWithoutHours":["prv_aws"]}`})
+
+	data, err := c.PreviewCostReport(context.Background(), &PreviewCostReportInput{
+		DateInterval: ptr("custom"), StartDate: ptr("2026-11-27"), EndDate: ptr("2026-11-27"), DateBin: ptr(GranularityHour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "dateBin", "hour")
+	nine := time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)
+	if h := data.Series[0].Hour; h == nil || !h.Equal(nine) {
+		t.Errorf("series hour %v, want %v", h, nine)
+	}
+	point := data.Comparison.Series[0]
+	if point.Hour == nil || !point.Hour.Equal(nine) || point.PreviousHour == nil || !point.PreviousHour.Equal(nine.AddDate(0, 0, -1)) {
+		t.Errorf("comparison point %+v, want 09:00 beside the day before's 09:00", point)
+	}
+	if len(data.ConnectionsWithoutHours) != 1 || data.ConnectionsWithoutHours[0] != "prv_aws" {
+		t.Errorf("connectionsWithoutHours %v, want [prv_aws]", data.ConnectionsWithoutHours)
+	}
+}
+
+func TestListCostReportMonthSnapshotsReadsTheRecordedMonthsAcrossEveryPage(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"links":{"self":"https://api.test/v1/cost-reports/rpt_1/month-snapshots?page=1","next":"https://api.test/v1/cost-reports/rpt_1/month-snapshots?page=2"},"data":[
+		{"month":"2026-11","recordedAt":"2026-12-16T00:50:00Z","total":"1000.00000000","currency":"USD"}]}`},
+		stub{200, `{"links":{"self":"https://api.test/v1/cost-reports/rpt_1/month-snapshots?page=2","next":null},"data":[
+		{"month":"2026-10","recordedAt":"2026-11-16T00:50:00Z"}]}`})
+
+	list, err := c.ListCostReportMonthSnapshots(context.Background(), "ws_1", "rpt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(*got) != 2 {
+		t.Fatalf("sent %d requests, want one per page", len(*got))
+	}
+	for i, g := range *got {
+		wantRequest(t, g, "GET", "/v1/cost-reports/rpt_1/month-snapshots")
+		wantQuery(t, g, "workspaceId", "ws_1")
+		wantQuery(t, g, "page", fmt.Sprint(i+1))
+	}
+	if len(list) != 2 || list[0].Month != "2026-11" || list[0].Total == nil ||
+		*list[0].Total != "1000.00000000" || list[1].Month != "2026-10" || list[1].Total != nil ||
+		!list[0].RecordedAt.Equal(time.Date(2026, 12, 16, 0, 50, 0, 0, time.UTC)) {
+		t.Fatalf("decoded %+v", list)
+	}
+}
+
+func TestListCostReportMonthSnapshotsPageSendsThePageAsked(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"https://api.test/v1/cost-reports/rpt_1/month-snapshots?page=2&limit=1"},"data":[]}`})
+
+	page, err := c.ListCostReportMonthSnapshotsPage(context.Background(), "ws_1", "rpt_1", &PageOptions{Page: 2, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, (*got)[0], "page", "2")
+	wantQuery(t, (*got)[0], "limit", "1")
+	if len(page.Data) != 0 || page.Links.HasNextPage() {
+		t.Fatalf("decoded %+v", page)
+	}
+}
+
+func TestGetCostReportMonthSnapshotReadsTheMonthAndWhatMovedIt(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"month":"2026-11","recordedAt":"2026-12-16T00:50:00Z","total":"1000.00000000","currency":"USD",
+		"conversionNotes":[],"rows":[{"keys":["Amazon EC2"],"currency":"USD","isOther":false,"cost":"600.00000000"},
+		{"keys":[],"isOther":true,"cost":"400.00000000"}],
+		"stillReread":[{"providerId":"prv_1","name":"Datadog","reReadThrough":"2026-12-20"}],
+		"movedBy":{"restated":[{"providerId":"prv_2","name":"AWS","restatedAt":"2026-12-20T00:00:00Z"}],
+		"rules":[{"kind":"VirtualTag","id":"vtag_1","name":"team","changedAt":"2026-12-18T09:00:00Z","deleted":true}],
+		"definitionChanged":true}}`})
+
+	snapshot, err := c.GetCostReportMonthSnapshot(context.Background(), "ws_1", "rpt_1", "2026-11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "GET", "/v1/cost-reports/rpt_1/month-snapshots/2026-11")
+	wantQuery(t, (*got)[0], "workspaceId", "ws_1")
+	if snapshot.Month != "2026-11" || len(snapshot.Rows) != 2 || snapshot.Rows[0].Cost != "600.00000000" || !snapshot.Rows[1].IsOther ||
+		len(snapshot.StillReread) != 1 || snapshot.StillReread[0].ReReadThrough != "2026-12-20" ||
+		len(snapshot.MovedBy.Restated) != 1 || snapshot.MovedBy.Restated[0].ProviderID != "prv_2" ||
+		len(snapshot.MovedBy.Rules) != 1 || !snapshot.MovedBy.Rules[0].Deleted || !snapshot.MovedBy.DefinitionChanged {
+		t.Fatalf("decoded %+v", snapshot)
+	}
+}
+
+func TestGetCostReportMonthSnapshotOfAnUnrecordedMonthIsNotFound(t *testing.T) {
+	c, _ := testClient(t, stub{404, `{"status":404,"title":"Not Found","code":"not_found"}`})
+
+	_, err := c.GetCostReportMonthSnapshot(context.Background(), "ws_1", "rpt_1", "2026-10")
+	if !IsNotFound(err) {
+		t.Fatalf("err = %v, want a not-found error", err)
+	}
 }

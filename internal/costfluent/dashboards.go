@@ -19,9 +19,17 @@ type Dashboard struct {
 	EndDate   *string `json:"endDate,omitempty"`
 	// SavedFilterID is the saved filter every report widget is read through, on top of its
 	// report's own filter; nil for none.
-	SavedFilterID *string   `json:"savedFilterId,omitempty"`
-	Widgets       []Widget  `json:"widgets"`
-	CreatedAt     time.Time `json:"createdAt"`
+	SavedFilterID *string `json:"savedFilterId,omitempty"`
+	// Description is what the dashboard is for, in plain text; nil for none.
+	Description *string `json:"description,omitempty"`
+	// Tags are its labels, in the spelling first given; empty for none.
+	Tags []string `json:"tags"`
+	// OwnerID is the member answerable for it; nil when none is named.
+	OwnerID *string `json:"ownerId,omitempty"`
+	// Context is the comparison and grouping the dashboard lends its report widgets.
+	Context   DashboardContext `json:"context"`
+	Widgets   []Widget         `json:"widgets"`
+	CreatedAt time.Time        `json:"createdAt"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
@@ -29,10 +37,24 @@ type Dashboard struct {
 
 func (d *Dashboard) setETag(etag string) { d.ETag = etag }
 
-// Widget types, spelled the same by a create and a read.
+// DashboardContext is the comparison and grouping a dashboard lends its report widgets: the
+// comparison every report widget without its own reads, the grouping only the widgets whose
+// UseDashboardGrouping is true. A write naming a context replaces both members whole, so a nil
+// member clears it.
+type DashboardContext struct {
+	// ComparisonMode is "previousPeriod" or "samePeriodLastYear"; nil compares nothing.
+	ComparisonMode *string `json:"comparisonMode,omitempty"`
+	// GroupBy is up to three slots as a cost report's GroupBy takes them; empty for none.
+	GroupBy []Grouping `json:"groupBy,omitempty"`
+}
+
+// Widget types, spelled the same by a create and a read. WidgetTypeBudget is read only: the API
+// refuses to create a budget widget until a release that reads one is everywhere, and reads it
+// with no report, display or content.
 const (
 	WidgetTypeCostReport = "costReport"
 	WidgetTypeText       = "text"
+	WidgetTypeBudget     = "budget"
 )
 
 // Widget displays: how a report widget draws its report.
@@ -43,26 +65,108 @@ const (
 )
 
 // Widget represents a dashboard widget: a saved cost report drawn as a chart, a table or a KPI,
-// or a text widget's words.
+// a text widget's words, or a budget widget.
 type Widget struct {
 	ID   string `json:"id"`
 	Type string `json:"type"`
-	// CostReportID is the report a report widget renders; nil on a text widget or once the report
-	// is deleted.
+	// CostReportID is the report a report widget renders; nil on a text or budget widget or once
+	// the report is deleted.
 	CostReportID *string `json:"costReportId,omitempty"`
-	// Display is how a report widget draws its report; nil on a text widget.
+	// Display is how a report widget draws its report; nil on a text or budget widget.
 	Display *string `json:"display,omitempty"`
-	// Content is a text widget's words; nil on a report widget.
+	// Content is a text widget's words; nil on a report or budget widget.
 	Content  *string        `json:"content,omitempty"`
 	Title    string         `json:"title"`
 	Position WidgetPosition `json:"position"`
 	Config   map[string]any `json:"config,omitempty"`
+	// Options are the widget's own settings, the typed form of Config.
+	Options WidgetOptions `json:"options"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
 }
 
 func (w *Widget) setETag(etag string) { w.ETag = etag }
+
+// Chart palettes a report widget's chart draws in.
+const (
+	ChartPaletteDefault    = "default"
+	ChartPaletteMuted      = "muted"
+	ChartPaletteVivid      = "vivid"
+	ChartPaletteMonochrome = "monochrome"
+)
+
+// WidgetOptions are a report widget's own settings. A nil member is unset: on an update it leaves
+// the widget's value as it is.
+type WidgetOptions struct {
+	// Palette is one of the ChartPalette constants; nil draws the default.
+	Palette *string `json:"palette,omitempty"`
+	// Table is how a table widget lays out its read; on an update it replaces the widget's table
+	// whole, and nil leaves it as it is.
+	Table *WidgetTableOptions `json:"table,omitempty"`
+	// Range is the window, bin and comparison the widget reads in place of the dashboard's; on an
+	// update it replaces the widget's range whole, an empty one following the dashboard again, and
+	// nil leaves it as it is.
+	Range *WidgetRange `json:"range,omitempty"`
+	// UseDashboardGrouping is whether a report widget reads its dashboard's grouping in place of its
+	// report's; nil leaves it as it is.
+	UseDashboardGrouping *bool `json:"useDashboardGrouping,omitempty"`
+}
+
+// WidgetRange is a report widget's own window, bin and comparison. A nil member follows the
+// dashboard (the window and the bin) or the report (the comparison).
+type WidgetRange struct {
+	// DateInterval is a dashboard's interval, such as "last12Months"; "custom" takes StartDate and EndDate.
+	DateInterval *string `json:"dateInterval,omitempty"`
+	// StartDate and EndDate are the days of a custom window, as YYYY-MM-DD.
+	StartDate *string `json:"startDate,omitempty"`
+	EndDate   *string `json:"endDate,omitempty"`
+	// DateBin is "day", "week", "month", "quarter" or "cumulative".
+	DateBin *string `json:"dateBin,omitempty"`
+	// ComparisonMode is "previousPeriod" or "samePeriodLastYear", which turns the widget's comparison on.
+	ComparisonMode *string `json:"comparisonMode,omitempty"`
+}
+
+// Table widget views: each group beside the previous period, one column per period, or the rows.
+const (
+	WidgetTableViewGroup  = "group"
+	WidgetTableViewPeriod = "period"
+	WidgetTableViewRows   = "rows"
+)
+
+// Table widget sorts, the column the groups are ordered by.
+const (
+	WidgetTableSortCost          = "cost"
+	WidgetTableSortChange        = "change"
+	WidgetTableSortChangePercent = "changePercent"
+	WidgetTableSortName          = "name"
+)
+
+// Sort directions.
+const (
+	SortAscending  = "ascending"
+	SortDescending = "descending"
+)
+
+// WidgetTableOptions are how a table widget lays out its read. View applies to every table; the
+// other members to the group view alone. A nil member reads as the default table: by group, by
+// cost descending, every group, the currency's decimals and no comparison column.
+type WidgetTableOptions struct {
+	// View is one of the WidgetTableView constants.
+	View *string `json:"view,omitempty"`
+	// Sort is one of the WidgetTableSort constants.
+	Sort *string `json:"sort,omitempty"`
+	// Direction is SortAscending or SortDescending.
+	Direction     *string `json:"direction,omitempty"`
+	HideEmptyRows *bool   `json:"hideEmptyRows,omitempty"`
+	// Top is the groups shown, 1 to 100, the rest folded into Other for each currency.
+	Top *int `json:"top,omitempty"`
+	// Decimals is the decimal places each figure shows, 0 to 4.
+	Decimals          *int  `json:"decimals,omitempty"`
+	ShowPreviousCost  *bool `json:"showPreviousCost,omitempty"`
+	ShowChange        *bool `json:"showChange,omitempty"`
+	ShowChangePercent *bool `json:"showChangePercent,omitempty"`
+}
 
 // WidgetPosition defines widget placement on the dashboard grid
 type WidgetPosition struct {
@@ -122,6 +226,14 @@ type CreateDashboardInput struct {
 	// StartDate and EndDate are required with a "custom" DateInterval and ignored otherwise.
 	StartDate *string `json:"startDate,omitempty"`
 	EndDate   *string `json:"endDate,omitempty"`
+	// Description is plain text of at most 500 characters.
+	Description *string `json:"description,omitempty"`
+	// Tags are at most ten labels of at most 40 characters; tags differing only in case are one.
+	Tags []string `json:"tags,omitempty"`
+	// OwnerID is a member who can view the workspace's dashboards; the creating member when nil.
+	OwnerID *string `json:"ownerId,omitempty"`
+	// Context is the comparison and grouping the dashboard lends its report widgets; nil for none.
+	Context *DashboardContext `json:"context,omitempty"`
 }
 
 // CreateDashboard creates a new dashboard and returns it as stored
@@ -153,6 +265,15 @@ type UpdateDashboardInput struct {
 	// StartDate and EndDate are required with a "custom" DateInterval and ignored otherwise.
 	StartDate *string `json:"startDate,omitempty"`
 	EndDate   *string `json:"endDate,omitempty"`
+	// Description replaces the description; a pointer to "" clears it.
+	Description *string `json:"description,omitempty"`
+	// Tags replaces the tags; a pointer to an empty slice clears them.
+	Tags *[]string `json:"tags,omitempty"`
+	// OwnerID names another member who can view the workspace's dashboards as owner.
+	OwnerID *string `json:"ownerId,omitempty"`
+	// Context replaces the dashboard's comparison and grouping whole, a pointer to an empty one
+	// clearing both; nil leaves them as they are.
+	Context *DashboardContext `json:"context,omitempty"`
 }
 
 // UpdateDashboard updates an existing dashboard
@@ -264,6 +385,8 @@ type CreateDashboardWidgetInput struct {
 	Content      *string        `json:"content,omitempty"`
 	Title        string         `json:"title"`
 	Position     WidgetPosition `json:"position"`
+	// Options are a report widget's own settings; nil on a text widget.
+	Options *WidgetOptions `json:"options,omitempty"`
 }
 
 // CreateDashboardWidget adds a widget to a dashboard and returns it as stored
@@ -297,6 +420,8 @@ type UpdateDashboardWidgetInput struct {
 	Display  *string         `json:"display,omitempty"`
 	Content  *string         `json:"content,omitempty"`
 	Position *WidgetPosition `json:"position,omitempty"`
+	// Options set a report widget's own settings, each member set replacing the widget's.
+	Options *WidgetOptions `json:"options,omitempty"`
 }
 
 // UpdateDashboardWidget updates a widget of a dashboard
@@ -324,4 +449,69 @@ func (c *Client) DeleteDashboardWidget(ctx context.Context, workspaceID, dashboa
 	}
 	applyOptions(req, opts)
 	return c.do(req, nil)
+}
+
+// DashboardVersion is a saved state of a dashboard. Every change to a dashboard or its widgets
+// records one; one author's changes within ten minutes of the version's first are one version.
+type DashboardVersion struct {
+	ID string `json:"id"`
+	// Name is the name someone gave the version in the console; nil when unnamed.
+	Name *string `json:"name,omitempty"`
+	// AuthorName is who made its changes; nil when unknown or their account is gone.
+	AuthorName  *string   `json:"authorName,omitempty"`
+	SavedAt     time.Time `json:"savedAt"`
+	Title       string    `json:"title"`
+	WidgetCount int       `json:"widgetCount"`
+}
+
+// DashboardVersionsListResponse is the response for listing a dashboard's versions
+type DashboardVersionsListResponse = ListResponse[DashboardVersion]
+
+// ListDashboardVersions returns a page of a dashboard's versions, newest first; a dashboard keeps
+// its newest 50.
+func (c *Client) ListDashboardVersions(ctx context.Context, workspaceID, dashboardID string, opts *PageOptions) (*DashboardVersionsListResponse, error) {
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, "/v1/dashboards/"+url.PathEscape(dashboardID)+"/versions", workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+	opts.apply(req)
+
+	var resp DashboardVersionsListResponse
+	if err := c.do(req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// DashboardRestored is the dashboard a restore left and the titles of the version's widgets it
+// left out because their report was deleted.
+type DashboardRestored struct {
+	Dashboard      Dashboard `json:"dashboard"`
+	SkippedWidgets []string  `json:"skippedWidgets"`
+}
+
+type restoreDashboardVersionBody struct {
+	WorkspaceID string `json:"workspaceId"`
+}
+
+// RestoreDashboardVersion puts the dashboard back as the version holds it: its title, range, saved
+// filter and widgets. The restore is recorded as the newest version. WorkspaceID falls back to the
+// client's default workspace.
+func (c *Client) RestoreDashboardVersion(ctx context.Context, workspaceID, dashboardID, versionID string) (*DashboardRestored, error) {
+	ws, err := c.requireWorkspace(workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	body := restoreDashboardVersionBody{WorkspaceID: ws}
+	path := "/v1/dashboards/" + url.PathEscape(dashboardID) + "/versions/" + url.PathEscape(versionID) + "/restore"
+	req, err := c.newRequest(ctx, http.MethodPost, path, &body)
+	if err != nil {
+		return nil, err
+	}
+
+	var restored DashboardRestored
+	if err := c.do(req, &restored); err != nil {
+		return nil, err
+	}
+	return &restored, nil
 }

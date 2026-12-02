@@ -107,6 +107,10 @@ func TestProviderUpgradeState_v03CarriesTheConnectionOver(t *testing.T) {
 	if err := attrs["enable_automatic_syncing"].As(&syncing); err != nil || !syncing {
 		t.Fatalf("enable_automatic_syncing = %v (%v), want true", syncing, err)
 	}
+	var hourly bool
+	if err := attrs["hourly_cost"].As(&hourly); err != nil || hourly {
+		t.Fatalf("hourly_cost = %v (%v), want false: no connection kept hours before the API could turn them on", hourly, err)
+	}
 
 	var minutes big.Float
 	if err := attrs["sync_frequency_minutes"].As(&minutes); err != nil || minutes.Cmp(big.NewFloat(360)) != 0 {

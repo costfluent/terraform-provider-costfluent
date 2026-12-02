@@ -17,6 +17,11 @@ type BusinessMetric struct {
 	LabelColumns []string   `json:"labelColumns"`
 	CreatedAt    time.Time  `json:"createdAt"`
 	UpdatedAt    *time.Time `json:"updatedAt,omitempty"`
+	// RollUp is how the metric's days add up to a longer period: "sum", "average", "maximum",
+	// "minimum" or "last".
+	RollUp string `json:"rollUp,omitempty"`
+	// GapFill is what the metric reads on a day without a value: "none", "zero" or "carryForward".
+	GapFill string `json:"gapFill,omitempty"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`

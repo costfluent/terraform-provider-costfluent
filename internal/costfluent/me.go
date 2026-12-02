@@ -33,6 +33,10 @@ type Me struct {
 	// objects: while it is false the API refuses every write a client made by Agent sends. An API
 	// that predates the setting leaves it out, which reads as false.
 	AgentWritesAllowed bool `json:"agentWritesAllowed"`
+
+	// ConsoleURL is the root of the console this API serves, without a trailing slash, which links
+	// into the console are built on. An API that predates the field leaves it empty: no link to give.
+	ConsoleURL string `json:"consoleUrl"`
 }
 
 // Can reports whether the token carries capability.
