@@ -24,9 +24,16 @@ type Provider struct {
 	SyncFrequencyMinutes int            `json:"syncFrequencyMinutes"`
 	// EnableAutomaticSyncing is whether Costfluent syncs the connection on its schedule. Off, it
 	// syncs only when one is requested, and NextSyncAt is empty.
-	EnableAutomaticSyncing bool       `json:"enableAutomaticSyncing"`
-	CreatedAt              time.Time  `json:"createdAt"`
-	UpdatedAt              *time.Time `json:"updatedAt,omitempty"`
+	EnableAutomaticSyncing bool `json:"enableAutomaticSyncing"`
+	// HourlyCost is whether the connection keeps its cost by the UTC hour for the last 62 days, as
+	// well as by the day; only Google Cloud and AWS connections take it.
+	HourlyCost bool `json:"hourlyCost"`
+	// IsSample is true for the sample connection a new organization starts with: its cost is
+	// synthetic sample data, it takes no submitted costs, and it is removed once the organization's
+	// own cost arrives.
+	IsSample  bool       `json:"isSample"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
@@ -175,6 +182,9 @@ type UpdateProviderInput struct {
 	ClearSettings          bool              `json:"clearSettings,omitempty"`
 	SyncFrequencyMinutes   *int              `json:"syncFrequencyMinutes,omitempty"`
 	EnableAutomaticSyncing *bool             `json:"enableAutomaticSyncing,omitempty"`
+	// HourlyCost nil keeps the stored choice. True keeps the connection's cost by the hour and
+	// fills the past 62 days; only a Google Cloud or AWS connection takes it.
+	HourlyCost *bool `json:"hourlyCost,omitempty"`
 }
 
 // UpdateProvider updates an existing provider

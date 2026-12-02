@@ -17,6 +17,20 @@ const (
 	// value, kept so the configurations that send it keep working.
 	CostAlertThresholdBudgetPercentage = "budgetPercentage"
 	CostAlertThresholdTagCoverageBelow = "tagCoverageBelow"
+	// CostAlertThresholdUnitCostAbove is the cost per unit of a business metric over the seven
+	// settled days through the last settled day, above the threshold. The API reads it on every alert
+	// and refuses to create or switch to it until the release that writes it.
+	CostAlertThresholdUnitCostAbove = "unitCostAbove"
+	// CostAlertThresholdCondition is a structured condition: a window, what it is held against, the
+	// direction, an amount or a percent, and the measure, in CostAlert.Condition. The API reads it on
+	// every alert and refuses to create or switch to it until the release that writes it.
+	CostAlertThresholdCondition = "condition"
+	// CostAlertThresholdAnomaly scores each value of the alert's GroupBy on the last settled day
+	// against its own daily pattern, as anomaly detection scores a service, and fires for each value
+	// that stands out; ThresholdValue is the minimum increase over the value's usual daily cost, 0
+	// for every one. The API reads it on every alert and refuses to create or switch to it until the
+	// release that writes it.
+	CostAlertThresholdAnomaly = "anomaly"
 )
 
 // Cost alert comparison periods, for a percentageIncrease threshold
@@ -45,12 +59,47 @@ type CostAlert struct {
 	Status                     string     `json:"status"`
 	CreatedAt                  time.Time  `json:"createdAt"`
 	UpdatedAt                  *time.Time `json:"updatedAt,omitempty"`
+	// UnitCostMetricID, UnitCostLabelFilter and UnitCostScale are a unitCostAbove alert's business
+	// metric, the label conditions choosing its values, and how many units its figure is for; nil,
+	// empty and 1 on every other type.
+	UnitCostMetricID    *string                  `json:"unitCostMetricId,omitempty"`
+	UnitCostLabelFilter []UnitCostLabelCondition `json:"unitCostLabelFilter,omitempty"`
+	UnitCostScale       int                      `json:"unitCostScale,omitempty"`
+	// SavedFilterID is the saved filter the alert measures through on top of Filter; nil for none.
+	SavedFilterID *string `json:"savedFilterId,omitempty"`
+	// Condition is a condition alert's condition; nil on every other type.
+	Condition *CostAlertCondition `json:"condition,omitempty"`
+	// GroupBy is the grouping a condition is evaluated per group of, each group firing alone; nil
+	// for one figure.
+	GroupBy *Grouping `json:"groupBy,omitempty"`
+	// Severity is info, warning or critical once set; nil reads warning.
+	Severity *string `json:"severity,omitempty"`
+	// ArchivedAt is when the alert was archived: kept, never evaluated, and out of the default
+	// list; nil while it is not.
+	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
 }
 
 func (a *CostAlert) setETag(etag string) { a.ETag = etag }
+
+// CostAlertCondition is what a condition alert measures and when it fires: a window of
+// RollingDays or a period ToDate (week, month or quarter), the counted Weekdays (empty counts
+// every day), what it is held against (Compare: none, shiftDays, previousPeriod or filter, with
+// ShiftDays or CompareFilter), the Direction (rise, drop or either), whether the threshold is an
+// amount or a percent (By), and the Measure (cost, unitCost, grossMargin or commitmentCoverage).
+type CostAlertCondition struct {
+	RollingDays   *int     `json:"rollingDays,omitempty"`
+	ToDate        *string  `json:"toDate,omitempty"`
+	Weekdays      []string `json:"weekdays,omitempty"`
+	Compare       string   `json:"compare"`
+	ShiftDays     *int     `json:"shiftDays,omitempty"`
+	CompareFilter *string  `json:"compareFilter,omitempty"`
+	Direction     string   `json:"direction"`
+	By            string   `json:"by"`
+	Measure       string   `json:"measure"`
+}
 
 // CostAlertsListResponse is the response for listing cost alerts
 type CostAlertsListResponse = ListResponse[CostAlert]
@@ -127,6 +176,66 @@ func (c *Client) CreateCostAlert(ctx context.Context, input *CreateCostAlertInpu
 	})
 }
 
+// PreviewCostAlertInput is an alert to replay without saving it: CreateCostAlertInput's threshold
+// and scope, read as there, so a replay worth keeping is created with the same values. Days is how
+// many settled days to replay, 45 when nil and at most 90. WorkspaceID falls back to the client's
+// default workspace.
+type PreviewCostAlertInput struct {
+	WorkspaceID      string   `json:"workspaceId"`
+	ThresholdType    string   `json:"thresholdType"`
+	ThresholdValue   Decimal  `json:"thresholdValue"`
+	ComparisonPeriod *string  `json:"comparisonPeriod,omitempty"`
+	MinimumAmount    *Decimal `json:"minimumAmount,omitempty"`
+	ProviderIDs      []string `json:"providerIds,omitempty"`
+	Filter           *string  `json:"filter,omitempty"`
+	Days             *int     `json:"days,omitempty"`
+}
+
+// CostAlertPreview is the days an unsaved alert would have fired, replayed from today's cost, in
+// Currency, the workspace's. FiringDays counts the days over the threshold; Notifications counts the
+// crossings, one notification each.
+type CostAlertPreview struct {
+	Currency      string                `json:"currency"`
+	StartDate     string                `json:"startDate"`
+	EndDate       string                `json:"endDate"`
+	FiringDays    int                   `json:"firingDays"`
+	Notifications int                   `json:"notifications"`
+	Days          []CostAlertPreviewDay `json:"days"`
+}
+
+// CostAlertPreviewDay is one replayed evaluation, measured through Date. A nil Breached is a day
+// that could not be measured, never a quiet one; Suppressed is a day over the threshold while the
+// alert was already triggered.
+type CostAlertPreviewDay struct {
+	Date       string   `json:"date"`
+	Actual     *Decimal `json:"actual,omitempty"`
+	Comparison *Decimal `json:"comparison,omitempty"`
+	Breached   *bool    `json:"breached,omitempty"`
+	Notifies   bool     `json:"notifies"`
+	Suppressed bool     `json:"suppressed"`
+}
+
+// PreviewCostAlert replays an unsaved alert over the last settled days and stores nothing. It
+// needs viewCosts; a tagCoverageBelow alert is refused. A preview is a POST without an
+// Idempotency-Key, so the client resends it after a rate limit only, never after a server error.
+func (c *Client) PreviewCostAlert(ctx context.Context, input *PreviewCostAlertInput) (*CostAlertPreview, error) {
+	body := *input
+	var err error
+	if body.WorkspaceID, err = c.requireWorkspace(body.WorkspaceID); err != nil {
+		return nil, err
+	}
+	req, err := c.newRequest(ctx, http.MethodPost, "/v1/cost-alerts/preview", &body)
+	if err != nil {
+		return nil, err
+	}
+
+	var preview CostAlertPreview
+	if err := c.do(req, &preview); err != nil {
+		return nil, err
+	}
+	return &preview, nil
+}
+
 // UpdateCostAlertInput for updating a cost alert; unset fields are left as they are. A
 // MinimumAmount of zero removes the floor. ProviderIDs and AppIDs replace their lists: nil leaves
 // a list, an empty slice empties it, which watches every provider again or removes every channel.
@@ -175,6 +284,42 @@ func (c *Client) ResumeCostAlert(ctx context.Context, workspaceID, id string, op
 	return c.costAlertAction(ctx, http.MethodPost, workspaceID, id, "/resume", opts...)
 }
 
+// CostAlertEventMarkedExpected is a firing marked expected and the reports its note was left on:
+// none when no report charts the alert's filter, such as for a tag coverage alert.
+type CostAlertEventMarkedExpected struct {
+	Event   CostAlertEvent `json:"event"`
+	Reports []NotedReport  `json:"reports"`
+}
+
+// NotedReport is a saved report a mark-expected note was left on.
+type NotedReport struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+}
+
+// MarkCostAlertEventExpected acknowledges an open firing of a cost alert and leaves a note saying
+// it was expected on the reports that chart the alert's filter. An empty note writes a default
+// sentence naming the alert. A firing no longer open is refused with a conflict.
+func (c *Client) MarkCostAlertEventExpected(
+	ctx context.Context, workspaceID, alertID, eventID, note string, opts ...RequestOption,
+) (*CostAlertEventMarkedExpected, error) {
+	body := struct {
+		Note string `json:"note,omitempty"`
+	}{Note: note}
+	req, err := c.newWorkspaceRequest(ctx, http.MethodPost,
+		"/v1/cost-alerts/"+url.PathEscape(alertID)+"/events/"+url.PathEscape(eventID)+"/mark-expected", workspaceID, &body)
+	if err != nil {
+		return nil, err
+	}
+	applyOptions(req, opts)
+
+	var marked CostAlertEventMarkedExpected
+	if err := c.do(req, &marked); err != nil {
+		return nil, err
+	}
+	return &marked, nil
+}
+
 func (c *Client) costAlertAction(ctx context.Context, method, workspaceID, id, suffix string, opts ...RequestOption) error {
 	req, err := c.newWorkspaceRequest(ctx, method, "/v1/cost-alerts/"+url.PathEscape(id)+suffix, workspaceID, nil)
 	if err != nil {
@@ -182,4 +327,46 @@ func (c *Client) costAlertAction(ctx context.Context, method, workspaceID, id, s
 	}
 	applyOptions(req, opts)
 	return c.do(req, nil)
+}
+
+// The statuses a cost alert event is in. More values may be added.
+const (
+	CostAlertEventOpen         = "open"
+	CostAlertEventAcknowledged = "acknowledged"
+	CostAlertEventResolved     = "resolved"
+)
+
+// CostAlertEvent is one time a cost alert fired: the threshold it was held to and the value that
+// crossed it, with the value compared against for a percentageIncrease alert. Status is one of the
+// CostAlertEvent constants.
+type CostAlertEvent struct {
+	ID                   string     `json:"id"`
+	Status               string     `json:"status"`
+	TriggeredAt          time.Time  `json:"triggeredAt"`
+	ThresholdValue       Decimal    `json:"thresholdValue"`
+	ActualValue          Decimal    `json:"actualValue"`
+	ComparisonValue      *Decimal   `json:"comparisonValue,omitempty"`
+	AffectedProviderIDs  []string   `json:"affectedProviderIds,omitempty"`
+	AcknowledgedByUserID *string    `json:"acknowledgedByUserId,omitempty"`
+	AcknowledgedAt       *time.Time `json:"acknowledgedAt,omitempty"`
+	ResolvedAt           *time.Time `json:"resolvedAt,omitempty"`
+	// GroupValue is the group of a grouped condition that crossed; nil for an alert measured as one
+	// figure.
+	GroupValue *string `json:"groupValue,omitempty"`
+}
+
+// ListCostAlertEvents returns one page of the times a cost alert fired
+func (c *Client) ListCostAlertEvents(ctx context.Context, workspaceID, alertID string, opts *PageOptions) (*ListResponse[CostAlertEvent], error) {
+	path := "/v1/cost-alerts/" + url.PathEscape(alertID) + "/events"
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, path, workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+	opts.apply(req)
+
+	var resp ListResponse[CostAlertEvent]
+	if err := c.do(req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }

@@ -28,6 +28,7 @@ import (
 var contractOps = map[string]struct{ Method, Path string }{
 	"ListAllocationRules":    {"GET", "/v1/allocation/rules"},
 	"CreateAllocationRule":   {"POST", "/v1/allocation/rules"},
+	"PreviewAllocationRule":  {"POST", "/v1/allocation/rules/preview"},
 	"UpdateAllocationRule":   {"PUT", "/v1/allocation/rules/{ruleId}"},
 	"ReorderAllocationRules": {"POST", "/v1/allocation/rules/order"},
 	"DeleteAllocationRule":   {"DELETE", "/v1/allocation/rules/{ruleId}"},
@@ -41,6 +42,7 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"ResolveAnnotation":  {"POST", "/v1/annotations/{annotationId}/resolve"},
 	"ReopenAnnotation":   {"POST", "/v1/annotations/{annotationId}/reopen"},
 	"DeleteAnnotation":   {"DELETE", "/v1/annotations/{annotationId}"},
+	"ListChangeEvents":   {"GET", "/v1/change-events"},
 
 	"ListAnomalies":      {"GET", "/v1/anomalies"},
 	"AcknowledgeAnomaly": {"POST", "/v1/anomalies/{anomalyId}/acknowledge"},
@@ -73,6 +75,9 @@ var contractOps = map[string]struct{ Method, Path string }{
 
 	"ListAuditLogs":    {"GET", "/v1/audit-logs"},
 	"ListAllAuditLogs": {"GET", "/v1/audit-logs"},
+	"ListEvents":       {"GET", "/v1/events"},
+	"ListAllEvents":    {"GET", "/v1/events"},
+	"GetEvent":         {"GET", "/v1/events/{eventId}"},
 
 	"ListBusinessMetrics":        {"GET", "/v1/business-metrics"},
 	"ListAllBusinessMetrics":     {"GET", "/v1/business-metrics"},
@@ -83,32 +88,50 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"ImportBusinessMetricValues": {"POST", "/v1/business-metrics/{metricId}/values"},
 	"ListBusinessMetricValues":   {"GET", "/v1/business-metrics/{metricId}/values"},
 
-	"ListBudgets":    {"GET", "/v1/budgets"},
-	"ListAllBudgets": {"GET", "/v1/budgets"},
-	"GetBudget":      {"GET", "/v1/budgets/{budgetId}"},
-	"CreateBudget":   {"POST", "/v1/budgets"},
-	"UpdateBudget":   {"PUT", "/v1/budgets/{budgetId}"},
-	"DeleteBudget":   {"DELETE", "/v1/budgets/{budgetId}"},
+	"ListBudgets":           {"GET", "/v1/budgets"},
+	"ListAllBudgets":        {"GET", "/v1/budgets"},
+	"GetBudget":             {"GET", "/v1/budgets/{budgetId}"},
+	"CreateBudget":          {"POST", "/v1/budgets"},
+	"UpdateBudget":          {"PUT", "/v1/budgets/{budgetId}"},
+	"DeleteBudget":          {"DELETE", "/v1/budgets/{budgetId}"},
+	"GetBudgetGrid":         {"GET", "/v1/budgets/{budgetId}/grid"},
+	"SaveBudgetVersion":     {"POST", "/v1/budgets/{budgetId}/versions"},
+	"ActivateBudgetVersion": {"POST", "/v1/budgets/{budgetId}/versions/{versionId}/activate"},
+	"DeleteBudgetVersion":   {"DELETE", "/v1/budgets/{budgetId}/versions/{versionId}"},
 
-	"ListCostAlerts":    {"GET", "/v1/cost-alerts"},
-	"ListAllCostAlerts": {"GET", "/v1/cost-alerts"},
-	"GetCostAlert":      {"GET", "/v1/cost-alerts/{alertId}"},
-	"CreateCostAlert":   {"POST", "/v1/cost-alerts"},
-	"UpdateCostAlert":   {"PUT", "/v1/cost-alerts/{alertId}"},
-	"DeleteCostAlert":   {"DELETE", "/v1/cost-alerts/{alertId}"},
-	"PauseCostAlert":    {"POST", "/v1/cost-alerts/{alertId}/pause"},
-	"ResumeCostAlert":   {"POST", "/v1/cost-alerts/{alertId}/resume"},
+	"ListCostAlerts":             {"GET", "/v1/cost-alerts"},
+	"ListAllCostAlerts":          {"GET", "/v1/cost-alerts"},
+	"GetCostAlert":               {"GET", "/v1/cost-alerts/{alertId}"},
+	"CreateCostAlert":            {"POST", "/v1/cost-alerts"},
+	"PreviewCostAlert":           {"POST", "/v1/cost-alerts/preview"},
+	"UpdateCostAlert":            {"PUT", "/v1/cost-alerts/{alertId}"},
+	"DeleteCostAlert":            {"DELETE", "/v1/cost-alerts/{alertId}"},
+	"MarkCostAlertEventExpected": {"POST", "/v1/cost-alerts/{alertId}/events/{eventId}/mark-expected"},
+	"PauseCostAlert":             {"POST", "/v1/cost-alerts/{alertId}/pause"},
+	"ResumeCostAlert":            {"POST", "/v1/cost-alerts/{alertId}/resume"},
 
-	"QueryCostData":  {"GET", "/v1/costs"},
-	"GetCostSummary": {"GET", "/v1/costs/summary"},
+	"ListCostAlertEvents": {"GET", "/v1/cost-alerts/{alertId}/events"},
 
-	"ListCostReports":     {"GET", "/v1/cost-reports"},
-	"ListCostReportsPage": {"GET", "/v1/cost-reports"},
-	"GetCostReport":       {"GET", "/v1/cost-reports/{costReportId}"},
-	"GetCostReportData":   {"GET", "/v1/cost-reports/{costReportId}/data"},
-	"CreateCostReport":    {"POST", "/v1/cost-reports"},
-	"UpdateCostReport":    {"PUT", "/v1/cost-reports/{costReportId}"},
-	"DeleteCostReport":    {"DELETE", "/v1/cost-reports/{costReportId}"},
+	"QueryCostData":       {"GET", "/v1/costs"},
+	"GetCostSummary":      {"GET", "/v1/costs/summary"},
+	"GetCostForecast":     {"GET", "/v1/costs/forecast"},
+	"ListDimensionValues": {"GET", "/v1/costs/dimensions"},
+	"GetCostChange":       {"GET", "/v1/costs/change"},
+	"ListCostMovers":      {"GET", "/v1/costs/change/movers"},
+	"GetCostChangeTree":   {"GET", "/v1/costs/change-tree"},
+
+	"ListCostReports":                  {"GET", "/v1/cost-reports"},
+	"ListCostReportsPage":              {"GET", "/v1/cost-reports"},
+	"GetCostReport":                    {"GET", "/v1/cost-reports/{costReportId}"},
+	"GetCostReportData":                {"GET", "/v1/cost-reports/{costReportId}/data"},
+	"GetCostReportSQL":                 {"GET", "/v1/cost-reports/{costReportId}/sql"},
+	"ListCostReportMonthSnapshots":     {"GET", "/v1/cost-reports/{costReportId}/month-snapshots"},
+	"ListCostReportMonthSnapshotsPage": {"GET", "/v1/cost-reports/{costReportId}/month-snapshots"},
+	"GetCostReportMonthSnapshot":       {"GET", "/v1/cost-reports/{costReportId}/month-snapshots/{month}"},
+	"CreateCostReport":                 {"POST", "/v1/cost-reports"},
+	"UpdateCostReport":                 {"PUT", "/v1/cost-reports/{costReportId}"},
+	"DeleteCostReport":                 {"DELETE", "/v1/cost-reports/{costReportId}"},
+	"PreviewCostReport":                {"POST", "/v1/cost-reports/preview"},
 
 	"ListDashboards":    {"GET", "/v1/dashboards"},
 	"ListAllDashboards": {"GET", "/v1/dashboards"},
@@ -119,6 +142,8 @@ var contractOps = map[string]struct{ Method, Path string }{
 
 	"SetDashboardSavedFilter": {"PUT", "/v1/dashboards/{dashboardId}/saved-filter"},
 	"SetDashboardDefault":     {"PUT", "/v1/dashboards/{dashboardId}/default"},
+	"ListDashboardVersions":   {"GET", "/v1/dashboards/{dashboardId}/versions"},
+	"RestoreDashboardVersion": {"POST", "/v1/dashboards/{dashboardId}/versions/{versionId}/restore"},
 	"GetDashboardWidget":      {"GET", "/v1/dashboards/{dashboardId}/widgets/{widgetId}"},
 	"CreateDashboardWidget":   {"POST", "/v1/dashboards/{dashboardId}/widgets"},
 	"UpdateDashboardWidget":   {"PUT", "/v1/dashboards/{dashboardId}/widgets/{widgetId}"},
@@ -165,8 +190,11 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"ListAllVirtualTags": {"GET", "/v1/virtual-tags"},
 	"GetVirtualTag":      {"GET", "/v1/virtual-tags/{virtualTagId}"},
 	"CreateVirtualTag":   {"POST", "/v1/virtual-tags"},
+	"PreviewVirtualTag":  {"POST", "/v1/virtual-tags/preview"},
 	"UpdateVirtualTag":   {"PATCH", "/v1/virtual-tags/{virtualTagId}"},
 	"DeleteVirtualTag":   {"DELETE", "/v1/virtual-tags/{virtualTagId}"},
+
+	"ListTagKeys": {"GET", "/v1/tag-keys"},
 
 	"GetTagPolicy":    {"GET", "/v1/workspaces/{workspaceId}/tag-policy"},
 	"UpdateTagPolicy": {"PUT", "/v1/workspaces/{workspaceId}/tag-policy"},
@@ -211,6 +239,8 @@ var contractOps = map[string]struct{ Method, Path string }{
 
 	"SubmitCostEstimate": {"POST", "/v1/cost-estimates"},
 	"ApplyCostEstimate":  {"POST", "/v1/cost-estimates/apply"},
+	"ListCostEstimates":  {"GET", "/v1/cost-estimates"},
+	"GetCostEstimate":    {"GET", "/v1/cost-estimates/{estimateId}"},
 
 	"ListUsers":    {"GET", "/v1/users"},
 	"ListAllUsers": {"GET", "/v1/users"},
@@ -739,28 +769,75 @@ func TestClientMatchesPublicAPI(t *testing.T) {
 }
 
 // unsafeID holds every character that would move a request elsewhere if a path segment carried it
-// unescaped: a slash and a dot segment change the route, a question mark starts a query that adds
-// the parameter c, and a hash cuts the rest off.
+// unescaped: a slash changes the route, a question mark starts a query that adds the parameter c,
+// and a hash cuts the rest off. An ID that is a whole dot segment cannot be escaped and is refused
+// instead, which TestClientRefusesADotSegmentPathID holds.
 const unsafeID = "a/../b?c=d#e"
 
 // Every ID a method puts in its path is escaped into one segment, so an ID from a Terraform import
-// or an assistant's tool call cannot send a request to another route or add a query parameter.
+// or an assistant's tool call cannot send a request to another route or add a query parameter. The
+// IDs after unsafeID hold dots without being a dot segment, so they are still sent.
 func TestClientEscapesEveryPathID(t *testing.T) {
 	s := loadSpec(t)
-	for _, name := range contractMethods() {
-		want := contractOps[name]
-		t.Run(name, func(t *testing.T) {
-			rec, _ := exercise(t, s, name, unsafeID, false)
-			got := rec.got[0]
-			if first := s.match(got.method, got.path); first == nil || first.method != want.Method || first.template != want.Path {
-				t.Fatalf("first request %s %s, want %s %s with the ID escaped into its segments", got.method, got.escaped, want.Method, want.Path)
+	for _, id := range []string{unsafeID, "...", "a..b", "%2E%2E"} {
+		for _, name := range contractMethods() {
+			want := contractOps[name]
+			t.Run(id+"/"+name, func(t *testing.T) {
+				rec, _ := exercise(t, s, name, id, false)
+				got := rec.got[0]
+				if first := s.match(got.method, got.path); first == nil || first.method != want.Method || first.template != want.Path {
+					t.Fatalf("first request %s %s, want %s %s with the ID escaped into its segments", got.method, got.escaped, want.Method, want.Path)
+				}
+				if strings.Contains(want.Path, "{") && !strings.Contains(got.escaped, url.PathEscape(id)) {
+					t.Fatalf("first request %s %s, want the whole ID escaped as %s", got.method, got.escaped, url.PathEscape(id))
+				}
+				if _, ok := got.query["c"]; ok {
+					t.Fatalf("first request %s %s carries the query parameter c from an ID", got.method, got.escaped)
+				}
+			})
+		}
+	}
+}
+
+// An ID that is a whole . or .. segment would send the request to the parent route, so removing a
+// team member by .. would delete the team: every method that puts an ID in its path refuses one,
+// in any position, before it sends anything.
+func TestClientRefusesADotSegmentPathID(t *testing.T) {
+	newClient := func(t *testing.T) (*Client, *recorder) {
+		t.Helper()
+		rec := &recorder{spec: loadSpec(t)}
+		srv := httptest.NewServer(rec)
+		t.Cleanup(srv.Close)
+		return NewClient(WithBaseURL(srv.URL), WithAPIKey("key"), WithWorkspace("ws-default")), rec
+	}
+	refused := func(t *testing.T, rec *recorder, err error, method string) {
+		t.Helper()
+		if err == nil {
+			t.Fatal("call succeeded, want an error refusing the dot segment")
+		}
+		if !strings.Contains(err.Error(), method+" /v1/") {
+			t.Errorf("error %q does not name the method %s and the path", err, method)
+		}
+		if len(rec.got) > 0 {
+			t.Fatalf("sent %s %s, want no request", rec.got[0].method, rec.got[0].escaped)
+		}
+	}
+	for _, id := range []string{"..", "."} {
+		for _, name := range contractMethods() {
+			want := contractOps[name]
+			if !strings.Contains(want.Path, "{") {
+				continue
 			}
-			if strings.Contains(want.Path, "{") && !strings.Contains(got.escaped, url.PathEscape(unsafeID)) {
-				t.Fatalf("first request %s %s, want the whole ID escaped as %s", got.method, got.escaped, url.PathEscape(unsafeID))
-			}
-			if _, ok := got.query["c"]; ok {
-				t.Fatalf("first request %s %s carries the query parameter c from an ID", got.method, got.escaped)
-			}
+			t.Run(id+"/"+name, func(t *testing.T) {
+				client, rec := newClient(t)
+				out := call(context.Background(), reflect.ValueOf(client).MethodByName(name), id, false)
+				err, _ := out[len(out)-1].Interface().(error)
+				refused(t, rec, err, want.Method)
+			})
+		}
+		t.Run(id+"/parent", func(t *testing.T) {
+			client, rec := newClient(t)
+			refused(t, rec, client.RemoveTeamWorkspaceAccess(context.Background(), id, "ws_1"), http.MethodDelete)
 		})
 	}
 }
@@ -1073,9 +1150,12 @@ const (
 // operation as "METHOD path", a query parameter as "METHOD path?name", a response property as
 // "METHOD path response.a[].b". An entry is a known gap, not a promise to keep it.
 var unwrapped = map[string]string{
+	"GET /v1/cost-alerts?archived":                                "no alert is archived until the release that archives one, which wraps it",
 	"POST /v1/business-metrics response.createdAt":                readsOnlyID,
+	"POST /v1/business-metrics response.gapFill":                  readsOnlyID,
 	"POST /v1/business-metrics response.labelColumns":             readsOnlyID,
 	"POST /v1/business-metrics response.name":                     readsOnlyID,
+	"POST /v1/business-metrics response.rollUp":                   readsOnlyID,
 	"POST /v1/business-metrics response.unit":                     readsOnlyID,
 	"POST /v1/business-metrics response.updatedAt":                readsOnlyID,
 	"POST /v1/cost-alerts response.name":                          readsOnlyID,
@@ -1091,10 +1171,6 @@ var unwrapped = map[string]string{
 	"DELETE /v1/custom-providers/{providerId}/uploads/{uploadId}": notYetWrapped,
 	"DELETE /v1/tag-keys/{tagKeyId}":                              notYetWrapped,
 	"GET /v1/contracting/data-processing-agreement":               notYetWrapped,
-	"GET /v1/cost-alerts/{alertId}/events":                        notYetWrapped,
-	"GET /v1/cost-estimates":                                      notYetWrapped,
-	"GET /v1/cost-estimates/{estimateId}":                         notYetWrapped,
-	"GET /v1/costs/forecast":                                      notYetWrapped,
 	"GET /v1/custom-providers/{providerId}/uploads":               notYetWrapped,
 	"GET /v1/custom-providers/{providerId}/uploads/{uploadId}":    notYetWrapped,
 	"GET /v1/entitlement response.ladder[].selfServeAvailable":    notYetWrapped,
@@ -1105,10 +1181,8 @@ var unwrapped = map[string]string{
 	"GET /v1/providers/available":                                 notYetWrapped,
 	"GET /v1/providers/{providerId}/sync-history":                 notYetWrapped,
 	"GET /v1/providers?type":                                      notYetWrapped,
-	"GET /v1/tag-keys":                                            notYetWrapped,
 	"GET /v1/tag-keys/{tagKeyId}":                                 notYetWrapped,
 	"GET /v1/workspaces/{workspaceId}/exchange-rates/policy":      notYetWrapped,
-	"POST /v1/allocation/rules/preview":                           notYetWrapped,
 	"POST /v1/custom-providers/{providerId}/uploads":              notYetWrapped,
 	"POST /v1/kubernetes/reports":                                 "the Kubernetes agent sends it through its own reporter, which imports no SDK",
 }

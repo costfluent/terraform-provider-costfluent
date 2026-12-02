@@ -1,0 +1,82 @@
+---
+page_title: "Connecting SaaS sources"
+subcategory: ""
+description: |-
+  One apply per source that creates its least-privilege read credential in the vendor and the Costfluent connection that uses it.
+---
+
+# Connecting SaaS sources
+
+Each example below creates, in one `terraform apply`, the read credential a SaaS source needs in the
+vendor, with the least access Costfluent reads it with, then the `costfluent_provider` connection
+that uses it and the `costfluent_workspace_provider` that shows its cost in a workspace. Each is a
+root of its own: the vendor's provider authenticates as its documentation says, and this provider
+with `COSTFLUENT_API_KEY`.
+
+The vendor credential and the connection's credentials land in Terraform state, so keep state in an
+encrypted backend with restricted access. A key the vendor has not activated yet can fail the
+connection's check once: apply again.
+
+Each source's connect guide on [docs.costfluent.com](https://docs.costfluent.com/connect/billing-interfaces)
+says what Costfluent reads and with which access. AWS, Azure and Google Cloud connect through the
+`costfluent/cost-access` modules instead, and Kubernetes through the agent's Helm chart.
+
+## Datadog
+
+A role holding only `usage_read` and `billing_read`, a service account with that role, an application key of it scoped to the same two permissions, and an API key. [Connect Datadog](https://docs.costfluent.com/connect/datadog).
+
+{{ tffile "examples/sources/datadog/main.tf" }}
+
+## Snowflake
+
+A role, an X-Small warehouse under a monthly resource monitor, the key-pair service user `COSTFLUENT` and the organization's `ORGANIZATION_BILLING_VIEWER` application role. Apply it in the organization account. [Connect Snowflake](https://docs.costfluent.com/connect/snowflake).
+
+{{ tffile "examples/sources/snowflake/main.tf" }}
+
+## Cloudflare
+
+An account API token holding only Billing Read on the one account. [Connect Cloudflare](https://docs.costfluent.com/connect/cloudflare).
+
+{{ tffile "examples/sources/cloudflare/main.tf" }}
+
+## Scaleway
+
+An IAM application, a policy giving it only the `BillingReadOnly` permission set on the organization, and an API key it bears. [Connect Scaleway](https://docs.costfluent.com/connect/scaleway).
+
+{{ tffile "examples/sources/scaleway/main.tf" }}
+
+## Confluent Cloud
+
+A service account holding the BillingAdmin role on the organization and a Cloud API key it owns. BillingAdmin is the only role that reads costs, and it can also change the organization's payment details and promotion codes. [Connect Confluent Cloud](https://docs.costfluent.com/connect/confluent-cloud).
+
+{{ tffile "examples/sources/confluent-cloud/main.tf" }}
+
+## Aiven
+
+An application user and a token of it scoped to `billing:read`. The View billing permission is granted in the Aiven Console between two applies, as the example's comment says. [Connect Aiven](https://docs.costfluent.com/connect/aiven).
+
+{{ tffile "examples/sources/aiven/main.tf" }}
+
+## MongoDB Atlas
+
+A service account holding only the Organization Billing Viewer role, and its secret. [Connect MongoDB Atlas](https://docs.costfluent.com/connect/mongodb-atlas).
+
+{{ tffile "examples/sources/mongodb-atlas/main.tf" }}
+
+## Databricks
+
+A service principal with the Databricks SQL access entitlement alone, its OAuth secret, a serverless 2X-Small SQL warehouse it can use, and read on the system billing tables. [Connect Databricks](https://docs.costfluent.com/connect/databricks).
+
+{{ tffile "examples/sources/databricks/main.tf" }}
+
+## Oracle Cloud
+
+A user, a group whose only member it is, the policy that lets the group read Oracle's cost report bucket, and an API signing key. [Connect Oracle Cloud](https://docs.costfluent.com/connect/oracle-cloud).
+
+{{ tffile "examples/sources/oracle-cloud/main.tf" }}
+
+## Akamai Cloud (Linode)
+
+A personal access token with Account Read Only and no other scope. [Connect Akamai Cloud (Linode)](https://docs.costfluent.com/connect/akamai-cloud-linode).
+
+{{ tffile "examples/sources/akamai-cloud-linode/main.tf" }}

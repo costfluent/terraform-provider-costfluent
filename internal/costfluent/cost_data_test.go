@@ -3,8 +3,10 @@ package costfluent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestQueryCostData(t *testing.T) {
@@ -12,7 +14,8 @@ func TestQueryCostData(t *testing.T) {
 		"amortizedCost":"12.50000000","currency":"EUR","dimensions":{"ServiceName":"EC2","Tag:team":"payments"}}],
 		"meta":{"startDate":"2026-09-01","endDate":"2026-09-30","granularity":"day","totalRecords":1,
 		"totalCost":"12.50000000","currency":"EUR","presentation":{"totalsByCurrency":[{"currency":"EUR","amount":"12.50000000"}]},
-		"dataVersion":"3f2a9c0d1e4b5a68"}}`})
+		"dataThrough":"2026-09-29","settledThrough":"2026-09-28",
+		"dataVersion":"3f2a9c0d1e4b5a68","includesSampleData":true}}`})
 
 	credits, team := true, "team"
 	resp, err := c.QueryCostData(context.Background(), &CostDataQuery{
@@ -51,8 +54,14 @@ func TestQueryCostData(t *testing.T) {
 	if _, sent := g.Query["dataVersion"]; sent {
 		t.Error("sent dataVersion although the query set none")
 	}
+	if !resp.Meta.IncludesSampleData {
+		t.Error("meta includesSampleData not decoded")
+	}
 	if resp.Meta.DataVersion != "3f2a9c0d1e4b5a68" {
 		t.Errorf("meta dataVersion %q", resp.Meta.DataVersion)
+	}
+	if resp.Meta.SettledThrough == nil || *resp.Meta.SettledThrough != "2026-09-28" {
+		t.Errorf("meta settledThrough %v, want 2026-09-28", resp.Meta.SettledThrough)
 	}
 }
 
@@ -111,7 +120,7 @@ func TestGetCostSummary(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"totalCost":"100.00000000","currency":"EUR","costChangePercent":-5,
 		"topServices":[{"serviceName":"EC2","cost":"60.00000000","percentage":60}],
 		"byProvider":[{"providerId":"prv_1","providerName":"AWS","providerKey":"aws","cost":"100.00000000"}],
-		"dataThrough":"2026-09-20","comparedThrough":"2026-09-19"}`})
+		"dataThrough":"2026-09-20","settledThrough":"2026-09-19","comparedThrough":"2026-09-19","includesSampleData":true}`})
 
 	summary, err := c.GetCostSummary(context.Background(), &CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-30"})
 	if err != nil {
@@ -120,9 +129,63 @@ func TestGetCostSummary(t *testing.T) {
 	wantRequest(t, (*got)[0], "GET", "/v1/costs/summary")
 	wantQuery(t, (*got)[0], "endDate", "2026-09-30")
 	if !summary.TotalCost.Equal("100") || summary.ByProvider[0].ProviderID != "prv_1" || summary.TopServices[0].Percentage != 60 ||
-		summary.DataThrough == nil || *summary.DataThrough != "2026-09-20" ||
+		summary.DataThrough == nil || *summary.DataThrough != "2026-09-20" || !summary.IncludesSampleData ||
+		summary.SettledThrough == nil || *summary.SettledThrough != "2026-09-19" ||
 		summary.ComparedThrough == nil || *summary.ComparedThrough != "2026-09-19" {
 		t.Fatalf("decoded %+v", summary)
+	}
+}
+
+// A named window is sent alone, as the API takes it, and the response's resolved dates, range and
+// zone decode on both reads.
+func TestCostReadsByDateIntervalSendItWithoutDatesAndDecodeTheWindow(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"links":{"self":"s"},"data":[],"meta":{"startDate":"2026-02-01","endDate":"2026-02-28",
+			"dateInterval":"lastMonth","timeZone":"Pacific/Auckland","granularity":"day","totalRecords":0,"dataVersion":"3f2a9c0d1e4b5a68"}}`},
+		stub{200, `{"startDate":"2026-02-01","endDate":"2026-02-28","dateInterval":"lastMonth","timeZone":"Pacific/Auckland",
+			"topServices":[],"byProvider":[]}`})
+
+	window := CostFilterOptions{DateInterval: "lastMonth"}
+	data, err := c.QueryCostData(context.Background(), &CostDataQuery{CostFilterOptions: window})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := c.GetCostSummary(context.Background(), &window)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, g := range *got {
+		wantQuery(t, g, "dateInterval", "lastMonth")
+		for _, date := range []string{"startDate", "endDate"} {
+			if _, sent := g.Query[date]; sent {
+				t.Errorf("%s %s sent %s beside dateInterval", g.Method, g.Path, date)
+			}
+		}
+	}
+	if m := data.Meta; m.StartDate != "2026-02-01" || m.EndDate != "2026-02-28" || m.DateInterval == nil || *m.DateInterval != "lastMonth" ||
+		m.TimeZone != "Pacific/Auckland" {
+		t.Errorf("meta %+v", m)
+	}
+	if summary.StartDate != "2026-02-01" || summary.EndDate != "2026-02-28" || summary.DateInterval == nil ||
+		*summary.DateInterval != "lastMonth" || summary.TimeZone != "Pacific/Auckland" {
+		t.Errorf("summary %+v", summary)
+	}
+}
+
+// A read with dates sends no dateInterval, and its answer names none.
+func TestCostReadsByDatesSendNoDateInterval(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"startDate":"2026-09-01","endDate":"2026-09-30","timeZone":"UTC","topServices":[],"byProvider":[]}`})
+
+	summary, err := c.GetCostSummary(context.Background(), &CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := (*got)[0].Query["dateInterval"]; sent {
+		t.Error("sent dateInterval although the window is dates")
+	}
+	if summary.DateInterval != nil || summary.TimeZone != "UTC" {
+		t.Errorf("summary %+v", summary)
 	}
 }
 
@@ -297,6 +360,34 @@ func TestCostReadsStateHowCommitmentDiscountsArePlaced(t *testing.T) {
 	}
 }
 
+// A read states how its figures placed Kubernetes idle capacity, on a page of cost data and on a
+// summary alike.
+func TestCostReadsStateHowIdleCapacityIsPlaced(t *testing.T) {
+	c, _ := testClient(t,
+		stub{200, `{"links":{"self":"s"},"data":[],"meta":{"startDate":"2026-09-01","endDate":"2026-09-30",
+			"granularity":"day","totalRecords":0,"totalCost":"0","currency":"USD","idleCapacitySpread":"byCluster",
+			"dataVersion":"3f2a9c0d1e4b5a68"}}`},
+		stub{200, `{"totalCost":"100.00000000","currency":"USD","idleCapacitySpread":"byNode"}`},
+	)
+	window := CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-30"}
+
+	data, err := c.QueryCostData(context.Background(), &CostDataQuery{CostFilterOptions: window})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.Meta.IdleCapacitySpread != IdleCapacitySpreadByCluster {
+		t.Errorf("cost data spread %q, want byCluster", data.Meta.IdleCapacitySpread)
+	}
+
+	summary, err := c.GetCostSummary(context.Background(), &window)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if summary.IdleCapacitySpread != IdleCapacitySpreadByNode {
+		t.Errorf("summary spread %q, want byNode", summary.IdleCapacitySpread)
+	}
+}
+
 func TestCommitmentDiscountPlacementsMatchTheContract(t *testing.T) {
 	wantContractValues(t, "CommitmentDiscountPlacement", CommitmentDiscountPlacements())
 }
@@ -307,6 +398,145 @@ func TestMeasuresMatchTheContract(t *testing.T) {
 
 func TestGranularitiesMatchTheContract(t *testing.T) {
 	wantContractValues(t, "DateBin", []string{
-		GranularityDay, GranularityWeek, GranularityMonth, GranularityQuarter, GranularityCumulative,
+		GranularityDay, GranularityWeek, GranularityMonth, GranularityQuarter, GranularityCumulative, GranularityHour,
 	})
+}
+
+func TestGetCostForecastReadsEachMonth(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currentMonthActual":"80.00000000","isAvailable":true,"currentMonthForecast":"120.00000000",
+		"method":"SeasonalBaseline","currency":"EUR","confidencePercent":80,"generatedAt":"2026-10-15T06:00:00Z",
+		"forecast":[{"month":"2026-11","amount":"125.00000000","lowerBound":"110.00000000","upperBound":"140.00000000"}],
+		"unconverted":[{"currency":"TWD","amount":"200.00000000"}]}`})
+
+	forecast, err := c.GetCostForecast(context.Background(), "ws_1", &CostForecastOptions{Months: 6})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "GET", "/v1/costs/forecast")
+	wantQuery(t, g, "workspaceId", "ws_1")
+	wantQuery(t, g, "months", "6")
+	if !forecast.IsAvailable || forecast.CurrentMonthActual == nil || *forecast.CurrentMonthActual != "80.00000000" ||
+		forecast.CurrentMonthForecast == nil || *forecast.CurrentMonthForecast != "120.00000000" ||
+		forecast.Method == nil || *forecast.Method != "SeasonalBaseline" || forecast.Currency == nil || *forecast.Currency != "EUR" ||
+		forecast.ConfidencePercent == nil || *forecast.ConfidencePercent != 80 || forecast.GeneratedAt == nil ||
+		len(forecast.Unconverted) != 1 {
+		t.Fatalf("decoded %+v", forecast)
+	}
+	if len(forecast.Forecast) != 1 || forecast.Forecast[0].Month != "2026-11" || forecast.Forecast[0].Amount != "125.00000000" ||
+		forecast.Forecast[0].LowerBound != "110.00000000" || forecast.Forecast[0].UpperBound != "140.00000000" {
+		t.Fatalf("decoded months %+v", forecast.Forecast)
+	}
+}
+
+// With no defensible forecast every projection is null, never a zero, and nil options keep the
+// API's three months.
+func TestGetCostForecastThatIsNotAvailableProjectsNothing(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currentMonthActual":null,"isAvailable":false,"currentMonthForecast":null,"method":null,
+		"currency":null,"confidencePercent":null,"generatedAt":null,"forecast":[],"unconverted":[]}`})
+
+	forecast, err := c.GetCostForecast(context.Background(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantQuery(t, g, "workspaceId", "ws_default")
+	if v, sent := g.Query["months"]; sent {
+		t.Errorf("sent months = %v without being asked", v)
+	}
+	if forecast.IsAvailable || forecast.CurrentMonthActual != nil || forecast.CurrentMonthForecast != nil ||
+		forecast.ConfidencePercent != nil || forecast.GeneratedAt != nil || len(forecast.Forecast) != 0 {
+		t.Fatalf("decoded %+v", forecast)
+	}
+}
+
+func TestListDimensionValuesSendsTheSlotAsCostDataSpellsIt(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"workspaceId":"wsp_1","dimension":"Tag:team","currency":"USD",
+		"values":[{"value":"platform","name":null,"cost":"90.00000000"},{"value":"data","name":null,"cost":"10.00000000"}],"hasMore":true}`})
+
+	no, yes := false, true
+	values, err := c.ListDimensionValues(context.Background(), "ws_1", Grouping{Dimension: "Tag", Key: ptr("team")},
+		&DimensionValuesOptions{
+			StartDate: "2026-10-01", EndDate: "2026-10-31", Filter: "costs.provider = 'aws'", Search: "pla",
+			IncludeCredits: &yes, IncludeRefunds: &yes, IncludeTax: &no, Amortize: &no,
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "GET", "/v1/costs/dimensions")
+	for key, want := range map[string]string{
+		"workspaceId": "ws_1", "dimension": "Tag:team", "startDate": "2026-10-01", "endDate": "2026-10-31",
+		"filter": "costs.provider = 'aws'", "search": "pla",
+		"includeCredits": "true", "includeRefunds": "true", "includeTax": "false", "amortize": "false",
+	} {
+		wantQuery(t, g, key, want)
+	}
+	if values.WorkspaceID != "wsp_1" || values.Dimension != "Tag:team" || values.Currency == nil || *values.Currency != "USD" ||
+		!values.HasMore || len(values.Values) != 2 || values.Values[0].Value != "platform" || values.Values[0].Name != nil ||
+		values.Values[0].Cost == nil || *values.Values[0].Cost != "90.00000000" {
+		t.Fatalf("decoded %+v", values)
+	}
+}
+
+// Only an account carries a name, and with conversion off over several currencies no value carries
+// a cost. Nil options send only the slot, so the window is the workspace's last 30 days and the
+// money flags the API's defaults.
+func TestListDimensionValuesReadsAnAccountsNameAndAMissingCost(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"workspaceId":"wsp_1","dimension":"SubAccount","currency":null,
+		"values":[{"value":"111111111111","name":"Production","cost":null}],"hasMore":false}`})
+
+	values, err := c.ListDimensionValues(context.Background(), "", Grouping{Dimension: "SubAccount"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantQuery(t, g, "workspaceId", "ws_default")
+	wantQuery(t, g, "dimension", "SubAccount")
+	if len(g.Query) != 2 {
+		t.Errorf("query %v, want the workspace and the slot alone", g.Query)
+	}
+	if values.Currency != nil || values.HasMore || len(values.Values) != 1 || values.Values[0].Name == nil ||
+		*values.Values[0].Name != "Production" || values.Values[0].Cost != nil {
+		t.Fatalf("decoded %+v", values)
+	}
+}
+
+// An hourly read names each row's UTC hour and the connections whose cost is missing from every hour.
+func TestQueryCostDataByTheHourReadsEachHourAndTheConnectionsWithoutHours(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"s"},"data":[{"date":"2026-11-27","hour":"2026-11-27T14:00:00Z",
+		"cost":"5.00000000","listCost":"5.00000000","amortizedCost":"5.00000000","currency":"EUR"}],
+		"meta":{"startDate":"2026-11-27","endDate":"2026-11-27","granularity":"hour","totalRecords":1,"totalCost":"5.00000000",
+		"currency":"EUR","commitmentDiscounts":"asApplied","connectionsWithoutHours":["prv_aws"],"dataVersion":"3f2a9c0d1e4b5a68"}}`})
+
+	resp, err := c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-11-27", EndDate: "2026-11-27"},
+		Granularity:       GranularityHour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, (*got)[0], "granularity", "hour")
+	if h := resp.Data[0].Hour; h == nil || !h.Equal(time.Date(2026, 11, 27, 14, 0, 0, 0, time.UTC)) {
+		t.Errorf("hour %v, want 2026-11-27T14:00:00Z", h)
+	}
+	if !slices.Equal(resp.Meta.ConnectionsWithoutHours, []string{"prv_aws"}) {
+		t.Errorf("connectionsWithoutHours %v, want [prv_aws]", resp.Meta.ConnectionsWithoutHours)
+	}
+}
+
+func TestQueryCostDataByTheDayHasNoHour(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"links":{"self":"s"},"data":[{"date":"2026-11-27","cost":"5.00000000",
+		"listCost":"5.00000000","amortizedCost":"5.00000000","currency":"EUR"}],
+		"meta":{"startDate":"2026-11-27","endDate":"2026-11-27","granularity":"day","totalRecords":1,"dataVersion":"3f2a9c0d1e4b5a68"}}`})
+
+	resp, err := c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-11-27", EndDate: "2026-11-27"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Data[0].Hour != nil || len(resp.Meta.ConnectionsWithoutHours) != 0 {
+		t.Errorf("decoded %+v %+v, want no hour and no connection named", resp.Data[0], resp.Meta)
+	}
 }

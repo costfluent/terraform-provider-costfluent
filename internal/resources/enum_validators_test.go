@@ -28,14 +28,21 @@ func TestEnumValidatorsMatchTheContract(t *testing.T) {
 		// omitted maps a declared value the provider refuses on purpose to why.
 		omitted map[string]string
 	}{
-		{resource: NewCostAlertResource(), path: []string{"threshold_type"}, schema: "AlertThresholdType"},
+		{resource: NewCostAlertResource(), path: []string{"threshold_type"}, schema: "AlertThresholdType",
+			omitted: map[string]string{
+				"unitCostAbove": "the API refuses it until a release that reads it is on prod, and it needs the unit cost attributes",
+				"condition":     "the API refuses it until a release that reads it is on prod, and it needs the condition block",
+				"anomaly":       "the API refuses it until a release that reads it is on prod, and it needs group_by",
+			}},
 		{resource: NewCostAlertResource(), path: []string{"comparison_period"}, schema: "ComparisonPeriod",
 			omitted: map[string]string{"previousQuarter": "the API refuses it until a release that reads it is on prod"}},
 		{resource: NewCostReportResource(), path: []string{"settings", "measure"}, schema: "CostMeasure"},
 		{resource: NewCostReportResource(), path: []string{"settings", "unit_cost_calculation"}, schema: "UnitCostCalculation"},
 		{resource: NewCostReportResource(), path: []string{"settings", "comparison_mode"}, schema: "ComparisonMode"},
-		{resource: NewSegmentResource(), path: []string{"split", "method"}, schema: "SegmentSplitMethod"},
-		{resource: NewDashboardWidgetResource(), path: []string{"type"}, schema: "WidgetType"},
+		{resource: NewSegmentResource(), path: []string{"split", "method"}, schema: "SegmentSplitMethod",
+			omitted: map[string]string{"metric": "the API refuses it until a release that reads it is on prod, and it needs the metric attributes"}},
+		{resource: NewDashboardWidgetResource(), path: []string{"type"}, schema: "WidgetType",
+			omitted: map[string]string{"budget": "the API refuses it until a release that reads it is on prod, and it needs the budget attributes"}},
 		{resource: NewDashboardWidgetResource(), path: []string{"display"}, schema: "WidgetDisplay"},
 		{resource: NewBudgetResource(), path: []string{"alerts", "basis"}, schema: "BudgetAlertBasis"},
 		{resource: NewBudgetResource(), path: []string{"measure"}, schema: "BudgetMeasureValue"},

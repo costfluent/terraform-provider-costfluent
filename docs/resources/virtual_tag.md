@@ -40,6 +40,12 @@ resource "costfluent_virtual_tag" "team" {
 
   # Everything no provider tag or rule claimed.
   default_value = "unowned"
+
+  # Spellings that read as one value, whatever their case.
+  value_map {
+    spellings = ["plat", "platform-team"]
+    value     = "platform"
+  }
 }
 ```
 
@@ -56,6 +62,7 @@ resource "costfluent_virtual_tag" "team" {
 - `default_value` (String) Value for rows no collapsed key or rule claims. Unset, such rows have an empty value.
 - `description` (String) Virtual tag description, at most 1000 characters. Leave it unset for none: an empty or whitespace-only value is refused.
 - `rule` (Block List) Rules in evaluation order; the first whose filter matches assigns its value. At most 50, with at most 50 filter clauses across them. A virtual tag needs at least one rule or one collapsed tag key. (see [below for nested schema](#nestedblock--rule))
+- `value_map` (Block List) Spellings that read as one value, whether a collapsed tag key or a rule gave them, such as prod and prd as production. Spellings compare without case and the API stores them lowercased; one spelling belongs to one entry. At most 100 entries. (see [below for nested schema](#nestedblock--value_map))
 - `workspace_id` (String) Workspace ID. When omitted, the provider's default workspace at creation is recorded and kept, so a later change to the provider's default does not move it.
 
 ### Read-Only
@@ -71,6 +78,15 @@ Required:
 
 - `filter` (String) The cost filter as its JSON document (build it with jsonencode) or as CQL text, as costfluent_cost_report takes it. At least one clause, none on a virtual tag, and no OR: write each alternative as its own rule.
 - `value` (String) The value a matching row gets.
+
+
+<a id="nestedblock--value_map"></a>
+### Nested Schema for `value_map`
+
+Required:
+
+- `spellings` (List of String) The spellings that read as value.
+- `value` (String) The value they read as.
 
 ## Import
 

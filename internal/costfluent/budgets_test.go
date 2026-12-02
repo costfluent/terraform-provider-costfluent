@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -476,4 +477,152 @@ func TestGetBudgetDecodesUnconvertedAndHistoryFloor(t *testing.T) {
 
 func TestBudgetAlertBasesMatchTheContract(t *testing.T) {
 	wantContractValues(t, "BudgetAlertBasis", []string{BudgetAlertBasisActual, BudgetAlertBasisForecast})
+}
+
+// A split budget sends its split, its lines (one amount, or one per period by its start) and carry
+// on, and decodes them back with the versions it keeps.
+func TestCreateBudgetSendsAndDecodesSplitLinesAndCarryOn(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"bdg_1","name":"Split","currency":"USD","carryOn":false,
+		"split":{"dimension":"tag","key":"team"},
+		"lines":[{"value":"payments","teamId":"team_1","appIds":["app_1"],"amounts":[{"periodStart":"2026-10-01","amount":"400.00000000"}]}],
+		"versions":[{"id":"bdv_1","name":"Plan","active":true,"createdAt":"2026-10-02T00:00:00Z"}],
+		"createdAt":"2026-10-01T00:00:00Z"}`})
+
+	amount := Decimal("1000")
+	line := Decimal("400")
+	team := "team_1"
+	key := "team"
+	off := false
+	budget, err := c.CreateBudget(context.Background(), &CreateBudgetInput{
+		Name: "Split", Amount: &amount, Currency: "USD",
+		Split: &BudgetSplit{Dimension: "tag", Key: &key},
+		Lines: []BudgetLineInput{
+			{Value: "payments", TeamID: &team, AppIDs: []string{"app_1"}, Amount: &line},
+			{Value: "search", Amounts: []BudgetLineAmount{{PeriodStart: "2026-10-01", Amount: "100"}}},
+		},
+		CarryOn: &off,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	body := (*got)[0].Body
+	if split, _ := body["split"].(map[string]any); split["dimension"] != "tag" || split["key"] != "team" {
+		t.Errorf("sent split = %v", body["split"])
+	}
+	lines, _ := body["lines"].([]any)
+	if len(lines) != 2 {
+		t.Fatalf("sent lines = %v", body["lines"])
+	}
+	first, second := lines[0].(map[string]any), lines[1].(map[string]any)
+	if first["value"] != "payments" || first["teamId"] != "team_1" || first["amount"] != "400" {
+		t.Errorf("sent first line = %v", first)
+	}
+	if _, sent := first["amounts"]; sent {
+		t.Error("sent amounts beside a line's amount")
+	}
+	if amounts, _ := second["amounts"].([]any); len(amounts) != 1 || amounts[0].(map[string]any)["periodStart"] != "2026-10-01" {
+		t.Errorf("sent second line = %v", second)
+	}
+	wantBody(t, (*got)[0], "carryOn", false)
+
+	if budget.CarryOn || budget.Split == nil || budget.Split.Dimension != "tag" || budget.Split.Key == nil || *budget.Split.Key != "team" ||
+		len(budget.Lines) != 1 || budget.Lines[0].TeamID == nil || budget.Lines[0].Amounts[0].Amount != "400.00000000" ||
+		len(budget.Versions) != 1 || !budget.Versions[0].Active || budget.Versions[0].ID != "bdv_1" {
+		t.Fatalf("decoded %+v", budget)
+	}
+}
+
+// An update leaves the lines and carry on alone unless it names them, and clears the split only when asked.
+func TestUpdateBudgetLinesAndClearSplit(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"bdg_1"}`}, stub{200, `{"id":"bdg_1"}`}, stub{200, `{"id":"bdg_1"}`})
+	name := "Renamed"
+	lines := []BudgetLineInput{}
+	on := true
+
+	for _, input := range []*UpdateBudgetInput{{Name: &name}, {Lines: &lines, CarryOn: &on}, {ClearSplit: true}} {
+		if _, err := c.UpdateBudget(context.Background(), "bdg_1", input); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, field := range []string{"lines", "split", "clearSplit", "carryOn"} {
+		if _, sent := (*got)[0].Body[field]; sent {
+			t.Errorf("a rename sent %s", field)
+		}
+	}
+	if sent, ok := (*got)[1].Body["lines"].([]any); !ok || len(sent) != 0 {
+		t.Errorf("emptying the lines sent %v", (*got)[1].Body["lines"])
+	}
+	wantBody(t, (*got)[1], "carryOn", true)
+	wantBody(t, (*got)[2], "clearSplit", true)
+}
+
+func TestBudgetVersionsAreSavedActivatedAndDeleted(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"id":"bdg_1","versions":[{"id":"bdv_1","name":"Plan","active":false,"createdAt":"2026-10-02T00:00:00Z"}]}`},
+		stub{200, `{"id":"bdg_1","versions":[{"id":"bdv_1","name":"Plan","active":true,"createdAt":"2026-10-02T00:00:00Z"}]}`},
+		stub{204, ``})
+	ctx := context.Background()
+
+	saved, err := c.SaveBudgetVersion(ctx, "bdg_1", "Plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	activated, err := c.ActivateBudgetVersion(ctx, "bdg_1", "bdv_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.DeleteBudgetVersion(ctx, "bdg_1", "bdv_1"); err != nil {
+		t.Fatal(err)
+	}
+
+	wantRequest(t, (*got)[0], "POST", "/v1/budgets/bdg_1/versions")
+	wantBody(t, (*got)[0], "name", "Plan")
+	wantRequest(t, (*got)[1], "POST", "/v1/budgets/bdg_1/versions/bdv_1/activate")
+	wantRequest(t, (*got)[2], "DELETE", "/v1/budgets/bdg_1/versions/bdv_1")
+	if saved.Versions[0].Active || !activated.Versions[0].Active {
+		t.Fatalf("saved %+v, activated %+v", saved.Versions, activated.Versions)
+	}
+}
+
+func TestGetBudgetGridSendsItsWindowAndDecodesEachRow(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"budgetId":"bdg_1","name":"Split","currency":"USD","versionId":"bdv_1",
+		"periods":[{"startDate":"2026-10-01","endDate":"2026-10-31"}],
+		"rows":[
+			{"kind":"total","cells":[{"budget":"1000.00000000","actual":"250.00000000","forecast":"900.00000000","forecastLowerBound":"800.00000000","forecastUpperBound":"1000.00000000","delta":"-750.00000000","spendAvailability":"computed"}]},
+			{"kind":"line","value":"payments","teamId":"team_1","cells":[{"budget":"400.00000000","actual":null,"forecast":null,"delta":null,"spendAvailability":null}]},
+			{"kind":"everythingElse","cells":[{"budget":"600.00000000"}]}]}`})
+
+	grid, err := c.GetBudgetGrid(context.Background(), "bdg_1", &BudgetGridOptions{StartDate: "2026-10-01", Periods: 3, VersionID: "bdv_1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantRequest(t, (*got)[0], "GET", "/v1/budgets/bdg_1/grid")
+	query := url.Values((*got)[0].Query)
+	if query.Get("startDate") != "2026-10-01" || query.Get("periods") != "3" || query.Get("versionId") != "bdv_1" {
+		t.Errorf("sent query %v", query)
+	}
+	total, line := grid.Rows[0], grid.Rows[1]
+	if total.Kind != BudgetGridRowTotal || total.Cells[0].Delta != "-750.00000000" || total.Cells[0].ForecastUpperBound != "1000.00000000" ||
+		line.Kind != BudgetGridRowLine || line.Value == nil || *line.Value != "payments" || line.Cells[0].Actual != "" ||
+		line.Cells[0].SpendAvailability != nil || grid.Rows[2].Kind != BudgetGridRowEverythingElse || *grid.VersionID != "bdv_1" {
+		t.Fatalf("decoded %+v", grid)
+	}
+}
+
+func TestGetBudgetGridWithoutOptionsSendsNoQuery(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"budgetId":"bdg_1","name":"Split","currency":"USD"}`})
+
+	if _, err := c.GetBudgetGrid(context.Background(), "bdg_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len((*got)[0].Query) != 0 {
+		t.Errorf("sent query %v", (*got)[0].Query)
+	}
+}
+
+func TestBudgetGridRowKindsMatchTheContract(t *testing.T) {
+	wantContractValues(t, "BudgetGridRowKind", []string{BudgetGridRowTotal, BudgetGridRowLine, BudgetGridRowEverythingElse})
 }

@@ -136,5 +136,5 @@ func TestUpdateSharedSegmentLabelAndSplit(t *testing.T) {
 }
 
 func TestSegmentSplitMethodsMatchTheContract(t *testing.T) {
-	wantContractValues(t, "SegmentSplitMethod", []string{SegmentSplitProportional, SegmentSplitEven, SegmentSplitPercent})
+	wantContractValues(t, "SegmentSplitMethod", []string{SegmentSplitProportional, SegmentSplitEven, SegmentSplitPercent, SegmentSplitMetric})
 }

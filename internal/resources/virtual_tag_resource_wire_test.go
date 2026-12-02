@@ -27,6 +27,23 @@ func virtualTagStoredFilter(filter any) any {
 	return filter
 }
 
+// virtualTagStoredValueMap is how the API stores a value map: each spelling lowercased.
+func virtualTagStoredValueMap(valueMap any) []any {
+	out := []any{}
+	list, _ := valueMap.([]any)
+	for _, e := range list {
+		entry, _ := e.(map[string]any)
+		spellings := []any{}
+		raw, _ := entry["spellings"].([]any)
+		for _, s := range raw {
+			spelling, _ := s.(string)
+			spellings = append(spellings, strings.ToLower(spelling))
+		}
+		out = append(out, map[string]any{"spellings": spellings, "value": entry["value"]})
+	}
+	return out
+}
+
 func virtualTagStoredRules(rules any) []any {
 	out := []any{}
 	list, _ := rules.([]any)
@@ -52,6 +69,7 @@ func virtualTagFake(api *fakeapi.Server) {
 				"key":              body["key"],
 				"collapsedTagKeys": body["collapsedTagKeys"],
 				"rules":            virtualTagStoredRules(body["rules"]),
+				"valueMap":         virtualTagStoredValueMap(body["valueMap"]),
 				"createdAt":        "2026-10-05T07:00:00Z",
 			}
 			for _, k := range []string{"description", "defaultValue"} {
@@ -82,6 +100,9 @@ func virtualTagFake(api *fakeapi.Server) {
 			}
 			if v, ok := body["rules"]; ok {
 				obj["rules"] = virtualTagStoredRules(v)
+			}
+			if v, ok := body["valueMap"]; ok {
+				obj["valueMap"] = virtualTagStoredValueMap(v)
 			}
 			obj["updatedAt"] = "2026-10-06T07:00:00Z"
 		},
@@ -218,6 +239,59 @@ func TestVirtualTagLifecycleSendsTheContractShape(t *testing.T) {
 				return fmt.Errorf("virtual tags left after destroy: %v", ids)
 			}
 			return nil
+		},
+	})
+}
+
+// A value map is sent as configured; the API lowercases its spellings, which plans no change, and
+// removing the block sends an empty map, which clears the stored one.
+func TestVirtualTagValueMapIsSentKeptAsConfiguredAndCleared(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	virtualTagFake(api)
+	mapped := virtualTagConfig(api, `  value_map {
+    spellings = ["Prod", "prd"]
+    value     = "production"
+  }`)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: mapped,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.t", "value_map.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.t", "value_map.0.spellings.0", "Prod"),
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.t", "value_map.0.spellings.1", "prd"),
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.t", "value_map.0.value", "production"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/virtual-tags")
+						entries, _ := create.Body["valueMap"].([]any)
+						if len(entries) != 1 || fmt.Sprint(entries[0]) != "map[spellings:[Prod prd] value:production]" {
+							return fmt.Errorf("create valueMap = %s", create.Raw)
+						}
+						stored, _ := api.Get("/v1/virtual-tags", virtualTagOnlyID(t, api))
+						if fmt.Sprint(stored["valueMap"]) != "[map[spellings:[prod prd] value:production]]" {
+							return fmt.Errorf("stored valueMap = %v, want the spellings lowercased", stored["valueMap"])
+						}
+						return nil
+					},
+				),
+			},
+			{Config: mapped, PlanOnly: true},
+			{
+				Config: virtualTagConfig(api, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.t", "value_map.#", "0"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPatch, "/v1/virtual-tags/"+virtualTagOnlyID(t, api))
+						if v, sent := update.Body["valueMap"]; !sent || fmt.Sprint(v) != "[]" {
+							return fmt.Errorf("update valueMap = %s, want []", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
 		},
 	})
 }

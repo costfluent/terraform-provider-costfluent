@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 
@@ -15,12 +16,23 @@ import (
 
 const teamWorkspace = "wsp_0000000000000000000002"
 
-// teamAccess is the workspace access the fake holds per team, and each grant's default dashboard;
-// Terraform refreshes in parallel.
+// teamAccess is the workspace access the fake holds per team, each grant's default dashboard, and
+// the workspaces the token cannot view; Terraform refreshes in parallel.
 type teamAccess struct {
 	mu       sync.Mutex
 	levels   map[string]map[string]string
 	defaults map[string]map[string]string
+	// unseen is what GET /v1/workspaces/{id} answers for a workspace outside the token's scope.
+	unseen map[string]fakeapi.Response
+}
+
+// hide puts workspace outside the token's scope, as a token bounded by a member who is not an Owner
+// sees every workspace but that member's: its grants leave the team's listing, and reading the
+// workspace answers with answer.
+func (a *teamAccess) hide(workspace string, answer fakeapi.Response) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.unseen[workspace] = answer
 }
 
 func (a *teamAccess) level(team, workspace string) string {
@@ -66,17 +78,43 @@ func (a *teamAccess) grantView(team, workspace string) map[string]any {
 		"defaultDashboardId": dashboard}
 }
 
+// teamDescription is a request's description as the API stores it: trimmed, blank for none.
+func teamDescription(value any) any {
+	if text, ok := value.(string); ok && strings.TrimSpace(text) != "" {
+		return strings.TrimSpace(text)
+	}
+	return nil
+}
+
 // teamFake serves /v1/teams with TeamResponse on create, list and update, TeamDetailResponse on a
 // read, and the workspace access of each team under /v1/teams/{id}/workspaces, with its default
 // dashboard, which a level change keeps and removing the grant ends. Like the API, it lists the
-// grants only to a token carrying viewWorkspace, and none to one without.
+// grants only to a token carrying viewWorkspace, and none to one without, and only on the workspaces
+// the token can view, which /v1/workspaces/{id} answers for. A team is visible to the
+// organization unless created otherwise, and an update omitting description or visibility keeps it,
+// a blank description clearing it.
 func teamFake(api *fakeapi.Server) *teamAccess {
-	access := &teamAccess{levels: map[string]map[string]string{}, defaults: map[string]map[string]string{}}
+	access := &teamAccess{levels: map[string]map[string]string{}, defaults: map[string]map[string]string{},
+		unseen: map[string]fakeapi.Response{}}
 	api.Collection("/v1/teams", fakeapi.Collection{
 		IDPrefix:  "team_",
 		Versioned: true,
 		Create: func(body map[string]any) map[string]any {
-			return map[string]any{"name": body["name"], "isSystemTeam": false, "memberCount": 0, "createdAt": "2026-10-01T09:30:00Z"}
+			visibility := "organization"
+			if v, ok := body["visibility"].(string); ok && v != "" {
+				visibility = v
+			}
+			return map[string]any{"name": body["name"], "description": teamDescription(body["description"]),
+				"visibility": visibility, "isSystemTeam": false, "memberCount": 0, "createdAt": "2026-10-01T09:30:00Z"}
+		},
+		Apply: func(obj, body map[string]any) {
+			obj["name"] = body["name"]
+			if description, ok := body["description"]; ok {
+				obj["description"] = teamDescription(description)
+			}
+			if v, ok := body["visibility"].(string); ok && v != "" {
+				obj["visibility"] = v
+			}
 		},
 		View: func(obj map[string]any) any {
 			detail := map[string]any{"members": []any{}, "workspaceAccess": []any{}}
@@ -95,10 +133,23 @@ func teamFake(api *fakeapi.Server) *teamAccess {
 		items := []any{}
 		if api.Carries(costfluent.CapabilityViewWorkspace) {
 			for workspace := range access.levels[r.PathValue("id")] {
-				items = append(items, access.grantView(r.PathValue("id"), workspace))
+				if _, hidden := access.unseen[workspace]; !hidden {
+					items = append(items, access.grantView(r.PathValue("id"), workspace))
+				}
 			}
 		}
 		return fakeapi.Page(r, "/v1/teams/"+r.PathValue("id")+"/workspaces", items)
+	})
+	api.Handle("GET /v1/workspaces/{id}", func(r fakeapi.Request) fakeapi.Response {
+		if !api.Carries(costfluent.CapabilityViewWorkspace) {
+			return fakeapi.MissingCapability(costfluent.CapabilityViewWorkspace)
+		}
+		access.mu.Lock()
+		defer access.mu.Unlock()
+		if answer, hidden := access.unseen[r.PathValue("id")]; hidden {
+			return answer
+		}
+		return fakeapi.JSON(map[string]any{"id": r.PathValue("id"), "name": "Prod", "currency": "EUR"})
 	})
 	api.Handle("PUT /v1/teams/{id}/workspaces/{workspace}", func(r fakeapi.Request) fakeapi.Response {
 		if _, ok := api.Get("/v1/teams", r.PathValue("id")); !ok {
@@ -365,6 +416,204 @@ func TestTeamWorkspaceAccessRemovedUnderATokenWithoutViewWorkspaceIsNotSilentlyK
 		},
 		CheckDestroy: func(*terraform.State) error { return held(2, "") },
 	})
+}
+
+// outOfScope is what GET /v1/workspaces/{id} answers for an existing workspace outside the token's
+// scope; a workspace that is gone answers 404 instead, before the scope is checked.
+func outOfScope() fakeapi.Response {
+	return fakeapi.Problem(http.StatusForbidden, "forbidden", "The workspace is outside this token's scope")
+}
+
+// A token bounded by a member who is not an Owner, or a workspace token, carries viewWorkspace but is
+// listed only the grants on the workspaces it can view, so a grant missing from the list on any other
+// workspace is not one removed: a refresh keeps it with its level, and removing it from configuration
+// and destroying it each send the DELETE. Reading the workspace answers forbidden (403) for such a token.
+func TestTeamWorkspaceAccessOnAWorkspaceTheTokenCannotViewIsKept(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	access := teamFake(api)
+	team := api.NextID("team_")
+	api.Put("/v1/teams", team, map[string]any{"name": "Platform", "isSystemTeam": false, "memberCount": 0})
+	grant := "/v1/teams/" + team + "/workspaces/" + teamWorkspace
+	held := func(deletes int, level string) error {
+		if sent := len(api.Requests(http.MethodDelete, grant)); sent != deletes {
+			return fmt.Errorf("DELETE %s sent %d times, want %d", grant, sent, deletes)
+		}
+		if got := access.level(team, teamWorkspace); got != level {
+			return fmt.Errorf("access = %q, want %q", got, level)
+		}
+		return nil
+	}
+	kept := func(level string) resource.TestCheckFunc {
+		return resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr("costfluent_team_workspace_access.a", "access_level", level),
+			func(*terraform.State) error { return held(0, level) },
+		)
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: grantConfig(api, team, "canEdit")},
+			{
+				PreConfig:    func() { access.hide(teamWorkspace, outOfScope()) },
+				RefreshState: true,
+				Check:        kept("canEdit"),
+			},
+			{Config: grantConfig(api, team, "canEdit"), PlanOnly: true},
+			{Config: api.ProviderBlock(), Check: func(*terraform.State) error { return held(1, "") }},
+			{Config: grantConfig(api, team, "canView")},
+			{
+				RefreshState: true,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_team_workspace_access.a", "access_level", "canView"),
+					func(*terraform.State) error { return held(1, "canView") },
+				),
+			},
+		},
+		CheckDestroy: func(*terraform.State) error { return held(2, "") },
+	})
+}
+
+// A 404 on the workspace means it is gone, its grants with it, so a grant missing from the listing
+// is a removed one under any token, an Owner's included: it leaves state, Terraform would create it
+// again, and nothing sends a DELETE for it.
+func TestTeamWorkspaceAccessOnADeletedWorkspaceLeavesState(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	access := teamFake(api)
+	team := api.NextID("team_")
+	api.Put("/v1/teams", team, map[string]any{"name": "Platform", "isSystemTeam": false, "memberCount": 0})
+	grant := "/v1/teams/" + team + "/workspaces/" + teamWorkspace
+	noDelete := func(*terraform.State) error {
+		if sent := len(api.Requests(http.MethodDelete, grant)); sent != 0 {
+			return fmt.Errorf("DELETE %s sent %d times, want none", grant, sent)
+		}
+		return nil
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: grantConfig(api, team, "canEdit")},
+			{
+				PreConfig: func() {
+					access.remove(team, teamWorkspace)
+					access.hide(teamWorkspace, fakeapi.NotFound())
+				},
+				RefreshState:       true,
+				ExpectNonEmptyPlan: true,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					func(s *terraform.State) error {
+						if _, ok := s.RootModule().Resources["costfluent_team_workspace_access.a"]; ok {
+							return fmt.Errorf("costfluent_team_workspace_access.a is still in state")
+						}
+						return nil
+					},
+					noDelete,
+				),
+			},
+			{Config: grantConfig(api, team, "canEdit"), PlanOnly: true, ExpectNonEmptyPlan: true},
+		},
+		CheckDestroy: noDelete,
+	})
+}
+
+// A grant whose team is gone leaves state even on a workspace the token cannot view: the team's
+// listing answering 404 proves the grant gone with it.
+func TestTeamWorkspaceAccessOfADeletedTeamLeavesStateOnAnUnseenWorkspace(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	access := teamFake(api)
+	team := api.NextID("team_")
+	api.Put("/v1/teams", team, map[string]any{"name": "Platform", "isSystemTeam": false, "memberCount": 0})
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: grantConfig(api, team, "canEdit")},
+			{
+				PreConfig: func() {
+					access.hide(teamWorkspace, outOfScope())
+					api.Remove("/v1/teams", team)
+				},
+				Config:             grantConfig(api, team, "canEdit"),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+		},
+	})
+}
+
+// A grant missing from the listing whose workspace cannot be read for another reason fails the
+// refresh rather than guessing either way, and keeps the grant.
+func TestTeamWorkspaceAccessFailsWhenItsWorkspaceCannotBeRead(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	access := teamFake(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: teamConfig(api, "Platform", "canEdit")},
+			{
+				PreConfig: func() {
+					access.hide(teamWorkspace, fakeapi.Problem(http.StatusBadRequest, "bad_request", "The workspace ID is malformed"))
+				},
+				Config:      teamConfig(api, "Platform", "canEdit"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`Failed to read team workspace access`),
+			},
+			{
+				PreConfig: func() {
+					if got := access.level(teamOnlyID(t, api), teamWorkspace); got != "canEdit" {
+						t.Errorf("access = %q, want canEdit kept", got)
+					}
+					access.mu.Lock()
+					delete(access.unseen, teamWorkspace)
+					access.mu.Unlock()
+				},
+				Config:   teamConfig(api, "Platform", "canEdit"),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+// Importing a grant on a workspace the token cannot view fails naming the workspace, rather than
+// importing a grant whose level it cannot read or calling it a non-existent remote object; on a
+// workspace that is gone (404) the grant is one, and Terraform says so.
+func TestTeamWorkspaceAccessImportOnAWorkspaceTheTokenCannotViewNamesIt(t *testing.T) {
+	t.Parallel()
+	for name, run := range map[string]struct {
+		answer fakeapi.Response
+		want   *regexp.Regexp
+	}{
+		"forbidden": {outOfScope(), regexp.MustCompile(`cannot view workspace\s+` + teamWorkspace)},
+		"not found": {fakeapi.NotFound(), regexp.MustCompile(`Cannot import non-existent remote object`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			api := fakeapi.New(t)
+			access := teamFake(api)
+
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: factories,
+				Steps: []resource.TestStep{
+					{Config: teamConfig(api, "Platform", "canView")},
+					{
+						PreConfig:    func() { access.hide(teamWorkspace, run.answer) },
+						ResourceName: "costfluent_team_workspace_access.a",
+						ImportState:  true,
+						ImportStateIdFunc: func(*terraform.State) (string, error) {
+							return teamOnlyID(t, api) + ":" + teamWorkspace, nil
+						},
+						ExpectError: run.want,
+					},
+				},
+			})
+		})
+	}
 }
 
 // Importing a grant under a token without viewWorkspace names the capability, rather than calling
@@ -755,6 +1004,254 @@ func TestTeamAPIErrorsBecomeDiagnostics(t *testing.T) {
 				PreConfig:   func() { fail(http.MethodDelete, team(), "Cannot delete system team")() },
 				Config:      api.ProviderBlock(),
 				ExpectError: regexp.MustCompile(`Failed to delete team(.|\n)*Cannot delete`),
+			},
+		},
+	})
+}
+
+// teamSettingsConfig is a team with the description and visibility given, each left out of the
+// configuration when empty.
+func teamSettingsConfig(api *fakeapi.Server, description, visibility string) string {
+	attrs := ""
+	if description != "" {
+		attrs += fmt.Sprintf("  description = %q\n", description)
+	}
+	if visibility != "" {
+		attrs += fmt.Sprintf("  visibility  = %q\n", visibility)
+	}
+	return api.ProviderBlock() + fmt.Sprintf(`
+resource "costfluent_team" "t" {
+  name = "Payments"
+%s}
+`, attrs)
+}
+
+// lastTeamWrite is the newest create (POST) or update (PUT) request of the only team.
+func lastTeamWrite(t *testing.T, api *fakeapi.Server, method string) fakeapi.Request {
+	t.Helper()
+	path := "/v1/teams"
+	if method == http.MethodPut {
+		path += "/" + teamOnlyID(t, api)
+	}
+	return api.LastRequest(method, path)
+}
+
+func TestTeamDescriptionAndVisibility(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	teamFake(api)
+	stored := func(field string, want any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			obj, _ := api.Get("/v1/teams", teamOnlyID(t, api))
+			if obj[field] != want {
+				return fmt.Errorf("stored %s = %v, want %v", field, obj[field], want)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: teamSettingsConfig(api, "Owns the card processor", "members"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_team.t", "description", "Owns the card processor"),
+					resource.TestCheckResourceAttr("costfluent_team.t", "visibility", "members"),
+					func(*terraform.State) error {
+						create := lastTeamWrite(t, api, http.MethodPost)
+						if create.Body["description"] != "Owns the card processor" || create.Body["visibility"] != "members" {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						return nil
+					},
+					stored("visibility", "members"),
+				),
+			},
+			{
+				ResourceName:      "costfluent_team.t",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				// Removing both attributes clears the description and keeps the visibility.
+				Config: teamSettingsConfig(api, "", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_team.t", "description"),
+					resource.TestCheckResourceAttr("costfluent_team.t", "visibility", "members"),
+					func(*terraform.State) error {
+						update := lastTeamWrite(t, api, http.MethodPut)
+						if description, sent := update.Body["description"]; !sent || description != "" {
+							return fmt.Errorf("update body = %s, want an empty description", update.Raw)
+						}
+						return nil
+					},
+					stored("description", nil),
+					stored("visibility", "members"),
+				),
+			},
+			{
+				Config: teamSettingsConfig(api, "Runs payments", "organization"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_team.t", "description", "Runs payments"),
+					resource.TestCheckResourceAttr("costfluent_team.t", "visibility", "organization"),
+					stored("description", "Runs payments"),
+					stored("visibility", "organization"),
+				),
+			},
+		},
+	})
+}
+
+func TestTeamWithoutDescriptionOrVisibilitySendsNeitherAndReadsTheDefault(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	teamFake(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: teamSettingsConfig(api, "", ""),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckNoResourceAttr("costfluent_team.t", "description"),
+				resource.TestCheckResourceAttr("costfluent_team.t", "visibility", "organization"),
+				func(*terraform.State) error {
+					create := lastTeamWrite(t, api, http.MethodPost)
+					for _, field := range []string{"description", "visibility"} {
+						if _, sent := create.Body[field]; sent {
+							return fmt.Errorf("create body = %s, sent %s", create.Raw, field)
+						}
+					}
+					return nil
+				},
+			),
+		}},
+	})
+}
+
+// A description set outside Terraform is drift the next apply removes; a visibility changed
+// outside it, where the configuration leaves it unset, is the team's to keep.
+func TestTeamSettingsChangedOutsideTerraform(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	teamFake(api)
+	edit := func(field string, value any) func() {
+		return func() {
+			api.Update("/v1/teams", teamOnlyID(t, api), func(obj map[string]any) { obj[field] = value })
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: teamSettingsConfig(api, "", "")},
+			{
+				PreConfig: edit("visibility", "members"),
+				Config:    teamSettingsConfig(api, "", ""),
+				PlanOnly:  true,
+			},
+			{
+				PreConfig:          edit("description", "Set in the console"),
+				Config:             teamSettingsConfig(api, "", ""),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: teamSettingsConfig(api, "", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_team.t", "description"),
+					resource.TestCheckResourceAttr("costfluent_team.t", "visibility", "members"),
+				),
+			},
+		},
+	})
+}
+
+// The API trims a description and stores a blank one as none, so one it would change is refused at
+// plan; applied, the state would never match what the API answers.
+func TestTeamRefusesADescriptionTheAPIWouldTrim(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	teamFake(api)
+	surrounded := regexp.MustCompile(`must not start or end with whitespace`)
+	config := func(description string) string {
+		return api.ProviderBlock() + `
+resource "costfluent_team" "t" {
+  name        = "Payments"
+  description = ` + description + `
+}
+`
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: config("<<EOT\nRuns payments\nEOT"), PlanOnly: true, ExpectError: surrounded},
+			{Config: config(`"   "`), PlanOnly: true, ExpectError: surrounded},
+			{Config: config(`" Runs payments"`), PlanOnly: true, ExpectError: surrounded},
+			{Config: config(`"Runs payments\u00a0"`), PlanOnly: true, ExpectError: surrounded},
+			{Config: config(`"Runs payments\u2028"`), PlanOnly: true, ExpectError: surrounded},
+			// The vertical tab and U+0085 are whitespace to the API but not to Go's \s.
+			{Config: config(`"Runs payments\u000b"`), PlanOnly: true, ExpectError: surrounded},
+			{Config: config(`"\u0085Runs payments"`), PlanOnly: true, ExpectError: surrounded},
+			{
+				// A line break inside is the team's to keep.
+				Config: config(`"Runs payments\nand refunds"`),
+				Check:  resource.TestCheckResourceAttr("costfluent_team.t", "description", "Runs payments\nand refunds"),
+			},
+			{
+				// A heredoc without its last line break is accepted as written.
+				Config: config("chomp(<<EOT\nRuns payments\nEOT\n)"),
+				Check:  resource.TestCheckResourceAttr("costfluent_team.t", "description", "Runs payments"),
+			},
+		},
+	})
+}
+
+func TestTeamRefusesAnEmptyDescriptionAndAnUnknownVisibility(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	teamFake(api)
+	tooLong := strings.Repeat("a", 501)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: api.ProviderBlock() + `
+resource "costfluent_team" "t" {
+  name        = "Payments"
+  description = ""
+}
+`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`must be 1 to 500 characters`),
+			},
+			{
+				Config:      teamSettingsConfig(api, tooLong, ""),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`must be 1 to 500 characters`),
+			},
+			{
+				// The API counts UTF-16 units: an emoji is two, so 251 of them are 502.
+				Config:      teamSettingsConfig(api, strings.Repeat("\U0001F4B6", 251), ""),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`must be 1 to 500 characters`),
+			},
+			{
+				Config:      teamSettingsConfig(api, "", "private"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`value must be one of`),
+			},
+			{
+				// 500 characters the API accepts, 100 of them umlauts, are 600 bytes.
+				Config: teamSettingsConfig(api, strings.Repeat("ä", 100)+strings.Repeat("a", 400), ""),
+				Check:  resource.TestCheckResourceAttr("costfluent_team.t", "description", strings.Repeat("ä", 100)+strings.Repeat("a", 400)),
+			},
+			{
+				// 250 emoji are the API's 500 units.
+				Config: teamSettingsConfig(api, strings.Repeat("\U0001F4B6", 250), ""),
+				Check:  resource.TestCheckResourceAttr("costfluent_team.t", "description", strings.Repeat("\U0001F4B6", 250)),
 			},
 		},
 	})

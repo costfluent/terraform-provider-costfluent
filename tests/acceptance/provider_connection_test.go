@@ -3,6 +3,7 @@ package acceptance
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/costfluent"
@@ -133,6 +134,52 @@ resource "costfluent_provider" "test" {
 					stored(10080, true),
 				),
 			},
+		},
+	})
+}
+
+// Hourly cost reads back off by default from the API itself, and a connection whose source
+// delivers days, as a custom one does, is refused it with the API's own reason. The create takes no
+// hourly cost, so the refusal comes from the update right after it, which leaves the connection
+// tainted; the next apply replaces it without the flag.
+func TestAccProvider_hourlyCostRefusedForASourceOfDays(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	config := func(attrs string) string {
+		return fmt.Sprintf(`
+resource "costfluent_provider" "test" {
+  key          = "custom"
+  display_name = %q
+  credentials  = {}
+%s}
+`, rName, attrs)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_provider", providerExists),
+		Steps: []resource.TestStep{
+			{
+				Config:      config("  hourly_cost = true\n"),
+				ExpectError: regexp.MustCompile(`has\s+no\s+hourly\s+cost\s+to\s+keep`),
+			},
+			{
+				Config: config(""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_provider.test", "hourly_cost", "false"),
+					func(s *terraform.State) error {
+						p, err := testAccClient().GetProvider(context.Background(), s.RootModule().Resources["costfluent_provider.test"].Primary.ID)
+						if err != nil {
+							return err
+						}
+						if p.HourlyCost {
+							return fmt.Errorf("stored hourlyCost true, want false")
+						}
+						return nil
+					},
+				),
+			},
+			{Config: config(""), PlanOnly: true},
 		},
 	})
 }

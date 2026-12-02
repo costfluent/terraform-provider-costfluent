@@ -96,7 +96,8 @@ var resourceOperations = map[string]struct {
 		[]string{"GET /v1/providers/{providerId}"},
 		[]string{"PUT /v1/providers/{providerId}"},
 		[]string{"DELETE /v1/providers/{providerId}"},
-		nil},
+		// hourly_cost turned on right after the create, which does not take it.
+		[]string{"PUT /v1/providers/{providerId}"}},
 	"costfluent_saved_filter": {resources.NewSavedFilterResource,
 		[]string{"POST /v1/saved-filters", "GET /v1/saved-filters/{filterId}"},
 		[]string{"GET /v1/saved-filters/{filterId}"},
@@ -135,7 +136,7 @@ var resourceOperations = map[string]struct {
 		nil},
 	"costfluent_team_workspace_access": {resources.NewTeamWorkspaceAccessResource,
 		[]string{"PUT /v1/teams/{teamId}/workspaces/{workspaceId}"},
-		[]string{"GET /v1/teams/{teamId}/workspaces"},
+		[]string{"GET /v1/teams/{teamId}/workspaces", "GET /v1/workspaces/{workspaceId}"},
 		[]string{"PUT /v1/teams/{teamId}/workspaces/{workspaceId}"},
 		[]string{"DELETE /v1/teams/{teamId}/workspaces/{workspaceId}"},
 		[]string{"PUT /v1/teams/{teamId}/workspaces/{workspaceId}/default-dashboard"}},

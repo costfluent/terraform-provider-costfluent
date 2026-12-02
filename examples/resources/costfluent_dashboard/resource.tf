@@ -1,16 +1,21 @@
 # Default dashboard for the workspace
 resource "costfluent_dashboard" "executive" {
   title         = "Executive Overview"
+  description   = "This month's cost for the leadership review."
+  tags          = ["finance", "leadership"]
   is_default    = true
   date_interval = "thisMonth"
   date_bin      = "day"
 }
 
-# Quarterly view, binned by week
+# Quarterly view, binned by week, every report widget compared with the quarter before, and
+# the widgets that opt in with use_dashboard_grouping broken down by team
 resource "costfluent_dashboard" "engineering" {
-  title         = "Engineering Costs"
-  date_interval = "lastQuarter"
-  date_bin      = "week"
+  title           = "Engineering Costs"
+  date_interval   = "lastQuarter"
+  date_bin        = "week"
+  comparison_mode = "previousPeriod"
+  group_by        = [{ dimension = "Tag", key = "team" }]
 }
 
 # Every widget on this dashboard reads its report over August, week by week

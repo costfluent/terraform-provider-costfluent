@@ -78,3 +78,25 @@ resource "costfluent_budget" "ai_tokens" {
   currency       = "EUR"
   cost_report_id = costfluent_cost_report.ai_spend.id
 }
+
+resource "costfluent_team" "payments" {
+  name = "Payments"
+}
+
+# A budget split by service into lines, each with its own amount, owning team and channels.
+# "Everything else" is each month's amount minus its lines, so no cost of the workspace escapes it.
+# With carry_on false the budget ends after its last stored period.
+resource "costfluent_budget" "by_service" {
+  workspace_id = "wsp_abc123"
+  name         = "Cloud by service"
+  amount       = "20000"
+  currency     = "EUR"
+  start_date   = "2026-01-01"
+  carry_on     = false
+
+  split = { dimension = "serviceName" }
+  lines = [
+    { value = "Amazon EC2", amount = "9000", team_id = costfluent_team.payments.id, app_ids = ["app_AAAAAAAAAAAAAAAAAAAAAA"] },
+    { value = "Amazon RDS", amount = "4000" },
+  ]
+}

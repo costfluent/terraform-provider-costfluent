@@ -21,6 +21,7 @@ resource "costfluent_workspace" "production" {
 resource "costfluent_dashboard" "engineering" {
   workspace_id = costfluent_workspace.production.id
   title        = "Engineering Costs"
+  group_by     = [{ dimension = "Tag", key = "team" }]
 }
 
 resource "costfluent_cost_report" "by_service" {
@@ -34,8 +35,30 @@ resource "costfluent_dashboard_widget" "spend" {
   dashboard_id   = costfluent_dashboard.engineering.id
   cost_report_id = costfluent_cost_report.by_service.id
   title          = "Spend by service"
+  display        = "chart"
+  palette        = "muted"
+  # Its own year by month beside a dashboard that shows the last 30 days
+  range    = { date_interval = "last12Months", date_bin = "month" }
+  position = { x = 0, y = 0, w = 8, h = 4 }
+}
+
+# The ten services that grew most, the rest folded into Other, beside last period's cost
+resource "costfluent_dashboard_widget" "growth" {
+  workspace_id   = costfluent_workspace.production.id
+  dashboard_id   = costfluent_dashboard.engineering.id
+  cost_report_id = costfluent_cost_report.by_service.id
+  title          = "Fastest growing services"
   display        = "table"
-  position       = { x = 0, y = 0, w = 8, h = 4 }
+  table_options = {
+    view               = "group"
+    sort               = "change"
+    top                = 10
+    show_previous_cost = true
+    show_change        = true
+  }
+  # Grouped by the dashboard's group_by in place of the report's
+  use_dashboard_grouping = true
+  position               = { x = 0, y = 4, w = 8, h = 4 }
 }
 
 # Words beside the numbers, rendered as markdown emphasis without HTML
@@ -63,7 +86,11 @@ resource "costfluent_dashboard_widget" "notes" {
 - `content` (String) A Text widget's words, at most 10,000 characters, rendered as markdown emphasis without HTML; required for one, not allowed on a CostReport widget.
 - `cost_report_id` (String) ID of the cost report a CostReport widget renders; required for one, not allowed on a Text widget. Changing it recreates the widget, because a different report is a new widget.
 - `display` (String) How a CostReport widget draws its report: chart (the default at creation), table or kpi. Not allowed on a Text widget. Omitting it later keeps the display the widget has.
+- `palette` (String) The colours a CostReport widget's chart draws in: default, muted, vivid or monochrome. Unset draws the default. Not allowed on a Text widget. Omitting it later keeps the palette the widget has.
+- `range` (Attributes) The window, bin and comparison a CostReport widget reads in place of the dashboard's, on the dashboard, its share link and its digest alike. A member left out follows the dashboard (the window and the bin) or the report (the comparison); an empty range follows the dashboard again. Setting it replaces the widget's range whole. Not allowed on a Text widget. Omitting it later keeps the range the widget has. (see [below for nested schema](#nestedatt--range))
+- `table_options` (Attributes) How a CostReport widget lays out a table. view applies to every table; the other members to the group view alone. A member left out reads as the default table: by group, by cost descending, every group, the currency's decimals and no comparison column. Setting it replaces the widget's table whole. Not allowed on a Text widget. Omitting it later keeps the table the widget has. (see [below for nested schema](#nestedatt--table_options))
 - `type` (String) costReport (the default) for a saved cost report, text for words. Changing it recreates the widget.
+- `use_dashboard_grouping` (Boolean) Whether a CostReport widget reads its dashboard's group_by in place of its report's grouping, on the dashboard, its share link and its digest alike. Unset reads the report's grouping. Not allowed on a Text widget. Omitting it later keeps what the widget has; set false to read the report's again.
 - `workspace_id` (String) Workspace ID of the dashboard. When omitted, the provider's default workspace at creation is recorded and kept, so a later change to the provider's default does not move it.
 
 ### Read-Only
@@ -79,6 +106,34 @@ Required:
 - `w` (Number) Width in grid columns.
 - `x` (Number) Column the widget starts at.
 - `y` (Number) Row the widget starts at.
+
+
+<a id="nestedatt--range"></a>
+### Nested Schema for `range`
+
+Optional:
+
+- `comparison_mode` (String) previousPeriod or samePeriodLastYear, which turns the widget's comparison on; unset keeps the report's comparison.
+- `date_bin` (String) The widget's own bin: day, week, month, quarter or cumulative.
+- `date_interval` (String) The widget's own window, as a dashboard's date_interval, such as last12Months or custom. https://docs.costfluent.com/api/dashboards lists every value.
+- `end_date` (String) Last day of a custom date_interval, YYYY-MM-DD; required with custom and ignored otherwise.
+- `start_date` (String) First day of a custom date_interval, YYYY-MM-DD; required with custom and ignored otherwise.
+
+
+<a id="nestedatt--table_options"></a>
+### Nested Schema for `table_options`
+
+Optional:
+
+- `decimals` (Number) The decimal places each figure shows, 0 to 4. Unset uses the currency's own.
+- `direction` (String) ascending or descending. Unset is descending.
+- `hide_empty_rows` (Boolean) Leaves out a group whose cost is zero.
+- `show_change` (Boolean) Adds the change from the previous period.
+- `show_change_percent` (Boolean) Adds the change from the previous period as a percentage.
+- `show_previous_cost` (Boolean) Adds the previous period's cost.
+- `sort` (String) The column the groups are ordered by: cost, change, changePercent or name. Unset orders by cost.
+- `top` (Number) The groups shown, 1 to 100, the rest folded into Other for each currency. Unset shows every group.
+- `view` (String) group (each group beside the previous period), period (one column per period) or rows (the rows by date). Unset draws group.
 
 ## Import
 

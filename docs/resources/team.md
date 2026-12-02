@@ -15,7 +15,8 @@ Manages a Costfluent team: a group of the organization's members that workspace 
 ```terraform
 # A team its members are added to in the console; costfluent_team_workspace_access grants it workspaces
 resource "costfluent_team" "platform" {
-  name = "Platform"
+  name        = "Platform"
+  description = "Runs the shared Kubernetes clusters"
 }
 ```
 
@@ -25,6 +26,11 @@ resource "costfluent_team" "platform" {
 ### Required
 
 - `name` (String) Team name, unique in the organization.
+
+### Optional
+
+- `description` (String) What the team is for, at most 500 characters, neither starting nor ending with whitespace (wrap a heredoc in `chomp()`). Removing it clears the team's description.
+- `visibility` (String) Who lists the team: `organization` (everyone who may view the organization's members, the default) or `members` (its own members, whoever manages teams, and API tokens). It narrows listing only; the team's workspace access is the same either way. Left unset, the team keeps the visibility it has.
 
 ### Read-Only
 

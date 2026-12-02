@@ -19,6 +19,33 @@ func TestCreateTeamReturnsTheTeamWithoutAReadBack(t *testing.T) {
 	}
 }
 
+func TestCreateAndUpdateTeamSendDescriptionAndVisibilityOnlyWhenSet(t *testing.T) {
+	c, got := testClient(t,
+		stub{201, `{"id":"team_1","name":"Payments","description":"Runs checkout","visibility":"members"}`},
+		stub{200, `{"id":"team_1","name":"Payments team","description":"Runs checkout","visibility":"members"}`})
+	ctx := context.Background()
+	description := "Runs checkout"
+
+	team, err := c.CreateTeam(ctx, &CreateTeamInput{Name: "Payments", Description: &description, Visibility: "members"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "description", "Runs checkout")
+	wantBody(t, (*got)[0], "visibility", "members")
+	if team.Description == nil || *team.Description != "Runs checkout" || team.Visibility != "members" {
+		t.Fatalf("decoded %+v", team)
+	}
+
+	if _, err := c.UpdateTeam(ctx, "team_1", &UpdateTeamInput{Name: "Payments team"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"description", "visibility"} {
+		if _, sent := (*got)[1].Body[key]; sent {
+			t.Fatalf("an update leaving %s unset sent it, so it would change it: %v", key, (*got)[1].Body)
+		}
+	}
+}
+
 func TestGetTeamDecodesMembersAndAccess(t *testing.T) {
 	c, _ := testClient(t, stub{200, `{"id":"team_1","name":"Platform","members":[{"userId":"usr_1","email":"a@b.example",
 		"firstName":"A","lastName":"B","role":"editor"}],"workspaceAccess":[{"workspaceId":"wsp_1","workspaceName":"Prod","accessLevel":"canEdit"}]}`})

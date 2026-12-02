@@ -11,6 +11,7 @@ import (
 	"math/rand"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -18,6 +19,15 @@ import (
 func (c *Client) newRequest(ctx context.Context, method, path string, body any) (*http.Request, error) {
 	if c.baseURLErr != nil {
 		return nil, c.baseURLErr
+	}
+	// A whole . or .. segment is removed by the server, and by most HTTP stacks, before routing, so
+	// a request for /v1/teams/t/members/.. would reach DELETE /v1/teams/t and delete the team.
+	// Escaping cannot hold it, because an encoded dot is decoded before dot segments are removed;
+	// so an ID that is one is refused here, which every request passes. No path here carries a query.
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "." || segment == ".." {
+			return nil, fmt.Errorf("refusing %s %s: an ID of . or .. would send the request to another route", method, path)
+		}
 	}
 	url := c.baseURL + path
 

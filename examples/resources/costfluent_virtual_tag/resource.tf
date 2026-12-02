@@ -25,4 +25,10 @@ resource "costfluent_virtual_tag" "team" {
 
   # Everything no provider tag or rule claimed.
   default_value = "unowned"
+
+  # Spellings that read as one value, whatever their case.
+  value_map {
+    spellings = ["plat", "platform-team"]
+    value     = "platform"
+  }
 }

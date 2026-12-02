@@ -177,6 +177,30 @@ func (r *TeamWorkspaceAccessResource) Read(ctx context.Context, req resource.Rea
 				"access removed.", costfluent.CapabilityViewWorkspace, state.TeamID.ValueString(), state.WorkspaceID.ValueString()))
 		return
 	}
+	// With viewWorkspace the listing is still scoped per workspace: a token bounded by a member who is
+	// not an Owner sees only that member's workspaces, and a workspace token only its own. A missing
+	// grant proves removal on a workspace the token can read, or on one the API answers not found for,
+	// which is deleted with its grants. On a workspace the API answers forbidden for, the state is kept
+	// as it was, so a later removal or destroy still sends the DELETE, which is not workspace-scoped.
+	workspaceID := state.WorkspaceID.ValueString()
+	_, err = r.client.GetWorkspace(ctx, workspaceID)
+	if costfluent.IsForbidden(err) {
+		detail := fmt.Sprintf("The API token cannot view workspace %s (the API answers forbidden), so the API does "+
+			"not list the access of %s on it, nor tell it from access removed.", workspaceID, state.TeamID.ValueString())
+		// An import has no level to keep.
+		if state.AccessLevel.IsNull() {
+			resp.Diagnostics.AddError("Failed to read team workspace access", detail+
+				" Import it with a token that can view the workspace.")
+			return
+		}
+		resp.Diagnostics.AddWarning("Team workspace access kept unread", detail+
+			" The access is kept in state as last read; use a token that can view the workspace to read it.")
+		return
+	}
+	if err != nil && !costfluent.IsNotFound(err) {
+		apidiag.AddError(&resp.Diagnostics, "Failed to read team workspace access", err)
+		return
+	}
 	resp.State.RemoveResource(ctx)
 }
 

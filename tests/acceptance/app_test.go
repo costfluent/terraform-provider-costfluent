@@ -77,6 +77,10 @@ func TestAccApp_webhookSecretRemoved(t *testing.T) {
 	})
 }
 
+// generatedWebhookSecret is the form the API generates a webhook's signing secret in: whsec_ and
+// 32 random bytes in padded standard base64, which a Standard Webhooks library decodes to its key.
+var generatedWebhookSecret = regexp.MustCompile(`^whsec_[A-Za-z0-9+/]{43}=$`)
+
 // A webhook created without a secret is signed with one the API generated, which the provider keeps
 // in state from the create's one answer and through an update that leaves the secret out.
 func TestAccApp_webhookGeneratedSecret(t *testing.T) {
@@ -91,14 +95,13 @@ func TestAccApp_webhookGeneratedSecret(t *testing.T) {
 			{
 				Config: testAccWebhookAppConfig(rName, ""),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestMatchResourceAttr("costfluent_app.test", "signing_secret", regexp.MustCompile(`^whsec_[A-Za-z0-9_-]{43}$`)),
+					resource.TestMatchResourceAttr("costfluent_app.test", "signing_secret", generatedWebhookSecret),
 					resource.TestCheckResourceAttr("costfluent_app.test", "config", `{"url":"https://hooks.mine.example/hook"}`),
 				),
 			},
 			{
 				Config: testAccWebhookAppConfig(rName+"-renamed", ""),
-				Check: resource.TestMatchResourceAttr("costfluent_app.test", "signing_secret",
-					regexp.MustCompile(`^whsec_[A-Za-z0-9_-]{43}$`)),
+				Check:  resource.TestMatchResourceAttr("costfluent_app.test", "signing_secret", generatedWebhookSecret),
 			},
 			{
 				Config:   testAccWebhookAppConfig(rName+"-renamed", ""),
@@ -113,7 +116,6 @@ func TestAccApp_webhookGeneratedSecret(t *testing.T) {
 func TestAccApp_webhookNullSecretKeepsTheGeneratedOne(t *testing.T) {
 	testAccUseAdminKey(t)
 	rName := acctest.RandomWithPrefix("tf-acc-test")
-	generated := regexp.MustCompile(`^whsec_[A-Za-z0-9_-]{43}$`)
 
 	resource.Test(t, resource.TestCase{
 		PreCheck:                 func() { testAccPreCheck(t) },
@@ -122,7 +124,7 @@ func TestAccApp_webhookNullSecretKeepsTheGeneratedOne(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: testAccWebhookAppConfig(rName, `, secret = null`),
-				Check:  resource.TestMatchResourceAttr("costfluent_app.test", "signing_secret", generated),
+				Check:  resource.TestMatchResourceAttr("costfluent_app.test", "signing_secret", generatedWebhookSecret),
 			},
 			{
 				Config:   testAccWebhookAppConfig(rName, `, secret = null`),
@@ -131,7 +133,7 @@ func TestAccApp_webhookNullSecretKeepsTheGeneratedOne(t *testing.T) {
 			{
 				Config: testAccWebhookAppConfig(rName, `, secret = ""`),
 				Check: resource.ComposeTestCheckFunc(
-					resource.TestMatchResourceAttr("costfluent_app.test", "signing_secret", generated),
+					resource.TestMatchResourceAttr("costfluent_app.test", "signing_secret", generatedWebhookSecret),
 					testAccCheckAppHasASecret("costfluent_app.test"),
 				),
 			},

@@ -36,6 +36,107 @@ func TestUpdateDashboardIsPut(t *testing.T) {
 	wantQuery(t, (*got)[0], "workspaceId", "ws_1")
 }
 
+func TestCreateDashboardSendsDescriptionTagsAndOwnerAndReadsThemBack(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"id":"dsh_1","title":"Team spend"}`},
+		stub{200, `{"id":"dsh_1","title":"Team spend","description":"What each team spends",
+			"tags":["finance","platform"],"ownerId":"usr_1","widgets":[],"createdAt":"2026-09-01T00:00:00Z"}`},
+	)
+
+	description, owner := "What each team spends", "usr_1"
+	dash, err := c.CreateDashboard(context.Background(), &CreateDashboardInput{
+		WorkspaceID: "ws_1", Title: "Team spend", Description: &description,
+		Tags: []string{"finance", "platform"}, OwnerID: &owner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "description", "What each team spends")
+	wantBody(t, (*got)[0], "ownerId", "usr_1")
+	if tags, _ := (*got)[0].Body["tags"].([]any); len(tags) != 2 {
+		t.Fatalf("tags sent %v", (*got)[0].Body["tags"])
+	}
+	if dash.Description == nil || *dash.Description != description || len(dash.Tags) != 2 || dash.OwnerID == nil || *dash.OwnerID != owner {
+		t.Fatalf("decoded %+v", dash)
+	}
+}
+
+func TestUpdateDashboardSendsAnEmptyTagListToClearAndOmitsUnsetFields(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"dsh_1","title":"Team spend","tags":[]}`})
+
+	empty, cleared := []string{}, ""
+	if _, err := c.UpdateDashboard(context.Background(), "ws_1", "dsh_1", &UpdateDashboardInput{Tags: &empty, Description: &cleared}); err != nil {
+		t.Fatal(err)
+	}
+	if tags, sent := (*got)[0].Body["tags"].([]any); !sent || len(tags) != 0 {
+		t.Fatalf("tags sent %v", (*got)[0].Body)
+	}
+	wantBody(t, (*got)[0], "description", "")
+	for _, unset := range []string{"title", "ownerId"} {
+		if _, sent := (*got)[0].Body[unset]; sent {
+			t.Errorf("update sent unset %s: %v", unset, (*got)[0].Body)
+		}
+	}
+}
+
+func TestCreateDashboardSendsTheContextAndReadsItBack(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"id":"dsh_1","title":"Team spend"}`},
+		stub{200, `{"id":"dsh_1","title":"Team spend","tags":[],"widgets":[],"createdAt":"2026-09-01T00:00:00Z",
+			"context":{"comparisonMode":"samePeriodLastYear","groupBy":[{"dimension":"ServiceName","key":null},{"dimension":"Tag","key":"team"}]}}`},
+	)
+
+	comparison, team := "samePeriodLastYear", "team"
+	dash, err := c.CreateDashboard(context.Background(), &CreateDashboardInput{
+		WorkspaceID: "ws_1", Title: "Team spend",
+		Context: &DashboardContext{ComparisonMode: &comparison, GroupBy: []Grouping{{Dimension: "ServiceName"}, {Dimension: "Tag", Key: &team}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, _ := (*got)[0].Body["context"].(map[string]any)
+	slots, _ := sent["groupBy"].([]any)
+	if sent["comparisonMode"] != "samePeriodLastYear" || len(slots) != 2 {
+		t.Fatalf("create sent %v", (*got)[0].Body)
+	}
+	if first, _ := slots[0].(map[string]any); first["dimension"] != "ServiceName" || first["key"] != nil {
+		t.Errorf("first slot sent %v", slots[0])
+	}
+	if second, _ := slots[1].(map[string]any); second["dimension"] != "Tag" || second["key"] != "team" {
+		t.Errorf("second slot sent %v", slots[1])
+	}
+	read := dash.Context
+	if read.ComparisonMode == nil || *read.ComparisonMode != comparison || len(read.GroupBy) != 2 || read.GroupBy[1].String() != "Tag:team" {
+		t.Fatalf("decoded %+v", read)
+	}
+}
+
+func TestUpdateDashboardSendsAnEmptyContextToClearAndOmitsAnUnsetOne(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"id":"dsh_1","title":"Team spend","tags":[],"context":{"comparisonMode":null,"groupBy":[]}}`},
+		stub{200, `{"id":"dsh_1","title":"Renamed","tags":[],"context":{"comparisonMode":null,"groupBy":[]}}`},
+	)
+
+	dash, err := c.UpdateDashboard(context.Background(), "ws_1", "dsh_1", &UpdateDashboardInput{Context: &DashboardContext{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent, ok := (*got)[0].Body["context"].(map[string]any); !ok || len(sent) != 0 {
+		t.Fatalf("update sent %v", (*got)[0].Body)
+	}
+	if dash.Context.ComparisonMode != nil || len(dash.Context.GroupBy) != 0 {
+		t.Fatalf("decoded %+v", dash.Context)
+	}
+
+	title := "Renamed"
+	if _, err := c.UpdateDashboard(context.Background(), "ws_1", "dsh_1", &UpdateDashboardInput{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := (*got)[1].Body["context"]; sent {
+		t.Errorf("update sent an unset context: %v", (*got)[1].Body)
+	}
+}
+
 func TestSetDashboardSavedFilterAttachesAndDetaches(t *testing.T) {
 	c, got := testClient(t,
 		stub{200, `{"id":"dsh_1","title":"Overview","dateInterval":"thisMonth","dateBin":"day","widgets":[],"savedFilterId":"flt_1"}`},
@@ -140,6 +241,30 @@ func TestCreateDashboardWidgetSendsTheReportAndReadsItBack(t *testing.T) {
 	}
 }
 
+func TestGetDashboardReadsABudgetWidgetBesideTheOthers(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"dsh_1","title":"Overview","tags":[],"createdAt":"2026-09-01T00:00:00Z",
+		"widgets":[
+			{"id":"wdg_1","type":"costReport","costReportId":"crp_1","display":"kpi","content":null,"title":"Spend",
+				"position":{"x":0,"y":0,"w":6,"h":4},"options":{}},
+			{"id":"wdg_2","type":"budget","costReportId":null,"display":null,"content":null,"title":"Cloud budget",
+				"position":{"x":6,"y":0,"w":6,"h":4},"config":null,"options":{}}]}`})
+
+	dash, err := c.GetDashboard(context.Background(), "ws_1", "dsh_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "GET", "/v1/dashboards/dsh_1")
+	if len(dash.Widgets) != 2 || dash.Widgets[0].Type != WidgetTypeCostReport {
+		t.Fatalf("decoded %+v", dash.Widgets)
+	}
+	budget := dash.Widgets[1]
+	if budget.ID != "wdg_2" || budget.Type != WidgetTypeBudget || budget.Title != "Cloud budget" ||
+		budget.Position != (WidgetPosition{X: 6, Y: 0, W: 6, H: 4}) ||
+		budget.CostReportID != nil || budget.Display != nil || budget.Content != nil {
+		t.Fatalf("decoded budget widget %+v", budget)
+	}
+}
+
 func TestCreateDashboardWidgetWhoseReadFailsKeepsTheID(t *testing.T) {
 	c, _ := testClient(t,
 		stub{201, `{"id":"wdg_1","title":"Notes"}`},
@@ -180,6 +305,104 @@ func TestUpdateDashboardWidgetSendsOnlyWhatChanged(t *testing.T) {
 	}
 }
 
+func TestDashboardWidgetOptionsAreSentAndReadBack(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"wdg_1","type":"costReport","title":"Spend",
+		"position":{"x":0,"y":0,"w":6,"h":4},"config":{"palette":"muted"},"options":{"palette":"muted"}}`})
+
+	palette := ChartPaletteMuted
+	widget, err := c.UpdateDashboardWidget(context.Background(), "ws_1", "dsh_1", "wdg_1", &UpdateDashboardWidgetInput{
+		Options: &WidgetOptions{Palette: &palette},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, _ := (*got)[0].Body["options"].(map[string]any)
+	if options["palette"] != "muted" {
+		t.Fatalf("update sent %v", (*got)[0].Body)
+	}
+	if _, sent := (*got)[0].Body["title"]; sent {
+		t.Errorf("update sent an unset title: %v", (*got)[0].Body)
+	}
+	if widget.Options.Palette == nil || *widget.Options.Palette != ChartPaletteMuted {
+		t.Fatalf("decoded %+v", widget.Options)
+	}
+}
+
+func TestDashboardWidgetTableOptionsAreSentAndReadBack(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"wdg_1","type":"costReport","title":"Spend",
+		"position":{"x":0,"y":0,"w":6,"h":4},"config":{},
+		"options":{"palette":null,"table":{"view":"period","top":10,"hideEmptyRows":true,"sort":null}}}`})
+
+	view, top, hide := WidgetTableViewPeriod, 10, true
+	widget, err := c.UpdateDashboardWidget(context.Background(), "ws_1", "dsh_1", "wdg_1", &UpdateDashboardWidgetInput{
+		Options: &WidgetOptions{Table: &WidgetTableOptions{View: &view, Top: &top, HideEmptyRows: &hide}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, _ := (*got)[0].Body["options"].(map[string]any)
+	table, _ := options["table"].(map[string]any)
+	if table["view"] != "period" || table["top"] != float64(10) || table["hideEmptyRows"] != true {
+		t.Fatalf("update sent %v", (*got)[0].Body)
+	}
+	for _, unset := range []string{"sort", "direction", "decimals", "showChange"} {
+		if _, sent := table[unset]; sent {
+			t.Errorf("update sent unset table.%s: %v", unset, table)
+		}
+	}
+	if _, sent := options["palette"]; sent {
+		t.Errorf("update sent an unset palette: %v", options)
+	}
+	read := widget.Options.Table
+	if read == nil || read.View == nil || *read.View != WidgetTableViewPeriod || read.Top == nil || *read.Top != 10 || read.Sort != nil {
+		t.Fatalf("decoded %+v", widget.Options.Table)
+	}
+}
+
+func TestDashboardWidgetRangeIsSentAndReadBack(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"wdg_1","type":"costReport","title":"Year",
+		"position":{"x":0,"y":0,"w":6,"h":4},"config":{},
+		"options":{"palette":null,"table":null,"range":{"dateInterval":"last12Months","startDate":null,"endDate":null,"dateBin":"month","comparisonMode":null}}}`})
+
+	interval, bin := "last12Months", "month"
+	widget, err := c.UpdateDashboardWidget(context.Background(), "ws_1", "dsh_1", "wdg_1", &UpdateDashboardWidgetInput{
+		Options: &WidgetOptions{Range: &WidgetRange{DateInterval: &interval, DateBin: &bin}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, _ := (*got)[0].Body["options"].(map[string]any)
+	sent, _ := options["range"].(map[string]any)
+	if sent["dateInterval"] != "last12Months" || sent["dateBin"] != "month" || len(sent) != 2 {
+		t.Fatalf("update sent %v", (*got)[0].Body)
+	}
+	read := widget.Options.Range
+	if read == nil || read.DateInterval == nil || *read.DateInterval != "last12Months" || read.ComparisonMode != nil {
+		t.Fatalf("decoded %+v", widget.Options.Range)
+	}
+}
+
+func TestDashboardWidgetUseDashboardGroupingIsSentAndReadBack(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"wdg_1","type":"costReport","title":"Spend",
+		"position":{"x":0,"y":0,"w":6,"h":4},"config":{},
+		"options":{"palette":null,"table":null,"range":null,"useDashboardGrouping":true}}`})
+
+	use := true
+	widget, err := c.UpdateDashboardWidget(context.Background(), "ws_1", "dsh_1", "wdg_1", &UpdateDashboardWidgetInput{
+		Options: &WidgetOptions{UseDashboardGrouping: &use},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	options, _ := (*got)[0].Body["options"].(map[string]any)
+	if options["useDashboardGrouping"] != true || len(options) != 1 {
+		t.Fatalf("update sent %v", (*got)[0].Body)
+	}
+	if widget.Options.UseDashboardGrouping == nil || !*widget.Options.UseDashboardGrouping {
+		t.Fatalf("decoded %+v", widget.Options)
+	}
+}
+
 func TestDeleteDashboardWidgetAndAMissingOneIsNotFound(t *testing.T) {
 	c, got := testClient(t,
 		stub{204, ""},
@@ -198,9 +421,43 @@ func TestDeleteDashboardWidgetAndAMissingOneIsNotFound(t *testing.T) {
 }
 
 func TestWidgetTypesMatchTheContract(t *testing.T) {
-	wantContractValues(t, "WidgetType", []string{WidgetTypeCostReport, WidgetTypeText})
+	wantContractValues(t, "WidgetType", []string{WidgetTypeCostReport, WidgetTypeText, WidgetTypeBudget})
 }
 
 func TestWidgetDisplaysMatchTheContract(t *testing.T) {
 	wantContractValues(t, "WidgetDisplay", []string{WidgetDisplayChart, WidgetDisplayTable, WidgetDisplayKPI})
+}
+
+func TestListDashboardVersionsReadsThemNewestFirst(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"data":[
+		{"id":"dshv_2","name":"Before the reorg","authorName":"Ada","savedAt":"2026-11-28T10:00:00Z","title":"Costs","widgetCount":3},
+		{"id":"dshv_1","name":null,"authorName":null,"savedAt":"2026-11-27T10:00:00Z","title":"Costs","widgetCount":2}],
+		"links":{"next":null}}`})
+
+	page, err := c.ListDashboardVersions(context.Background(), "ws_1", "dsh_1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "GET", "/v1/dashboards/dsh_1/versions")
+	wantQuery(t, (*got)[0], "workspaceId", "ws_1")
+	if len(page.Data) != 2 || *page.Data[0].Name != "Before the reorg" || page.Data[1].Name != nil ||
+		page.Data[1].AuthorName != nil || page.Data[0].WidgetCount != 3 {
+		t.Fatalf("decoded %+v", page.Data)
+	}
+}
+
+func TestRestoreDashboardVersionPostsTheWorkspaceAndReadsWhatWasSkipped(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"dashboard":{"id":"dsh_1","title":"Costs","dateInterval":"thisMonth","dateBin":"day",
+		"widgets":[{"id":"wdg_1","type":"text","content":"Hi","title":"Note","position":{"x":0,"y":0,"w":6,"h":4}}]},
+		"skippedWidgets":["Spend"]}`})
+
+	restored, err := c.RestoreDashboardVersion(context.Background(), "", "dsh_1", "dshv_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "POST", "/v1/dashboards/dsh_1/versions/dshv_1/restore")
+	wantBody(t, (*got)[0], "workspaceId", "ws_default")
+	if restored.Dashboard.Widgets[0].Title != "Note" || len(restored.SkippedWidgets) != 1 || restored.SkippedWidgets[0] != "Spend" {
+		t.Fatalf("decoded %+v", restored)
+	}
 }

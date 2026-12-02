@@ -8,7 +8,7 @@ import (
 func TestCreateBusinessMetricReadsItBack(t *testing.T) {
 	c, got := testClient(t,
 		stub{201, `{"id":"bmt_1","name":"Customers"}`},
-		stub{200, `{"id":"bmt_1","name":"Customers","unit":"customer","labelColumns":["region"],"createdAt":"2026-09-01T00:00:00Z"}`},
+		stub{200, `{"id":"bmt_1","name":"Customers","unit":"customer","labelColumns":["region"],"createdAt":"2026-09-01T00:00:00Z","rollUp":"average","gapFill":"carryForward"}`},
 	)
 
 	m, err := c.CreateBusinessMetric(context.Background(), &CreateBusinessMetricInput{
@@ -21,7 +21,8 @@ func TestCreateBusinessMetricReadsItBack(t *testing.T) {
 	wantBody(t, (*got)[0], "workspaceId", "ws_default")
 	wantBody(t, (*got)[0], "unit", "customer")
 	wantRequest(t, (*got)[1], "GET", "/v1/business-metrics/bmt_1")
-	if m.Unit != "customer" || len(m.LabelColumns) != 1 || m.LabelColumns[0] != "region" {
+	if m.Unit != "customer" || len(m.LabelColumns) != 1 || m.LabelColumns[0] != "region" ||
+		m.RollUp != "average" || m.GapFill != "carryForward" {
 		t.Fatalf("decoded %+v", m)
 	}
 }

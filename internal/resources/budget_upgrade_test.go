@@ -73,8 +73,8 @@ func tryUpgradeBudgetFrom(t *testing.T, version int64, raw []byte) (map[string]t
 		t.Fatal(err)
 	}
 	schema := schemas.ResourceSchemas["costfluent_budget"]
-	if schema.Version != 2 {
-		t.Fatalf("schema version = %d, want 2", schema.Version)
+	if schema.Version != 3 {
+		t.Fatalf("schema version = %d, want 3", schema.Version)
 	}
 
 	resp, err := server.UpgradeResourceState(ctx, &tfprotov6.UpgradeResourceStateRequest{
@@ -454,6 +454,41 @@ func TestBudgetUpgradeState_FromVersion1(t *testing.T) {
 
 	attrs, _, _ = upgradeV1(t, v1State(nil))
 	wantNull(t, attrs, "alerts")
+}
+
+// Version 2 predates lines and carry_on: every budget in it carried its last amount on and had no
+// lines, so it upgrades to carry_on true with no split and plans nothing.
+func TestBudgetUpgradeState_FromVersion2CarriesOn(t *testing.T) {
+	t.Parallel()
+	raw := budgetStateJSON(map[string]any{
+		"id": "bud_1", "workspace_id": "wsp_1", "name": "Cloud", "amount": "1000", "currency": "EUR",
+		"measure": "cost", "usage_unit": nil, "start_date": "2026-10-01", "interval_count": 1,
+		"interval_unit": "month", "periods": nil, "segment_id": nil, "cost_report_id": nil,
+		"app_ids": nil, "alerts": []any{map[string]any{"threshold_percent": 80, "basis": "actual"}},
+		"current_spend": "10.00000000", "percent_used": 1, "spend_availability": "computed", "unconverted": []any{},
+		"history_floor": nil, "state": "onTrack", "status": "active", "created_at": "2026-10-01T00:00:00Z",
+		"updated_at": "2026-10-02T00:00:00Z",
+	})
+	attrs, server, upgraded, diags := tryUpgradeBudgetFrom(t, 2, raw)
+	for _, d := range diags {
+		if d.Severity == tfprotov6.DiagnosticSeverityError {
+			t.Fatalf("upgrade failed: %s: %s", d.Summary, d.Detail)
+		}
+	}
+	var carryOn bool
+	if err := attrs["carry_on"].As(&carryOn); err != nil || !carryOn {
+		t.Fatalf("carry_on = %v (%v), want true", attrs["carry_on"], err)
+	}
+	wantNull(t, attrs, "split")
+	wantNull(t, attrs, "lines")
+
+	prior, planned, _ := planUpgradedBudget(t, server, upgraded, map[string]any{
+		"workspace_id": "wsp_1", "name": "Cloud", "amount": "1000", "currency": "EUR",
+		"alerts": []map[string]any{{"threshold_percent": 80}},
+	})
+	if diffs, err := prior.Diff(planned); err != nil || len(diffs) != 0 {
+		t.Fatalf("plan changes the upgraded state: %v %v", diffs, err)
+	}
 }
 
 // planUpgradedBudget plans config, the configured attributes by name, against the upgraded state,

@@ -41,8 +41,11 @@ func dashboardFake(api *fakeapi.Server) {
 				"dateInterval": "thisMonth",
 				"dateBin":      "day",
 				"widgets":      []any{},
+				"tags":         []any{},
+				"context":      map[string]any{"comparisonMode": nil, "groupBy": []any{}},
 				"createdAt":    "2026-10-02T08:00:00Z",
 			}
+			describeDashboard(obj, body)
 			for _, k := range []string{"dateInterval", "dateBin"} {
 				if v, ok := body[k]; ok {
 					obj[k] = dashboardEnum(v)
@@ -64,9 +67,36 @@ func dashboardFake(api *fakeapi.Server) {
 				}
 			}
 			keepCustomDates(obj, body)
+			describeDashboard(obj, body)
 		},
 	})
 	fakeDashboardDefault(api)
+}
+
+// describeDashboard stores a description, tags, owner and context as the API does: an empty
+// description clears it, sent tags replace the stored ones, and an omitted field is left as it is.
+func describeDashboard(obj, body map[string]any) {
+	if v, ok := body["description"]; ok {
+		if v == "" {
+			delete(obj, "description")
+		} else {
+			obj["description"] = v
+		}
+	}
+	if v, ok := body["tags"]; ok {
+		obj["tags"] = v
+	}
+	if v, ok := body["ownerId"]; ok {
+		obj["ownerId"] = v
+	}
+	// A context replaces both members whole, a member left out cleared.
+	if sent, ok := body["context"].(map[string]any); ok {
+		groupBy, _ := sent["groupBy"].([]any)
+		if groupBy == nil {
+			groupBy = []any{}
+		}
+		obj["context"] = map[string]any{"comparisonMode": sent["comparisonMode"], "groupBy": groupBy}
+	}
 }
 
 // keepCustomDates stores a range as the API does: a custom interval takes the dates sent with it,
@@ -896,5 +926,250 @@ func TestDashboardUpdateFailureSurfacesTheAPIErrorAndSkipsTheDefault(t *testing.
 				),
 			},
 		},
+	})
+}
+
+func TestDashboardDescriptionTagsAndOwnerAreSentAndRemovingThemClearsButKeepsTheOwner(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	dashboardFake(api)
+
+	described := "  description = \"What each team spends\"\n" +
+		"  tags        = [\"finance\", \"platform\"]\n" +
+		"  owner_id    = \"usr_0000000000000000000001\"\n"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: dashboardConfig(api, "Overview", described),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "description", "What each team spends"),
+					resource.TestCheckTypeSetElemAttr("costfluent_dashboard.d", "tags.*", "finance"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "tags.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "owner_id", "usr_0000000000000000000001"),
+					func(*terraform.State) error {
+						post := api.LastRequest(http.MethodPost, "/v1/dashboards")
+						if post.Body["description"] != "What each team spends" || post.Body["ownerId"] != "usr_0000000000000000000001" {
+							return fmt.Errorf("create body = %s", post.Raw)
+						}
+						if tags, _ := post.Body["tags"].([]any); len(tags) != 2 {
+							return fmt.Errorf("create body = %s, want two tags", post.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:      "costfluent_dashboard.d",
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + dashboardOnlyID(t, api), nil
+				},
+			},
+			{
+				Config: dashboardConfig(api, "Overview", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "description"),
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "tags.#"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "owner_id", "usr_0000000000000000000001"),
+					func(*terraform.State) error {
+						put := api.LastRequest(http.MethodPut, "/v1/dashboards/"+dashboardOnlyID(t, api))
+						if put.Body["description"] != "" {
+							return fmt.Errorf("update body = %s, want an empty description", put.Raw)
+						}
+						if tags, sent := put.Body["tags"].([]any); !sent || len(tags) != 0 {
+							return fmt.Errorf("update body = %s, want an empty tag list", put.Raw)
+						}
+						if _, sent := put.Body["ownerId"]; sent {
+							return fmt.Errorf("update body = %s, want the owner left out", put.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config:   dashboardConfig(api, "Overview", ""),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func TestDashboardContextIsSentReplacedWholeAndClearedWhenRemoved(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	dashboardFake(api)
+
+	// sentContext checks the last write's context: nil wants none sent.
+	sentContext := func(method string, want map[string]any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := "/v1/dashboards"
+			if method == http.MethodPut {
+				path += "/" + dashboardOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			sent, named := request.Body["context"].(map[string]any)
+			if want == nil {
+				if _, present := request.Body["context"]; present {
+					return fmt.Errorf("%s body = %s, want no context", method, request.Raw)
+				}
+				return nil
+			}
+			if !named || len(sent) != len(want) {
+				return fmt.Errorf("%s body = %s, want context %v", method, request.Raw, want)
+			}
+			for k, v := range want {
+				if fmt.Sprint(sent[k]) != fmt.Sprint(v) {
+					return fmt.Errorf("%s body = %s, want context.%s %v", method, request.Raw, k, v)
+				}
+			}
+			return nil
+		}
+	}
+
+	grouped := "  comparison_mode = \"previousPeriod\"\n" +
+		"  group_by = [{ dimension = \"ServiceName\" }, { dimension = \"Tag\", key = \"team\" }]\n"
+	regrouped := "  comparison_mode = \"samePeriodLastYear\"\n  group_by = [{ dimension = \"region\" }]\n"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: dashboardConfig(api, "Overview", grouped),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "comparison_mode", "previousPeriod"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "group_by.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "group_by.1.dimension", "Tag"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "group_by.1.key", "team"),
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "group_by.0.key"),
+					sentContext(http.MethodPost, map[string]any{
+						"comparisonMode": "previousPeriod",
+						"groupBy":        []any{map[string]any{"dimension": "ServiceName"}, map[string]any{"dimension": "Tag", "key": "team"}},
+					}),
+				),
+			},
+			{
+				ResourceName:      "costfluent_dashboard.d",
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + dashboardOnlyID(t, api), nil
+				},
+			},
+			{
+				Config: dashboardConfig(api, "Overview", regrouped),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "comparison_mode", "samePeriodLastYear"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "group_by.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "group_by.0.dimension", "region"),
+					sentContext(http.MethodPut, map[string]any{
+						"comparisonMode": "samePeriodLastYear",
+						"groupBy":        []any{map[string]any{"dimension": "region"}},
+					}),
+				),
+			},
+			{
+				Config: dashboardConfig(api, "Renamed", regrouped),
+				Check:  sentContext(http.MethodPut, nil),
+			},
+			{
+				Config: dashboardConfig(api, "Renamed", "  group_by = [{ dimension = \"Region\" }]\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "comparison_mode"),
+					sentContext(http.MethodPut, map[string]any{"groupBy": []any{map[string]any{"dimension": "Region"}}}),
+				),
+			},
+			{
+				Config: dashboardConfig(api, "Renamed", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "comparison_mode"),
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "group_by.#"),
+					sentContext(http.MethodPut, map[string]any{}),
+				),
+			},
+			{
+				Config:   dashboardConfig(api, "Renamed", ""),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func TestDashboardContextChangedOutsideTerraformIsPlannedBack(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	dashboardFake(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				// Changed after the apply, so the plan that follows it is not empty.
+				Config:             dashboardConfig(api, "Overview", ""),
+				ExpectNonEmptyPlan: true,
+				Check: func(*terraform.State) error {
+					api.Update("/v1/dashboards", dashboardOnlyID(t, api), func(obj map[string]any) {
+						obj["context"] = map[string]any{
+							"comparisonMode": "previousPeriod",
+							"groupBy":        []any{map[string]any{"dimension": "ServiceName", "key": nil}},
+						}
+					})
+					return nil
+				},
+			},
+			{
+				Config: dashboardConfig(api, "Overview", ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_dashboard.d", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "comparison_mode"),
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "group_by.#"),
+					func(*terraform.State) error {
+						put := api.LastRequest(http.MethodPut, "/v1/dashboards/"+dashboardOnlyID(t, api))
+						if sent, ok := put.Body["context"].(map[string]any); !ok || len(sent) != 0 {
+							return fmt.Errorf("update body = %s, want an empty context", put.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+func TestDashboardRefusesAnInvalidComparisonOrGroupingAtPlan(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	dashboardFake(api)
+
+	for name, tc := range map[string]struct{ extra, want string }{
+		"unknown comparison":      {"  comparison_mode = \"lastWeek\"\n", `value must be one of`},
+		"comparison in lowercase": {"  comparison_mode = \"previousperiod\"\n", `value must be one of`},
+		"unknown dimension":       {"  group_by = [{ dimension = \"Colour\" }]\n", `value must be one of`},
+		"tag without a key":       {"  group_by = [{ dimension = \"Tag\" }]\n", `needs the key it groups on`},
+		"key on an unkeyed slot":  {"  group_by = [{ dimension = \"Region\", key = \"x\" }]\n", `only Tag and VirtualTag take a key`},
+		"slot twice":              {"  group_by = [{ dimension = \"Region\" }, { dimension = \"region\" }]\n", `repeats group_by\[0\]`},
+		"four slots": {"  group_by = [{ dimension = \"Region\" }, { dimension = \"Provider\" }, " +
+			"{ dimension = \"Sku\" }, { dimension = \"ServiceName\" }]\n", `at most 3`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: factories,
+				Steps: []resource.TestStep{{
+					Config:      dashboardConfig(api, "Overview", tc.extra),
+					PlanOnly:    true,
+					ExpectError: regexp.MustCompile(tc.want),
+				}},
+			})
+		})
+	}
+	t.Cleanup(func() {
+		if calls := api.Requests("", "/v1/dashboards"); len(calls) != 0 {
+			t.Errorf("an invalid configuration reached the API: %d requests", len(calls))
+		}
 	})
 }

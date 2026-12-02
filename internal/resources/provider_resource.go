@@ -42,6 +42,7 @@ type ProviderResourceModel struct {
 	ExternalID             types.String `tfsdk:"external_id"`
 	SyncFrequencyMinutes   types.Int64  `tfsdk:"sync_frequency_minutes"`
 	EnableAutomaticSyncing types.Bool   `tfsdk:"enable_automatic_syncing"`
+	HourlyCost             types.Bool   `tfsdk:"hourly_cost"`
 	LastSyncAt             types.String `tfsdk:"last_sync_at"`
 	LastSyncStatus         types.String `tfsdk:"last_sync_status"`
 	NextSyncAt             types.String `tfsdk:"next_sync_at"`
@@ -56,6 +57,8 @@ func NewProviderResource() resource.Resource {
 		Read:         []costfluent.Capability{costfluent.CapabilityViewProviders},
 		Update:       []costfluent.Capability{costfluent.CapabilityManageProviders},
 		Delete:       []costfluent.Capability{costfluent.CapabilityManageProviders},
+		// The create takes no hourly cost, so hourly_cost on is the update right after it.
+		Conditional: []Conditional{{Capability: costfluent.CapabilityManageProviders, Sent: sentUnless(path.Root("hourly_cost"), false)}},
 	}}}
 }
 
@@ -95,14 +98,16 @@ func (r *ProviderResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				Sensitive:   true,
 				ElementType: types.StringType,
 				Description: "Provider credentials: role_arn for AWS; tenant, appId and password for Azure; billing_account_id, project_id and bigquery_dataset for GCP; " +
-					"admin_key for Anthropic, OpenAI and Cursor. Sensitive hides them from plan output, but the Terraform state holds them in plaintext, " +
+					"admin_key for Anthropic (an Admin API key, or a Claude Enterprise Analytics API key), OpenAI and Cursor; for every other source, the fields its connect guide lists. " +
+					"Sensitive hides them from plan output, but the Terraform state holds them in plaintext, " +
 					"so keep state in an encrypted backend with restricted access.",
 			},
 			"settings": schema.MapAttribute{
 				Optional:    true,
 				ElementType: types.StringType,
 				Description: "Provider-specific settings: export_bucket, export_bucket_region, export_prefix and export_name for an AWS FOCUS export, " +
-					"carbon_export_name for the AWS carbon emissions Data Export beside it, carbon_dataset for a GCP Carbon Footprint export dataset, " +
+					"carbon_export_name for the AWS carbon emissions Data Export beside it, bedrock_export_name for the AWS Bedrock caller Data Export beside it, " +
+					"carbon_dataset for a GCP Carbon Footprint export dataset, " +
 					"cud_dataset for a GCP committed use discount metadata export dataset, " +
 					"and billing_scope for an Azure connection that collects a billing scope instead of its subscriptions: billingAccounts/{enrollment} " +
 					"for an Enterprise Agreement, or billingAccounts/{billing account id} or billingAccounts/{billing account id}/billingProfiles/{billing profile id} " +
@@ -129,6 +134,14 @@ func (r *ProviderResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				Default:  booldefault.StaticBool(true),
 				Description: "Sync the connection on its schedule, every sync_frequency_minutes. When false, Costfluent " +
 					"syncs it only when a sync is requested, and next_sync_at is empty. Defaults to true.",
+			},
+			"hourly_cost": schema.BoolAttribute{
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
+				Description: "Keep the connection's cost by the UTC hour for the last 62 days, as well as by the day. " +
+					"Turning it on fills the past 62 days from the cost already collected. Only a gcp or aws " +
+					"connection takes it, and an aws one delivers hours only when its export is hourly. Defaults to false.",
 			},
 			"status": schema.StringAttribute{
 				Computed:    true,
@@ -214,6 +227,19 @@ func (r *ProviderResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
+	// The create takes no hourly cost, so a connection asking for it is switched on right after.
+	if plan.HourlyCost.ValueBool() {
+		hourly := true
+		provider, err = r.client.UpdateProvider(ctx, created.ID, &costfluent.UpdateProviderInput{HourlyCost: &hourly},
+			costfluent.IfMatch(provider.ETag))
+		if err != nil {
+			// The connection exists without its hours: Terraform holds it as tainted, as above.
+			resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), created.ID)...)
+			apidiag.AddError(&resp.Diagnostics, "Failed to turn on hourly cost for the created provider", err)
+			return
+		}
+	}
+
 	mapProviderToModel(provider, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 	resp.Diagnostics.Append(setETag(ctx, resp.Private, provider.ETag)...)
@@ -292,6 +318,11 @@ func (r *ProviderResource) Update(ctx context.Context, req resource.UpdateReques
 	if !plan.EnableAutomaticSyncing.Equal(state.EnableAutomaticSyncing) {
 		syncing := plan.EnableAutomaticSyncing.ValueBool()
 		input.EnableAutomaticSyncing = &syncing
+	}
+
+	if !plan.HourlyCost.Equal(state.HourlyCost) {
+		hourly := plan.HourlyCost.ValueBool()
+		input.HourlyCost = &hourly
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -406,11 +437,13 @@ func upgradeProviderStateV0(ctx context.Context, req resource.UpgradeStateReques
 		SyncFrequencyMinutes: prior.SyncFrequencyMinutes,
 		// Every connection synced on its schedule before the API could turn that off.
 		EnableAutomaticSyncing: types.BoolValue(true),
-		LastSyncAt:             prior.LastSyncAt,
-		LastSyncStatus:         prior.LastSyncStatus,
-		NextSyncAt:             prior.NextSyncAt,
-		CreatedAt:              prior.CreatedAt,
-		UpdatedAt:              prior.UpdatedAt,
+		// No connection kept hours before the API could turn them on.
+		HourlyCost:     types.BoolValue(false),
+		LastSyncAt:     prior.LastSyncAt,
+		LastSyncStatus: prior.LastSyncStatus,
+		NextSyncAt:     prior.NextSyncAt,
+		CreatedAt:      prior.CreatedAt,
+		UpdatedAt:      prior.UpdatedAt,
 	})...)
 }
 
@@ -421,6 +454,7 @@ func mapProviderToModel(p *costfluent.Provider, model *ProviderResourceModel) {
 	model.Status = types.StringValue(string(p.Status))
 	model.SyncFrequencyMinutes = types.Int64Value(int64(p.SyncFrequencyMinutes))
 	model.EnableAutomaticSyncing = types.BoolValue(p.EnableAutomaticSyncing)
+	model.HourlyCost = types.BoolValue(p.HourlyCost)
 	model.CreatedAt = types.StringValue(p.CreatedAt.Format(time.RFC3339))
 
 	// The API stores the empty string an update clears a description with, so an empty one is

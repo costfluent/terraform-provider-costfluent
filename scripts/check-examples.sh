@@ -33,6 +33,9 @@ go build -o "$mirror/terraform-provider-costfluent_v$VERSION" "$PROVIDER_ROOT/cm
 failed=0
 for example in "$PROVIDER_ROOT"/examples/*/*/*.tf "$PROVIDER_ROOT"/examples/provider/provider.tf; do
   [[ -f "$example" ]] || continue
+  # A source example declares a vendor's provider, which -plugin-dir alone cannot install;
+  # a separate check validates those roots against the registry's providers.
+  [[ "$example" == "$PROVIDER_ROOT"/examples/sources/* ]] && continue
   name="$(basename "$(dirname "$example")")"
   dir="$work/$name"
   mkdir -p "$dir"

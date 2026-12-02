@@ -7,6 +7,7 @@ import (
 	"github.com/costfluent/terraform-provider-costfluent/internal/apidiag"
 	"github.com/costfluent/terraform-provider-costfluent/internal/costfluent"
 	"github.com/costfluent/terraform-provider-costfluent/internal/validators"
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -14,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -42,11 +44,13 @@ type WorkspaceResourceModel struct {
 	ConversionMethod               types.String `tfsdk:"conversion_method"`
 	EnableAutomaticSyncing         types.Bool   `tfsdk:"enable_automatic_syncing"`
 	BlendCommitmentDiscounts       types.Bool   `tfsdk:"blend_commitment_discounts"`
+	IdleCapacitySpread             types.String `tfsdk:"idle_capacity_spread"`
 	TimeZone                       types.String `tfsdk:"time_zone"`
 	ReportDefaults                 types.Object `tfsdk:"report_defaults"`
 	AnomaliesExcludeMarketplace    types.Bool   `tfsdk:"anomalies_exclude_marketplace"`
 	AnomaliesExcludeCommitmentFees types.Bool   `tfsdk:"anomalies_exclude_commitment_fees"`
 	AnomalyNotificationThreshold   types.String `tfsdk:"anomaly_notification_threshold"`
+	RecordDay                      types.Int64  `tfsdk:"record_day"`
 	ProviderCount                  types.Int64  `tfsdk:"provider_count"`
 	CreatedAt                      types.String `tfsdk:"created_at"`
 	UpdatedAt                      types.String `tfsdk:"updated_at"`
@@ -141,6 +145,18 @@ func (r *WorkspaceResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"the usage AWS applied it to. Billed figures, connection totals and commitment coverage do " +
 					"not change. Only an Owner can change it.",
 			},
+			"idle_capacity_spread": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Default:  stringdefault.StaticString(string(costfluent.IdleCapacitySpreadOff)),
+				Description: "Where every figure of this workspace puts each Kubernetes cluster's idle capacity: " +
+					"`off` keeps it as its own Idle capacity line; `byCluster` and `byNode` spread each " +
+					"cluster's, or node's, daily idle cost onto the namespaces and workloads that ran there, " +
+					"in proportion to their cost. A cluster's total does not change. Only an Owner can change it.",
+				Validators: []validator.String{
+					stringvalidator.OneOf(idleCapacitySpreads()...),
+				},
+			},
 			"time_zone": schema.StringAttribute{
 				Optional: true,
 				Computed: true,
@@ -171,6 +187,15 @@ func (r *WorkspaceResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Validators: []validator.String{
 					validators.Decimal(),
 				},
+			},
+			"record_day": schema.Int64Attribute{
+				Optional: true,
+				Computed: true,
+				Default:  int64default.StaticInt64(16),
+				Description: "The day of the month, 1 to 28 in the workspace's time zone, on which each saved " +
+					"cost report keeps a copy of the previous month, read beside the live figures, which keep " +
+					"following the providers' corrections. Only an Owner can change it.",
+				Validators: []validator.Int64{int64validator.Between(1, 28)},
 			},
 			"report_defaults": schema.SingleNestedAttribute{
 				Optional: true,
@@ -313,6 +338,10 @@ func (r *WorkspaceResource) Update(ctx context.Context, req resource.UpdateReque
 		blend := plan.BlendCommitmentDiscounts.ValueBool()
 		input.BlendCommitmentDiscounts = &blend
 	}
+	if !plan.IdleCapacitySpread.Equal(state.IdleCapacitySpread) && !plan.IdleCapacitySpread.IsUnknown() {
+		spread := costfluent.IdleCapacitySpread(plan.IdleCapacitySpread.ValueString())
+		input.IdleCapacitySpread = &spread
+	}
 	if !plan.TimeZone.Equal(state.TimeZone) {
 		input.TimeZone = knownString(plan.TimeZone)
 	}
@@ -331,6 +360,10 @@ func (r *WorkspaceResource) Update(ctx context.Context, req resource.UpdateReque
 		!sameDecimal(plan.AnomalyNotificationThreshold, state.AnomalyNotificationThreshold) {
 		threshold := costfluent.Decimal(plan.AnomalyNotificationThreshold.ValueString())
 		input.AnomalyNotificationThreshold = &threshold
+	}
+	if !plan.RecordDay.IsUnknown() && !plan.RecordDay.Equal(state.RecordDay) {
+		day := int(plan.RecordDay.ValueInt64())
+		input.RecordDay = &day
 	}
 
 	workspace, err := r.client.UpdateWorkspace(ctx, state.ID.ValueString(), input, ifMatch(ctx, req.Private, &resp.Diagnostics))
@@ -371,7 +404,8 @@ func (r *WorkspaceResource) ImportState(ctx context.Context, req resource.Import
 // is applied by an update right after the create.
 var workspaceSettings = []string{
 	"enable_currency_conversion", "conversion_currency", "conversion_method", "enable_automatic_syncing",
-	"blend_commitment_discounts", "report_defaults", "anomalies_exclude_marketplace", "anomalies_exclude_commitment_fees", "anomaly_notification_threshold",
+	"blend_commitment_discounts", "idle_capacity_spread", "report_defaults", "anomalies_exclude_marketplace", "anomalies_exclude_commitment_fees", "anomaly_notification_threshold",
+	"record_day",
 }
 
 // workspaceSettingsSent is whether a plan sends updateWorkspace: every update does, and a create
@@ -424,6 +458,11 @@ func settingsInput(plan *WorkspaceResourceModel, ws *costfluent.Workspace) *cost
 		input.BlendCommitmentDiscounts = &blend
 		changed = true
 	}
+	if !plan.IdleCapacitySpread.IsUnknown() && costfluent.IdleCapacitySpread(plan.IdleCapacitySpread.ValueString()) != ws.IdleCapacitySpread {
+		spread := costfluent.IdleCapacitySpread(plan.IdleCapacitySpread.ValueString())
+		input.IdleCapacitySpread = &spread
+		changed = true
+	}
 
 	if defaults := reportDefaultsInput(plan.ReportDefaults); defaults != nil {
 		input.ReportDefaults = defaults
@@ -443,6 +482,11 @@ func settingsInput(plan *WorkspaceResourceModel, ws *costfluent.Workspace) *cost
 		!costfluent.Decimal(plan.AnomalyNotificationThreshold.ValueString()).Equal(ws.AnomalyNotificationThreshold) {
 		threshold := costfluent.Decimal(plan.AnomalyNotificationThreshold.ValueString())
 		input.AnomalyNotificationThreshold = &threshold
+		changed = true
+	}
+	if !plan.RecordDay.IsUnknown() && int(plan.RecordDay.ValueInt64()) != ws.RecordDay {
+		day := int(plan.RecordDay.ValueInt64())
+		input.RecordDay = &day
 		changed = true
 	}
 
@@ -506,6 +550,7 @@ func mapWorkspaceToModel(ws *costfluent.Workspace, model *WorkspaceResourceModel
 	model.ConversionMethod = sameEnum(model.ConversionMethod, ws.ConversionMethod)
 	model.EnableAutomaticSyncing = types.BoolValue(ws.EnableAutomaticSyncing)
 	model.BlendCommitmentDiscounts = types.BoolValue(ws.BlendCommitmentDiscounts)
+	model.IdleCapacitySpread = types.StringValue(idleCapacitySpreadOf(ws))
 	model.TimeZone = sameTimeZone(model.TimeZone, ws.TimeZone)
 	configuredDefaults := model.ReportDefaults.Attributes()
 	dateInterval, _ := configuredDefaults["date_interval"].(types.String)
@@ -523,6 +568,7 @@ func mapWorkspaceToModel(ws *costfluent.Workspace, model *WorkspaceResourceModel
 	model.AnomaliesExcludeMarketplace = types.BoolValue(ws.AnomaliesExcludeMarketplace)
 	model.AnomaliesExcludeCommitmentFees = types.BoolValue(ws.AnomaliesExcludeCommitmentFees)
 	model.AnomalyNotificationThreshold = keepDecimal(model.AnomalyNotificationThreshold, ws.AnomalyNotificationThreshold)
+	model.RecordDay = types.Int64Value(int64(ws.RecordDay))
 	model.ProviderCount = types.Int64Value(int64(ws.ProviderCount))
 
 	if ws.ConversionCurrency != nil {
@@ -537,4 +583,23 @@ func mapWorkspaceToModel(ws *costfluent.Workspace, model *WorkspaceResourceModel
 	} else {
 		model.UpdatedAt = types.StringNull()
 	}
+}
+
+// idleCapacitySpreads are the values idle_capacity_spread takes, the API's own spellings.
+func idleCapacitySpreads() []string {
+	spreads := costfluent.IdleCapacitySpreads()
+	values := make([]string, len(spreads))
+	for i, spread := range spreads {
+		values[i] = string(spread)
+	}
+	return values
+}
+
+// idleCapacitySpreadOf is the workspace's spread, off where an API from before the setting answers
+// without it.
+func idleCapacitySpreadOf(ws *costfluent.Workspace) string {
+	if ws.IdleCapacitySpread == "" {
+		return string(costfluent.IdleCapacitySpreadOff)
+	}
+	return string(ws.IdleCapacitySpread)
 }

@@ -28,8 +28,10 @@ var (
 	_ resource.ResourceWithImportState = &CostReportSubscriptionResource{}
 )
 
-// subscriptionScheduleTypes are the API's ScheduleType names.
-var subscriptionScheduleTypes = []string{"daily", "weekly", "monthly"}
+// subscriptionScheduleTypes are the API's ScheduleType names. The API refuses weekdays and
+// onDemand until the release whose readers all schedule them, so the attribute's description
+// names only the three it takes today.
+var subscriptionScheduleTypes = []string{"daily", "weekly", "monthly", "weekdays", "onDemand"}
 
 type CostReportSubscriptionResource struct {
 	managed

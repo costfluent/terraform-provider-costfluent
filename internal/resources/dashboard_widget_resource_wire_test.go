@@ -59,7 +59,8 @@ func widgetFake(api *fakeapi.Server) {
 		if refused != nil {
 			return *refused
 		}
-		obj := map[string]any{"title": r.Body["title"], "position": r.Body["position"], "costReportId": nil, "display": nil, "content": nil}
+		obj := map[string]any{"title": r.Body["title"], "position": r.Body["position"], "costReportId": nil, "display": nil, "content": nil,
+			"options": map[string]any{}}
 		switch widgetType, _ := r.Body["type"].(string); {
 		case widgetType == "" || strings.EqualFold(widgetType, "costReport"):
 			if r.Body["costReportId"] == nil || r.Body["content"] != nil {
@@ -69,8 +70,11 @@ func widgetFake(api *fakeapi.Server) {
 			if display, ok := r.Body["display"].(string); ok {
 				obj["display"] = strings.ToLower(display)
 			}
+			if options, ok := r.Body["options"].(map[string]any); ok {
+				obj["options"] = options
+			}
 		case strings.EqualFold(widgetType, "text"):
-			if r.Body["content"] == nil || r.Body["costReportId"] != nil || r.Body["display"] != nil {
+			if r.Body["content"] == nil || r.Body["costReportId"] != nil || r.Body["display"] != nil || r.Body["options"] != nil {
 				return invalid("A text widget needs content and takes no report or display")
 			}
 			obj["type"], obj["content"] = "text", r.Body["content"]
@@ -106,7 +110,7 @@ func widgetFake(api *fakeapi.Server) {
 			return *refusal
 		}
 		text := obj["type"] == "text"
-		if (text && r.Body["display"] != nil) || (!text && r.Body["content"] != nil) {
+		if (text && (r.Body["display"] != nil || r.Body["options"] != nil)) || (!text && r.Body["content"] != nil) {
 			return invalid("display is a report widget's and content a text widget's")
 		}
 		api.Update(collection, id, func(obj map[string]any) {
@@ -117,6 +121,17 @@ func widgetFake(api *fakeapi.Server) {
 			}
 			if display, ok := r.Body["display"].(string); ok {
 				obj["display"] = strings.ToLower(display)
+			}
+			// Each option the update sets replaces the widget's; one it leaves out stays.
+			if options, ok := r.Body["options"].(map[string]any); ok {
+				merged := map[string]any{}
+				for k, v := range obj["options"].(map[string]any) {
+					merged[k] = v
+				}
+				for k, v := range options {
+					merged[k] = v
+				}
+				obj["options"] = merged
 			}
 		})
 		obj, _ = api.Get(collection, id)
@@ -378,6 +393,15 @@ func TestDashboardWidgetConfigHoldsEachTypeToItsFields(t *testing.T) {
 		"text without content":    {position + "  type = \"Text\"\n", `A Text widget needs content`},
 		"text with a report":      {position + "  type = \"Text\"\n  content = \"x\"\n  cost_report_id = \"" + testReport + "\"\n", `Unexpected cost_report_id`},
 		"text with a display":     {position + "  type = \"Text\"\n  content = \"x\"\n  display = \"kpi\"\n", `Unexpected display`},
+		"text with a palette":     {position + "  type = \"Text\"\n  content = \"x\"\n  palette = \"muted\"\n", `Unexpected palette`},
+		"unknown palette":         {position + "  cost_report_id = \"" + testReport + "\"\n  palette = \"neon\"\n", `value must be one of`},
+		"text with a table":       {position + "  type = \"Text\"\n  content = \"x\"\n  table_options = { view = \"rows\" }\n", `Unexpected table_options`},
+		"unknown table view":      {position + "  cost_report_id = \"" + testReport + "\"\n  table_options = { view = \"pivot\" }\n", `value must be one of`},
+		"table top too high":      {position + "  cost_report_id = \"" + testReport + "\"\n  table_options = { top = 101 }\n", `must be between 1 and 100`},
+		"text with a range":       {position + "  type = \"Text\"\n  content = \"x\"\n  range = { date_bin = \"month\" }\n", `Unexpected range`},
+		"unknown range bin":       {position + "  cost_report_id = \"" + testReport + "\"\n  range = { date_bin = \"hour\" }\n", `value must be one of`},
+		"text using the grouping": {position + "  type = \"Text\"\n  content = \"x\"\n  use_dashboard_grouping = true\n", `Unexpected use_dashboard_grouping`},
+		"table decimals too many": {position + "  cost_report_id = \"" + testReport + "\"\n  table_options = { decimals = 5 }\n", `must be between 0 and 4`},
 		"unknown type":            {position + "  type = \"Usage\"\n  content = \"x\"\n", `value must be one of`},
 		"unknown display":         {position + "  cost_report_id = \"" + testReport + "\"\n  display = \"pie\"\n", `value must be one of`},
 		"zero width":              {"  title = \"W\"\n  cost_report_id = \"" + testReport + "\"\n  position = { x = 0, y = 0, w = 0, h = 1 }\n", `must be at least 1`},
@@ -510,6 +534,214 @@ func TestDashboardWidgetCreateWhoseReadFailsIsTainted(t *testing.T) {
 					}
 					return nil
 				},
+			},
+		},
+	})
+}
+
+func TestDashboardWidgetPaletteIsSentChangedAndKeptWhenRemoved(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	widgetFake(api)
+
+	sentPalette := func(method, want string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := widgetsOf(testDashboard)
+			if method == http.MethodPut {
+				path += "/" + widgetOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			options, _ := request.Body["options"].(map[string]any)
+			if options["palette"] != want {
+				return fmt.Errorf("%s body = %s, want palette %s", method, request.Raw, want)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: widgetConfig(api, reportWidget(testReport, "Spend", "  palette = \"muted\"\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "palette", "muted"),
+					sentPalette(http.MethodPost, "muted"),
+				),
+			},
+			{
+				Config: widgetConfig(api, reportWidget(testReport, "Spend", "  palette = \"vivid\"\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "palette", "vivid"),
+					sentPalette(http.MethodPut, "vivid"),
+				),
+			},
+			{
+				Config:   widgetConfig(api, reportWidget(testReport, "Spend", "")),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func TestDashboardWidgetTableOptionsAreSentReplacedWholeAndKeptWhenRemoved(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	widgetFake(api)
+
+	sentTable := func(method string, want map[string]any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := widgetsOf(testDashboard)
+			if method == http.MethodPut {
+				path += "/" + widgetOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			options, _ := request.Body["options"].(map[string]any)
+			table, _ := options["table"].(map[string]any)
+			if len(table) != len(want) {
+				return fmt.Errorf("%s body = %s, want table %v", method, request.Raw, want)
+			}
+			for k, v := range want {
+				if table[k] != v {
+					return fmt.Errorf("%s body = %s, want table.%s %v", method, request.Raw, k, v)
+				}
+			}
+			if _, sent := options["palette"]; sent {
+				return fmt.Errorf("%s body = %s sent a palette the configuration does not set", method, request.Raw)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: widgetConfig(api, reportWidget(testReport, "Spend",
+					"  display = \"table\"\n  table_options = { view = \"group\", top = 10, show_change = true }\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "table_options.view", "group"),
+					resource.TestCheckResourceAttr(widgetAddress, "table_options.top", "10"),
+					resource.TestCheckResourceAttr(widgetAddress, "table_options.show_change", "true"),
+					resource.TestCheckNoResourceAttr(widgetAddress, "table_options.sort"),
+					sentTable(http.MethodPost, map[string]any{"view": "group", "top": float64(10), "showChange": true}),
+				),
+			},
+			{
+				Config: widgetConfig(api, reportWidget(testReport, "Spend",
+					"  display = \"table\"\n  table_options = { view = \"period\" }\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "table_options.view", "period"),
+					resource.TestCheckNoResourceAttr(widgetAddress, "table_options.top"),
+					sentTable(http.MethodPut, map[string]any{"view": "period"}),
+				),
+			},
+			{
+				Config:   widgetConfig(api, reportWidget(testReport, "Spend", "  display = \"table\"\n")),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func TestDashboardWidgetRangeIsSentReplacedWholeAndKeptWhenRemoved(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	widgetFake(api)
+
+	sentRange := func(method string, want map[string]any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := widgetsOf(testDashboard)
+			if method == http.MethodPut {
+				path += "/" + widgetOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			options, _ := request.Body["options"].(map[string]any)
+			sent, _ := options["range"].(map[string]any)
+			if len(sent) != len(want) {
+				return fmt.Errorf("%s body = %s, want range %v", method, request.Raw, want)
+			}
+			for k, v := range want {
+				if sent[k] != v {
+					return fmt.Errorf("%s body = %s, want range.%s %v", method, request.Raw, k, v)
+				}
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: widgetConfig(api, reportWidget(testReport, "Spend",
+					"  range = { date_interval = \"custom\", start_date = \"2025-09-01\", end_date = \"2026-08-31\", date_bin = \"month\" }\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "range.date_interval", "custom"),
+					resource.TestCheckResourceAttr(widgetAddress, "range.end_date", "2026-08-31"),
+					resource.TestCheckNoResourceAttr(widgetAddress, "range.comparison_mode"),
+					sentRange(http.MethodPost, map[string]any{
+						"dateInterval": "custom", "startDate": "2025-09-01", "endDate": "2026-08-31", "dateBin": "month",
+					}),
+				),
+			},
+			{
+				Config: widgetConfig(api, reportWidget(testReport, "Spend",
+					"  range = { comparison_mode = \"samePeriodLastYear\" }\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "range.comparison_mode", "samePeriodLastYear"),
+					resource.TestCheckNoResourceAttr(widgetAddress, "range.date_interval"),
+					sentRange(http.MethodPut, map[string]any{"comparisonMode": "samePeriodLastYear"}),
+				),
+			},
+			{
+				Config:   widgetConfig(api, reportWidget(testReport, "Spend", "")),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+func TestDashboardWidgetUseDashboardGroupingIsSentChangedAndKeptWhenRemoved(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	widgetFake(api)
+
+	sentGrouping := func(method string, want bool) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := widgetsOf(testDashboard)
+			if method == http.MethodPut {
+				path += "/" + widgetOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			options, _ := request.Body["options"].(map[string]any)
+			if options["useDashboardGrouping"] != want || len(options) != 1 {
+				return fmt.Errorf("%s body = %s, want only useDashboardGrouping %v", method, request.Raw, want)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: widgetConfig(api, reportWidget(testReport, "Spend", "  use_dashboard_grouping = true\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "use_dashboard_grouping", "true"),
+					sentGrouping(http.MethodPost, true),
+				),
+			},
+			{
+				Config: widgetConfig(api, reportWidget(testReport, "Spend", "  use_dashboard_grouping = false\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "use_dashboard_grouping", "false"),
+					sentGrouping(http.MethodPut, false),
+				),
+			},
+			{
+				Config:   widgetConfig(api, reportWidget(testReport, "Spend", "")),
+				PlanOnly: true,
 			},
 		},
 	})

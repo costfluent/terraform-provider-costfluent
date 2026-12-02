@@ -2,10 +2,12 @@ package resources
 
 import (
 	"context"
+	"regexp"
 	"time"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/apidiag"
 	"github.com/costfluent/terraform-provider-costfluent/internal/costfluent"
+	"github.com/costfluent/terraform-provider-costfluent/internal/validators"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -28,10 +30,23 @@ type TeamResource struct {
 }
 
 type TeamResourceModel struct {
-	ID        types.String `tfsdk:"id"`
-	Name      types.String `tfsdk:"name"`
-	CreatedAt types.String `tfsdk:"created_at"`
+	ID          types.String `tfsdk:"id"`
+	Name        types.String `tfsdk:"name"`
+	Description types.String `tfsdk:"description"`
+	Visibility  types.String `tfsdk:"visibility"`
+	CreatedAt   types.String `tfsdk:"created_at"`
 }
+
+// teamDescription is a description the API stores as sent: it trims the whitespace .NET's
+// char.IsWhiteSpace names, which Go's \s leaves out the vertical tab, U+0085 and the Unicode
+// separators of, and stores a blank description as none, so the state would never match it.
+var teamDescription = regexp.MustCompile(`^[^\s\x{0B}\x{85}\p{Z}](?s:.*[^\s\x{0B}\x{85}\p{Z}])?$`)
+
+// The team's visibility values, as the API names them.
+const (
+	teamVisibilityOrganization = "organization"
+	teamVisibilityMembers      = "members"
+)
 
 func NewTeamResource() resource.Resource {
 	return &TeamResource{managed{name: "team", needs: Needs{
@@ -64,6 +79,29 @@ func (r *TeamResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 					stringvalidator.LengthBetween(1, 200),
 				},
 			},
+			"description": schema.StringAttribute{
+				Optional: true,
+				Description: "What the team is for, at most 500 characters, neither starting nor ending with whitespace " +
+					"(wrap a heredoc in `chomp()`). Removing it clears the team's description.",
+				Validators: []validator.String{
+					validators.UTF16LengthBetween(1, 500),
+					stringvalidator.RegexMatches(teamDescription, "must not start or end with whitespace, which the API trims"),
+				},
+			},
+			"visibility": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Description: "Who lists the team: `organization` (everyone who may view the organization's members, the " +
+					"default) or `members` (its own members, whoever manages teams, and API tokens). It narrows " +
+					"listing only; the team's workspace access is the same either way. Left unset, the team keeps " +
+					"the visibility it has.",
+				Validators: []validator.String{
+					stringvalidator.OneOf(teamVisibilityOrganization, teamVisibilityMembers),
+				},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
 			"created_at": schema.StringAttribute{
 				Computed:    true,
 				Description: "Creation timestamp.",
@@ -82,13 +120,17 @@ func (r *TeamResource) Create(ctx context.Context, req resource.CreateRequest, r
 		return
 	}
 
-	team, err := r.client.CreateTeam(ctx, &costfluent.CreateTeamInput{Name: plan.Name.ValueString()})
+	team, err := r.client.CreateTeam(ctx, &costfluent.CreateTeamInput{
+		Name:        plan.Name.ValueString(),
+		Description: plan.Description.ValueStringPointer(),
+		Visibility:  knownVisibility(plan.Visibility),
+	})
 	if err != nil {
 		apidiag.AddError(&resp.Diagnostics, "Failed to create team", err)
 		return
 	}
 
-	mapTeamToModel(team.ID, team.Name, team.CreatedAt, &plan)
+	mapTeamToModel(team.ID, team.Name, team.Description, team.Visibility, team.CreatedAt, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 	resp.Diagnostics.Append(setETag(ctx, resp.Private, team.ETag)...)
 }
@@ -110,7 +152,7 @@ func (r *TeamResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 		return
 	}
 
-	mapTeamToModel(team.ID, team.Name, team.CreatedAt, &state)
+	mapTeamToModel(team.ID, team.Name, team.Description, team.Visibility, team.CreatedAt, &state)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 	resp.Diagnostics.Append(setETag(ctx, resp.Private, team.ETag)...)
 }
@@ -123,7 +165,17 @@ func (r *TeamResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	team, err := r.client.UpdateTeam(ctx, state.ID.ValueString(), &costfluent.UpdateTeamInput{Name: plan.Name.ValueString()}, ifMatch(ctx, req.Private, &resp.Diagnostics))
+	// A description removed from the configuration is cleared, since the API keeps an omitted one.
+	description := ""
+	if !plan.Description.IsNull() {
+		description = plan.Description.ValueString()
+	}
+	input := &costfluent.UpdateTeamInput{
+		Name:        plan.Name.ValueString(),
+		Description: &description,
+		Visibility:  knownVisibility(plan.Visibility),
+	}
+	team, err := r.client.UpdateTeam(ctx, state.ID.ValueString(), input, ifMatch(ctx, req.Private, &resp.Diagnostics))
 	if changedOutsideTerraform(err, &resp.Diagnostics, "Team", false) {
 		return
 	}
@@ -132,7 +184,7 @@ func (r *TeamResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		return
 	}
 
-	mapTeamToModel(team.ID, team.Name, team.CreatedAt, &plan)
+	mapTeamToModel(team.ID, team.Name, team.Description, team.Visibility, team.CreatedAt, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 	resp.Diagnostics.Append(setETag(ctx, resp.Private, team.ETag)...)
 }
@@ -157,8 +209,19 @@ func (r *TeamResource) ImportState(ctx context.Context, req resource.ImportState
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
 }
 
-func mapTeamToModel(id, name string, createdAt time.Time, model *TeamResourceModel) {
+func mapTeamToModel(id, name string, description *string, visibility string, createdAt time.Time, model *TeamResourceModel) {
 	model.ID = types.StringValue(id)
 	model.Name = types.StringValue(name)
+	model.Description = types.StringPointerValue(description)
+	model.Visibility = types.StringValue(visibility)
 	model.CreatedAt = types.StringValue(createdAt.Format(time.RFC3339))
+}
+
+// knownVisibility is the visibility to send: empty, which the API reads as the default on create and
+// as unchanged on update, while the configuration leaves it unset.
+func knownVisibility(value types.String) string {
+	if value.IsNull() || value.IsUnknown() {
+		return ""
+	}
+	return value.ValueString()
 }

@@ -93,7 +93,7 @@ func (r *SavingsViewResource) Schema(_ context.Context, _ resource.SchemaRequest
 			"kind": schema.StringAttribute{
 				Optional: true,
 				Description: "Only findings of this kind, such as rightsizing, idle, generational, storage, " +
-					"commitmentPurchase, extendedSupport, pricingTier or other. Every kind when omitted.",
+					"commitmentPurchase, extendedSupport, pricingTier, dataTransfer or other. Every kind when omitted.",
 			},
 			"cloud_account_id": schema.StringAttribute{
 				Optional: true,

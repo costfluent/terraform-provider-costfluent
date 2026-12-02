@@ -5,14 +5,19 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 )
 
-// CostFilterOptions are the scoping options the cost data and cost summary queries share. Dates
-// are calendar days, YYYY-MM-DD, and both are required. A nil switch keeps the API's default:
-// credits and refunds excluded, tax included, amortized cost.
+// CostFilterOptions are the scoping options the cost data and cost summary queries share. The
+// window is StartDate and EndDate, calendar days, YYYY-MM-DD, or DateInterval, a range as a saved
+// report names it ("lastMonth"), never "custom" and never with a date: the API resolves it on the
+// day the workspace's time zone shows, UTC's without a workspace, and answers the dates in
+// CostDataMeta and CostSummary. A nil switch keeps the API's default: credits and refunds excluded,
+// tax included, amortized cost.
 type CostFilterOptions struct {
-	StartDate string
-	EndDate   string
+	StartDate    string
+	EndDate      string
+	DateInterval string
 
 	// WorkspaceID falls back to the client's default workspace, and to the whole organization
 	// when neither is set.
@@ -28,6 +33,7 @@ type CostFilterOptions struct {
 func (c *Client) applyCostFilter(q url.Values, o *CostFilterOptions) {
 	setIf(q, "startDate", o.StartDate)
 	setIf(q, "endDate", o.EndDate)
+	setIf(q, "dateInterval", o.DateInterval)
 	setIf(q, "workspaceId", c.workspace(o.WorkspaceID))
 	for _, id := range o.CloudAccountIDs {
 		q.Add("cloudAccountIds", id)
@@ -73,13 +79,16 @@ const (
 )
 
 // The periods a cost data query bins its rows into. GranularityCumulative is daily points that each
-// carry the window's running total, so the last is the window's total.
+// carry the window's running total, so the last is the window's total. GranularityHour is UTC hours,
+// each row carrying its Hour, from the connections with HourlyCost on, over at most 31 days within
+// the last 62; CostDataMeta.ConnectionsWithoutHours names the others.
 const (
 	GranularityDay        = "day"
 	GranularityWeek       = "week"
 	GranularityMonth      = "month"
 	GranularityQuarter    = "quarter"
 	GranularityCumulative = "cumulative"
+	GranularityHour       = "hour"
 )
 
 // CommitmentDiscountPlacement is how a cost read's amortized figures place commitment discounts,
@@ -112,7 +121,9 @@ func CommitmentDiscountPlacements() []CommitmentDiscountPlacement {
 // for its distinct resources; empty reads cost alone. DataVersion is the Meta.DataVersion of an
 // earlier page of the same read: with it, a page whose data a sync changed since that page is
 // refused with a conflict (IsConflict) rather than read from the changed data, and the read
-// starts again from page 1. Empty sends none.
+// starts again from page 1. Empty sends none. A DateInterval is resolved again on every page, so
+// a later page of a named range is read with page 1's Meta.StartDate and Meta.EndDate in its
+// place: resent, the range moves a day at midnight, and DataVersion does not notice.
 type CostDataQuery struct {
 	CostFilterOptions
 	Granularity string
@@ -134,7 +145,9 @@ type CostDataResponse struct {
 // keyed by the slot as Grouping.String spells it. Quantity is the consumed quantity in Unit for
 // MeasureUsage and the distinct resources for MeasureCount; both are nil for cost.
 type CostDataPoint struct {
-	Date          string            `json:"date"`
+	Date string `json:"date"`
+	// Hour is the UTC hour the row starts at, on Date, for GranularityHour; nil otherwise.
+	Hour          *time.Time        `json:"hour,omitempty"`
 	Cost          Decimal           `json:"cost"`
 	ListCost      Decimal           `json:"listCost"`
 	AmortizedCost Decimal           `json:"amortizedCost"`
@@ -146,8 +159,12 @@ type CostDataPoint struct {
 
 // CostDataMeta describes the query that was answered
 type CostDataMeta struct {
-	StartDate    string `json:"startDate"`
-	EndDate      string `json:"endDate"`
+	StartDate string `json:"startDate"`
+	EndDate   string `json:"endDate"`
+	// DateInterval is the range the window was resolved from; nil when the query sent dates.
+	DateInterval *string `json:"dateInterval,omitempty"`
+	// TimeZone is the IANA zone whose day a DateInterval ends on: the workspace's, or UTC.
+	TimeZone     string `json:"timeZone"`
 	Granularity  string `json:"granularity"`
 	Measure      string `json:"measure,omitempty"`
 	TotalRecords int    `json:"totalRecords"`
@@ -160,6 +177,9 @@ type CostDataMeta struct {
 
 	// CommitmentDiscounts is how the amortized figures placed commitment discounts.
 	CommitmentDiscounts CommitmentDiscountPlacement `json:"commitmentDiscounts"`
+	// IdleCapacitySpread is how the figures placed each Kubernetes cluster's idle capacity: off for
+	// its own __idle__ namespace, or the workspace's spread; off for an hourly read.
+	IdleCapacitySpread IdleCapacitySpread `json:"idleCapacitySpread"`
 
 	// HistoryFloor is the earliest day the organization's plan lets it read, when the plan
 	// limits history.
@@ -169,8 +189,23 @@ type CostDataMeta struct {
 	// earliest of theirs; nil until any of them has. A later day may still change.
 	DataThrough *string `json:"dataThrough,omitempty"`
 
+	// SettledThrough is the last day whose cost has settled: two UTC days before today, or the day
+	// before DataThrough when that lags, but never more than seven days back. A day after it is
+	// still arriving and can still change, so it is no drop in spend.
+	SettledThrough *string `json:"settledThrough,omitempty"`
+
+	// IncludesSampleData is true when the read covers the sample connection a new organization
+	// starts with, so part or all of its cost is synthetic sample data, not the organization's own.
+	IncludesSampleData bool `json:"includesSampleData"`
+
+	// ConnectionsWithoutHours, for GranularityHour, lists the provider ids of the read's
+	// connections with no hourly cost in the window, whose cost is missing from every hour rather
+	// than zero; empty for every other granularity.
+	ConnectionsWithoutHours []string `json:"connectionsWithoutHours,omitempty"`
+
 	// DataVersion is opaque: two pages carry the same one when no sync changed the data between
-	// them. Pass the first page's as CostDataQuery.DataVersion when reading the next.
+	// them. Pass the first page's as CostDataQuery.DataVersion when reading the next, with the
+	// first page's StartDate and EndDate in place of a DateInterval.
 	DataVersion string `json:"dataVersion"`
 }
 
@@ -229,6 +264,11 @@ func (c *Client) QueryCostData(ctx context.Context, query *CostDataQuery) (*Cost
 // CostSummary is the total cost of a window, its change against the window before, and where it
 // went
 type CostSummary struct {
+	// StartDate, EndDate, DateInterval and TimeZone are the window, as on CostDataMeta.
+	StartDate          string  `json:"startDate"`
+	EndDate            string  `json:"endDate"`
+	DateInterval       *string `json:"dateInterval,omitempty"`
+	TimeZone           string  `json:"timeZone"`
 	TotalCost          Decimal `json:"totalCost"`
 	TotalListCost      Decimal `json:"totalListCost"`
 	TotalAmortizedCost Decimal `json:"totalAmortizedCost"`
@@ -241,11 +281,17 @@ type CostSummary struct {
 	Presentation      *CurrencyPresentation `json:"presentation,omitempty"`
 	// CommitmentDiscounts is as on CostDataMeta.
 	CommitmentDiscounts CommitmentDiscountPlacement `json:"commitmentDiscounts"`
-	TopServices         []ServiceCostBreakdown      `json:"topServices,omitempty"`
-	ByProvider          []ProviderCostBreakdown     `json:"byProvider,omitempty"`
-	HistoryFloor        *string                     `json:"historyFloor,omitempty"`
+	// IdleCapacitySpread is as on CostDataMeta.
+	IdleCapacitySpread IdleCapacitySpread      `json:"idleCapacitySpread"`
+	TopServices        []ServiceCostBreakdown  `json:"topServices,omitempty"`
+	ByProvider         []ProviderCostBreakdown `json:"byProvider,omitempty"`
+	HistoryFloor       *string                 `json:"historyFloor,omitempty"`
 	// DataThrough is as on CostDataMeta.
 	DataThrough *string `json:"dataThrough,omitempty"`
+	// SettledThrough is as on CostDataMeta, the same day the window's daily rows name.
+	SettledThrough *string `json:"settledThrough,omitempty"`
+	// IncludesSampleData is as on CostDataMeta.
+	IncludesSampleData bool `json:"includesSampleData"`
 	// ComparedThrough is the settled day CostChange and CostChangePercent compare through when the
 	// window runs past it: the window's days through it against as many days from the start of the
 	// window before, because the last days are still arriving. Nil when both are compared whole.
@@ -289,4 +335,127 @@ func (c *Client) GetCostSummary(ctx context.Context, opts *CostFilterOptions) (*
 		return nil, err
 	}
 	return &summary, nil
+}
+
+// CostForecastOptions choose how far a forecast reaches. Months is 1 to 12; zero keeps the API's
+// three.
+type CostForecastOptions struct {
+	Months int
+}
+
+// CostForecast is the current month's cost so far and its projection, then each following month's,
+// in Currency. With IsAvailable false no defensible forecast exists and every projection is nil,
+// never zero. CurrentMonthActual and Currency are nil when conversion is off and the month mixes
+// currencies; Unconverted is the current month's spend no rate converts, which the actual and every
+// projection leave out. Method names how the projection was made, such as SeasonalBaseline.
+type CostForecast struct {
+	CurrentMonthActual   *Decimal            `json:"currentMonthActual,omitempty"`
+	IsAvailable          bool                `json:"isAvailable"`
+	CurrentMonthForecast *Decimal            `json:"currentMonthForecast,omitempty"`
+	Method               *string             `json:"method,omitempty"`
+	Currency             *string             `json:"currency,omitempty"`
+	ConfidencePercent    *float64            `json:"confidencePercent,omitempty"`
+	GeneratedAt          *time.Time          `json:"generatedAt,omitempty"`
+	Forecast             []CostForecastMonth `json:"forecast"`
+	Unconverted          []CurrencyAmount    `json:"unconverted"`
+}
+
+// CostForecastMonth is one calendar month's projection, Month as YYYY-MM, with its range.
+type CostForecastMonth struct {
+	Month      string  `json:"month"`
+	Amount     Decimal `json:"amount"`
+	LowerBound Decimal `json:"lowerBound"`
+	UpperBound Decimal `json:"upperBound"`
+}
+
+// GetCostForecast projects the workspace's cost for the current month and the months after it.
+func (c *Client) GetCostForecast(ctx context.Context, workspaceID string, opts *CostForecastOptions) (*CostForecast, error) {
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, "/v1/costs/forecast", workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if opts != nil && opts.Months > 0 {
+		q := req.URL.Query()
+		q.Set("months", strconv.Itoa(opts.Months))
+		req.URL.RawQuery = q.Encode()
+	}
+
+	var forecast CostForecast
+	if err := c.do(req, &forecast); err != nil {
+		return nil, err
+	}
+	return &forecast, nil
+}
+
+// DimensionValuesOptions narrow a dimension's value list. StartDate and EndDate, YYYY-MM-DD, are
+// sent together or not at all, which reads the workspace's last 30 days. Filter is CQL or the filter
+// JSON document, as on CostFilterOptions; Search keeps the values holding its text in any case, or
+// an account whose name does. A nil switch keeps the API's default, as on CostFilterOptions.
+type DimensionValuesOptions struct {
+	StartDate      string
+	EndDate        string
+	Filter         string
+	Search         string
+	IncludeCredits *bool
+	IncludeRefunds *bool
+	IncludeTax     *bool
+	Amortize       *bool
+}
+
+// DimensionValues are one dimension's values over a window, ranked by what each cost, largest
+// first. Dimension is the slot as a cost data row's Dimensions key it, such as ServiceName or
+// Tag:team. Currency is every cost's, and nil, with every cost, when conversion is off over several
+// currencies, which ranks the values by name. HasMore says more values match than are listed, which
+// a Search reaches.
+type DimensionValues struct {
+	WorkspaceID string           `json:"workspaceId"`
+	Dimension   string           `json:"dimension"`
+	Currency    *string          `json:"currency,omitempty"`
+	Values      []DimensionValue `json:"values"`
+	HasMore     bool             `json:"hasMore"`
+}
+
+// DimensionValue is one value as the cost filter matches it. Name is an account's name as its
+// connection or the bill names it, nil for every other dimension.
+type DimensionValue struct {
+	Value string   `json:"value"`
+	Name  *string  `json:"name,omitempty"`
+	Cost  *Decimal `json:"cost,omitempty"`
+}
+
+// ListDimensionValues lists the values of one grouping slot, such as the services or a tag key's
+// values, as the console's filter menus list them. A virtual tag or segment slot has no value list
+// and is refused.
+func (c *Client) ListDimensionValues(ctx context.Context, workspaceID string, dimension Grouping, opts *DimensionValuesOptions) (*DimensionValues, error) {
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, "/v1/costs/dimensions", workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	q := req.URL.Query()
+	setIf(q, "dimension", dimension.String())
+	if opts != nil {
+		setIf(q, "startDate", opts.StartDate)
+		setIf(q, "endDate", opts.EndDate)
+		setIf(q, "filter", opts.Filter)
+		setIf(q, "search", opts.Search)
+		for key, v := range map[string]*bool{
+			"includeCredits": opts.IncludeCredits,
+			"includeRefunds": opts.IncludeRefunds,
+			"includeTax":     opts.IncludeTax,
+			"amortize":       opts.Amortize,
+		} {
+			if v != nil {
+				q.Set(key, strconv.FormatBool(*v))
+			}
+		}
+	}
+	req.URL.RawQuery = q.Encode()
+
+	var values DimensionValues
+	if err := c.do(req, &values); err != nil {
+		return nil, err
+	}
+	return &values, nil
 }

@@ -21,6 +21,7 @@ func workspaceJSON(id, name string) map[string]any {
 		"enableCurrencyConversion": false,
 		"enableAutomaticSyncing":   true,
 		"blendCommitmentDiscounts": false,
+		"idleCapacitySpread":       "off",
 		"providerCount":            2,
 		"createdAt":                "2026-09-01T08:30:00Z",
 	}
@@ -64,6 +65,7 @@ data "costfluent_workspace" "w" {
 				resource.TestCheckResourceAttr("data.costfluent_workspace.w", "time_zone", "Europe/Berlin"),
 				resource.TestCheckResourceAttr("data.costfluent_workspace.w", "enable_automatic_syncing", "true"),
 				resource.TestCheckResourceAttr("data.costfluent_workspace.w", "blend_commitment_discounts", "false"),
+				resource.TestCheckResourceAttr("data.costfluent_workspace.w", "idle_capacity_spread", "off"),
 				resource.TestCheckResourceAttr("data.costfluent_workspace.w", "created_at", "2026-09-01T08:30:00Z"),
 				resource.TestCheckNoResourceAttr("data.costfluent_workspace.w", "updated_at"),
 				func(*terraform.State) error {
@@ -83,6 +85,7 @@ func TestWorkspaceBlendCommitmentDiscountsIsReadByTheDataSource(t *testing.T) {
 	api := fakeapi.New(t)
 	blended := workspaceJSON(testWorkspace, "Finance")
 	blended["blendCommitmentDiscounts"] = true
+	blended["idleCapacitySpread"] = "byNode"
 	api.Handle("GET /v1/workspaces/{id}", func(r fakeapi.Request) fakeapi.Response {
 		if r.PathValue("id") != testWorkspace {
 			return fakeapi.NotFound()
@@ -108,6 +111,8 @@ data "costfluent_workspace" "by_name" {
 			Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("data.costfluent_workspace.by_id", "blend_commitment_discounts", "true"),
 				resource.TestCheckResourceAttr("data.costfluent_workspace.by_name", "blend_commitment_discounts", "true"),
+				resource.TestCheckResourceAttr("data.costfluent_workspace.by_id", "idle_capacity_spread", "byNode"),
+				resource.TestCheckResourceAttr("data.costfluent_workspace.by_name", "idle_capacity_spread", "byNode"),
 			),
 		}},
 	})

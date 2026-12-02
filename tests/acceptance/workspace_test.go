@@ -56,6 +56,9 @@ func TestAccWorkspace_basic(t *testing.T) {
 					// Its calendar runs in UTC unless a zone is configured.
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "time_zone", "UTC"),
 
+					// Each saved report keeps a copy of the previous month on the 16th until an Owner moves it.
+					resource.TestCheckResourceAttr("costfluent_workspace.test", "record_day", "16"),
+
 					// New reports start on the product's defaults: this month by day, refunds out, compared.
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.date_interval", "thisMonth"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.date_bin", "day"),
@@ -88,6 +91,7 @@ func TestAccWorkspace_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(
 						"costfluent_workspace.test", "blend_commitment_discounts", "true"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "time_zone", "Europe/Berlin"),
+					resource.TestCheckResourceAttr("costfluent_workspace.test", "record_day", "3"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.date_interval", "lastMonth"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.amortize", "false"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.include_tax", "true"),
@@ -148,6 +152,7 @@ resource "costfluent_workspace" "test" {
   enable_automatic_syncing   = false
   blend_commitment_discounts = true
   time_zone                  = "Europe/Berlin"
+  record_day                 = 3
 
   report_defaults = {
     date_interval = "lastMonth"

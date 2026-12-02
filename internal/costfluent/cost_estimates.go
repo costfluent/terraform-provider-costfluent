@@ -3,6 +3,9 @@ package costfluent
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strconv"
+	"time"
 )
 
 // CostEstimateChange is what a planned change does to one resource, spelled as the Public API
@@ -178,4 +181,164 @@ func (c *Client) doCostEstimateReceipt(req *http.Request) (*CostEstimateReceipt,
 		return nil, err
 	}
 	return &receipt, nil
+}
+
+// CostEstimateOutcome is why an estimate closed reconciled or inconclusive, spelled as the Public
+// API sends it. A new outcome may appear, so a client should tolerate one it does not list.
+// TestCostEstimateOutcomesMatchTheContract holds this list to the API's declared values.
+type CostEstimateOutcome string
+
+const (
+	CostEstimateOutcomeReconciled               CostEstimateOutcome = "reconciled"
+	CostEstimateOutcomeUnmatchedResources       CostEstimateOutcome = "unmatchedResources"
+	CostEstimateOutcomeMixedCurrencies          CostEstimateOutcome = "mixedCurrencies"
+	CostEstimateOutcomeMissingExchangeRate      CostEstimateOutcome = "missingExchangeRate"
+	CostEstimateOutcomeInsufficientCoverage     CostEstimateOutcome = "insufficientCoverage"
+	CostEstimateOutcomeAccountsStoppedReporting CostEstimateOutcome = "accountsStoppedReporting"
+	CostEstimateOutcomeDataNeverCovered         CostEstimateOutcome = "dataNeverCovered"
+)
+
+// CostEstimateOutcomes returns every outcome the Public API declares, in the contract's order.
+func CostEstimateOutcomes() []CostEstimateOutcome {
+	return []CostEstimateOutcome{
+		CostEstimateOutcomeReconciled,
+		CostEstimateOutcomeUnmatchedResources,
+		CostEstimateOutcomeMixedCurrencies,
+		CostEstimateOutcomeMissingExchangeRate,
+		CostEstimateOutcomeInsufficientCoverage,
+		CostEstimateOutcomeAccountsStoppedReporting,
+		CostEstimateOutcomeDataNeverCovered,
+	}
+}
+
+// CostEstimateLineMatch is whether the reconciliation found one resource's cost, spelled as the
+// Public API sends it. A new value may appear, so a client should tolerate one it does not list.
+// TestCostEstimateLineMatchesMatchTheContract holds this list to the API's declared values.
+type CostEstimateLineMatch string
+
+const (
+	CostEstimateLineMatched   CostEstimateLineMatch = "matched"
+	CostEstimateLineUnmatched CostEstimateLineMatch = "unmatched"
+	CostEstimateLineNoCost    CostEstimateLineMatch = "noCost"
+)
+
+// CostEstimateLineMatches returns every value the Public API declares, in the contract's order.
+func CostEstimateLineMatches() []CostEstimateLineMatch {
+	return []CostEstimateLineMatch{
+		CostEstimateLineMatched,
+		CostEstimateLineUnmatched,
+		CostEstimateLineNoCost,
+	}
+}
+
+// CostEstimate is a planned change's estimate as stored and, once the change is applied and both
+// windows have cost data, what it measured. Planned covers the priced resources; Actual is set once
+// the estimate reconciled. Outcome says why it closed reconciled or inconclusive, nil while open and
+// once expired. AppliedOn is the apply's date, YYYY-MM-DD, in the workspace's time zone. A list
+// leaves Resources nil; GetCostEstimate fills it.
+type CostEstimate struct {
+	ID            string               `json:"id"`
+	WorkspaceID   string               `json:"workspaceId"`
+	Repository    *string              `json:"repository,omitempty"`
+	PullRequest   *int                 `json:"pullRequest,omitempty"`
+	Plan          *string              `json:"plan,omitempty"`
+	Source        string               `json:"source"`
+	SourceVersion *string              `json:"sourceVersion,omitempty"`
+	Commit        *string              `json:"commit,omitempty"`
+	URL           *string              `json:"url,omitempty"`
+	Currency      string               `json:"currency"`
+	Tag           *CostEstimateTag     `json:"tag,omitempty"`
+	State         CostEstimateState    `json:"state"`
+	AppliedOn     *string              `json:"appliedOn,omitempty"`
+	Outcome       *CostEstimateOutcome `json:"outcome,omitempty"`
+	Planned       CostEstimatePlanned  `json:"planned"`
+	Actual        *CostEstimateActual  `json:"actual,omitempty"`
+	ResourceCount int                  `json:"resourceCount"`
+	Resources     []CostEstimateLine   `json:"resources,omitempty"`
+	CreatedAt     time.Time            `json:"createdAt"`
+	UpdatedAt     *time.Time           `json:"updatedAt,omitempty"`
+	ClosedAt      *time.Time           `json:"closedAt,omitempty"`
+}
+
+// CostEstimateActual is an estimate's measured monthly figures in its currency, on amortized cost
+// over the 30 days before the apply date and the 30 from it. MonthlyVariance is the measured change
+// less the planned one. BillingCurrency is the currency the cost was billed in, and ExchangeRate
+// what one unit of it was converted at into the estimate's.
+type CostEstimateActual struct {
+	MonthlyCostBefore Decimal  `json:"monthlyCostBefore"`
+	MonthlyCostAfter  Decimal  `json:"monthlyCostAfter"`
+	MonthlyChange     Decimal  `json:"monthlyChange"`
+	MonthlyVariance   Decimal  `json:"monthlyVariance"`
+	BillingCurrency   *string  `json:"billingCurrency,omitempty"`
+	ExchangeRate      *Decimal `json:"exchangeRate,omitempty"`
+}
+
+// CostEstimateLine is one resource of an estimate as stored. A nil planned cost is one the estimator
+// could not price; a nil actual one the reconciliation did not measure, and Match says whether it
+// found the resource. AppliedResourceIDs are the ids the apply gave it.
+type CostEstimateLine struct {
+	Address                 string                 `json:"address"`
+	Type                    string                 `json:"type"`
+	Change                  CostEstimateChange     `json:"change"`
+	MonthlyCostBefore       *Decimal               `json:"monthlyCostBefore,omitempty"`
+	MonthlyCostAfter        *Decimal               `json:"monthlyCostAfter,omitempty"`
+	PlannedChange           *Decimal               `json:"plannedChange,omitempty"`
+	ResourceIDs             []string               `json:"resourceIds"`
+	AppliedResourceIDs      []string               `json:"appliedResourceIds"`
+	Match                   *CostEstimateLineMatch `json:"match,omitempty"`
+	ActualMonthlyCostBefore *Decimal               `json:"actualMonthlyCostBefore,omitempty"`
+	ActualMonthlyCostAfter  *Decimal               `json:"actualMonthlyCostAfter,omitempty"`
+	ActualChange            *Decimal               `json:"actualChange,omitempty"`
+}
+
+// ListCostEstimatesOptions narrow an estimate listing; an empty field sends no filter. An estimate
+// is named by Repository with PullRequest, or by Plan.
+type ListCostEstimatesOptions struct {
+	State       CostEstimateState
+	Repository  string
+	PullRequest int
+	Plan        string
+	PageOptions
+}
+
+// ListCostEstimates returns one page of the workspace's estimates, newest first, without their
+// resources. It needs a token with viewCosts.
+func (c *Client) ListCostEstimates(ctx context.Context, workspaceID string, opts *ListCostEstimatesOptions) (*ListResponse[CostEstimate], error) {
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, "/v1/cost-estimates", workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if opts != nil {
+		q := req.URL.Query()
+		setIf(q, "state", string(opts.State))
+		setIf(q, "repository", opts.Repository)
+		if opts.PullRequest > 0 {
+			q.Set("pullRequest", strconv.Itoa(opts.PullRequest))
+		}
+		setIf(q, "plan", opts.Plan)
+		req.URL.RawQuery = q.Encode()
+		opts.apply(req)
+	}
+
+	var resp ListResponse[CostEstimate]
+	if err := c.do(req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// GetCostEstimate returns one estimate with its resources. The estimate's ID names its workspace,
+// so none is sent. It needs a token with viewCosts on that workspace.
+func (c *Client) GetCostEstimate(ctx context.Context, estimateID string) (*CostEstimate, error) {
+	req, err := c.newRequest(ctx, http.MethodGet, "/v1/cost-estimates/"+url.PathEscape(estimateID), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var estimate CostEstimate
+	if err := c.do(req, &estimate); err != nil {
+		return nil, err
+	}
+	return &estimate, nil
 }
