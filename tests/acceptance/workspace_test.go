@@ -59,9 +59,11 @@ func TestAccWorkspace_basic(t *testing.T) {
 					// Each saved report keeps a copy of the previous month on the 16th until an Owner moves it.
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "record_day", "16"),
 
-					// New reports start on the product's defaults: this month by day, refunds out, compared.
-					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.date_interval", "thisMonth"),
-					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.date_bin", "day"),
+					// New reports start on the product's defaults: the whole month as a running total with the
+					// forecast, refunds out, compared.
+					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.date_interval", "throughMonthEnd"),
+					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.date_bin", "cumulative"),
+					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.show_forecast", "true"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.include_refunds", "false"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.compare_to_last_period", "true"),
 

@@ -18,16 +18,18 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 var (
-	_ resource.Resource                = &CostAlertResource{}
-	_ resource.ResourceWithConfigure   = &CostAlertResource{}
-	_ resource.ResourceWithModifyPlan  = &CostAlertResource{}
-	_ resource.ResourceWithImportState = &CostAlertResource{}
+	_ resource.Resource                   = &CostAlertResource{}
+	_ resource.ResourceWithConfigure      = &CostAlertResource{}
+	_ resource.ResourceWithModifyPlan     = &CostAlertResource{}
+	_ resource.ResourceWithImportState    = &CostAlertResource{}
+	_ resource.ResourceWithValidateConfig = &CostAlertResource{}
 )
 
 type CostAlertResource struct {
@@ -51,6 +53,10 @@ type CostAlertResourceModel struct {
 	LastEvaluatedAt            types.String `tfsdk:"last_evaluated_at"`
 	CreatedAt                  types.String `tfsdk:"created_at"`
 	UpdatedAt                  types.String `tfsdk:"updated_at"`
+	Condition                  types.Object `tfsdk:"condition"`
+	GroupBy                    types.Object `tfsdk:"group_by"`
+	Severity                   types.String `tfsdk:"severity"`
+	ArchivedAt                 types.String `tfsdk:"archived_at"`
 }
 
 func NewCostAlertResource() resource.Resource {
@@ -98,14 +104,16 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Description: "What the threshold measures: absolute (the increase in cost against comparison_period, " +
 					"in the alert's currency), percentageIncrease (that increase as a percentage), budgetPercentage " +
 					"(the month-to-date spend, from the 1st of the month through the last settled day, reaching " +
-					"threshold_value in the alert's currency; it references no budget) or tagCoverageBelow (the " +
-					"workspace's tag coverage falling below threshold_value percent).",
+					"threshold_value in the alert's currency; it references no budget), tagCoverageBelow (the " +
+					"workspace's tag coverage falling below threshold_value percent) or condition (the condition " +
+					"attribute's window, comparison, direction and measure, optionally per group of group_by).",
 				Validators: []validator.String{
 					stringvalidator.OneOf(
 						costfluent.CostAlertThresholdAbsolute,
 						costfluent.CostAlertThresholdPercentageIncrease,
 						costfluent.CostAlertThresholdBudgetPercentage,
 						costfluent.CostAlertThresholdTagCoverageBelow,
+						costfluent.CostAlertThresholdCondition,
 					),
 				},
 			},
@@ -195,7 +203,46 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 				Computed:    true,
 				Description: "Last update timestamp.",
 			},
+			"condition": costAlertConditionSchema(),
+			"group_by":  costAlertGroupBySchema(),
+			"severity": schema.StringAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     stringdefault.StaticString(costfluent.CostAlertSeverityWarning),
+				Description: "info, warning or critical, which messages and webhooks carry. Defaults to warning.",
+				Validators: []validator.String{stringvalidator.OneOf(
+					costfluent.CostAlertSeverityInfo, costfluent.CostAlertSeverityWarning, costfluent.CostAlertSeverityCritical,
+				)},
+			},
+			"archived_at": schema.StringAttribute{
+				Computed: true,
+				Description: "When the alert was archived in the app or through the API: kept, never evaluated. " +
+					"Archiving is not configuration, so Terraform neither sets nor clears it.",
+			},
 		},
+	}
+}
+
+// ValidateConfig refuses at plan what the API would refuse at apply: a condition alert without its
+// condition, a condition on another type, and a grouping on anything but a condition alert.
+func (r *CostAlertResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config CostAlertResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() || config.ThresholdType.IsUnknown() || config.Condition.IsUnknown() {
+		return
+	}
+	isCondition := config.ThresholdType.ValueString() == costfluent.CostAlertThresholdCondition
+	switch {
+	case isCondition && config.Condition.IsNull():
+		resp.Diagnostics.AddAttributeError(path.Root("condition"), "Missing condition",
+			"A cost alert with threshold_type condition needs a condition.")
+	case !isCondition && !config.Condition.IsNull():
+		resp.Diagnostics.AddAttributeError(path.Root("condition"), "Condition on another threshold type",
+			"Only a cost alert with threshold_type condition takes a condition.")
+	}
+	if !isCondition && !config.GroupBy.IsNull() && !config.GroupBy.IsUnknown() {
+		resp.Diagnostics.AddAttributeError(path.Root("group_by"), "Grouping on another threshold type",
+			"Only a cost alert with threshold_type condition is evaluated per group.")
 	}
 }
 
@@ -214,6 +261,9 @@ func (r *CostAlertResource) Create(ctx context.Context, req resource.CreateReque
 		ThresholdValue:   costfluent.Decimal(plan.ThresholdValue.ValueString()),
 		ComparisonPeriod: knownString(plan.ComparisonPeriod),
 		Filter:           knownString(plan.Filter),
+		Condition:        conditionFromPlan(ctx, plan.Condition, &resp.Diagnostics),
+		GroupBy:          groupingFromPlan(ctx, plan.GroupBy, &resp.Diagnostics),
+		Severity:         knownString(plan.Severity),
 	}
 	if !plan.MinimumAmount.IsNull() && !plan.MinimumAmount.IsUnknown() {
 		floor := costfluent.Decimal(plan.MinimumAmount.ValueString())
@@ -332,6 +382,18 @@ func (r *CostAlertResource) Update(ctx context.Context, req resource.UpdateReque
 	}
 	if !plan.AppIDs.Equal(state.AppIDs) {
 		input.AppIDs = replacedList(ctx, plan.AppIDs, &resp.Diagnostics)
+	}
+	if !plan.Condition.Equal(state.Condition) {
+		// A condition alert always has one, so a removed condition is the threshold type's change,
+		// which the API reads.
+		input.Condition = conditionFromPlan(ctx, plan.Condition, &resp.Diagnostics)
+	}
+	if !plan.GroupBy.Equal(state.GroupBy) {
+		input.GroupBy = groupingFromPlan(ctx, plan.GroupBy, &resp.Diagnostics)
+		input.ClearGroupBy = plan.GroupBy.IsNull()
+	}
+	if !plan.Severity.IsUnknown() && !plan.Severity.Equal(state.Severity) {
+		input.Severity = knownString(plan.Severity)
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -462,6 +524,19 @@ func mapCostAlertToModel(
 	model.CreatedAt = types.StringValue(a.CreatedAt.Format(time.RFC3339))
 	model.LastEvaluatedAt = optionalTime(a.LastEvaluatedAt)
 	model.UpdatedAt = optionalTime(a.UpdatedAt)
+	model.ArchivedAt = optionalTime(a.ArchivedAt)
+	// An alert stored before severities reads warning.
+	model.Severity = types.StringValue(costfluent.CostAlertSeverityWarning)
+	if a.Severity != nil {
+		model.Severity = types.StringValue(*a.Severity)
+	}
+
+	condition, d := conditionToModel(ctx, client, model.Condition, a.Condition)
+	diags.Append(d...)
+	model.Condition = condition
+	grouping, d := groupingToModel(ctx, model.GroupBy, a.GroupBy)
+	diags.Append(d...)
+	model.GroupBy = grouping
 
 	// An omitted list and an empty one mean the same to the API; keep whichever was configured.
 	if len(a.ProviderIDs) > 0 || !model.ProviderIDs.IsNull() {

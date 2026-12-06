@@ -66,7 +66,7 @@ func TestListAllCollectionStatusWalksEveryPage(t *testing.T) {
 
 func TestGetProviderCollectionStatusDecodesItsMonthsAndMissingDays(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"summary":` + collectionStatusJSON + `,"amountsWithheldReason":null,
-		"months":[{"month":"2026-10-01","isImported":true,"recordCount":62,"lastImportedAt":"2026-11-01T02:00:00Z","onRequest":false,
+		"months":[{"month":"2026-10-01","isImported":true,"isImporting":true,"recordCount":62,"lastImportedAt":"2026-11-01T02:00:00Z","onRequest":false,
 			"restatement":{"lastCommittedAt":"2026-11-03T02:00:00Z","records":50},
 			"amounts":[{"currency":"USD","amount":"125.50000000"}],
 			"providerTotal":{"status":"agrees","reason":null,"providerAmount":"125.52000000","costfluentAmount":"125.50000000",
@@ -82,7 +82,7 @@ func TestGetProviderCollectionStatusDecodesItsMonthsAndMissingDays(t *testing.T)
 		t.Fatalf("decoded %+v", detail)
 	}
 	m := detail.Months[0]
-	if m.Month != "2026-10-01" || m.RecordCount != 62 || m.Restatement == nil || m.Restatement.Records != 50 ||
+	if m.Month != "2026-10-01" || !m.IsImported || !m.IsImporting || m.RecordCount != 62 || m.Restatement == nil || m.Restatement.Records != 50 ||
 		len(m.Amounts) != 1 || m.Amounts[0].Amount != "125.50000000" || m.Amounts[0].Currency != "USD" {
 		t.Fatalf("decoded month %+v", m)
 	}
@@ -98,7 +98,7 @@ func TestGetProviderCollectionStatusDecodesItsMonthsAndMissingDays(t *testing.T)
 
 func TestGetProviderCollectionStatusKeepsWithheldAndAbsentAmountsNil(t *testing.T) {
 	c, _ := testClient(t, stub{200, `{"summary":` + collectionStatusJSON + `,"amountsWithheldReason":"Amounts are shown to members who manage connections.",
-		"months":[{"month":"2026-10-01","isImported":true,"recordCount":3,"lastImportedAt":null,"onRequest":false,"restatement":null,
+		"months":[{"month":"2026-10-01","isImported":true,"isImporting":false,"recordCount":3,"lastImportedAt":null,"onRequest":false,"restatement":null,
 			"amounts":null,"providerTotal":{"status":"noProviderTotal","reason":"Costfluent reads no provider total for this source.",
 				"providerAmount":null,"costfluentAmount":null,"difference":null,"tolerance":null,"currency":null,"comparedAt":null}}],
 		"missing":[]}`})
@@ -108,7 +108,7 @@ func TestGetProviderCollectionStatusKeepsWithheldAndAbsentAmountsNil(t *testing.
 		t.Fatal(err)
 	}
 	m := detail.Months[0]
-	if detail.AmountsWithheldReason == nil || m.Amounts != nil || m.Restatement != nil {
+	if detail.AmountsWithheldReason == nil || m.Amounts != nil || m.Restatement != nil || m.IsImporting {
 		t.Fatalf("decoded %+v", m)
 	}
 	if m.ProviderTotal.Status != "noProviderTotal" || m.ProviderTotal.Reason == nil || m.ProviderTotal.ProviderAmount != nil ||

@@ -2,6 +2,8 @@ package costfluent
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"testing"
 )
 
@@ -30,6 +32,67 @@ func TestCreateCostAlertReadsItBack(t *testing.T) {
 	if alert.ID != "cal_1" || alert.ProviderIDs[0] != "prv_1" || *alert.ComparisonPeriod != "previousWeek" ||
 		!alert.MinimumAmount.Equal("50") || alert.EvaluationFrequencyMinutes != 60 {
 		t.Fatalf("decoded %+v", alert)
+	}
+}
+
+// A condition, its grouping and severity go out in the shape the alert reads them back.
+func TestCreateCostAlertSendsAGroupedCondition(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"cal_1","name":"Any service"}`}, stub{200, costAlertJSON})
+
+	days, shift := 7, 7
+	severity := "critical"
+	_, err := c.CreateCostAlert(context.Background(), &CreateCostAlertInput{
+		Name: "Any service", ThresholdType: CostAlertThresholdCondition, ThresholdValue: "20",
+		Condition: &CostAlertCondition{
+			RollingDays: &days, Weekdays: []string{"saturday"}, Compare: "shiftDays", ShiftDays: &shift,
+			Direction: "rise", By: "percent", Measure: "cost",
+		},
+		GroupBy:  &Grouping{Dimension: "serviceName"},
+		Severity: &severity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := (*got)[0].Body
+	condition, ok := body["condition"].(map[string]any)
+	if !ok || condition["rollingDays"] != float64(7) || condition["compare"] != "shiftDays" || condition["measure"] != "cost" {
+		t.Fatalf("condition sent as %v", body["condition"])
+	}
+	if _, ok := condition["toDate"]; ok {
+		t.Error("a rolling condition sent toDate")
+	}
+	if group, ok := body["groupBy"].(map[string]any); !ok || group["dimension"] != "serviceName" {
+		t.Fatalf("groupBy sent as %v", body["groupBy"])
+	}
+	wantBody(t, (*got)[0], "severity", "critical")
+	for _, field := range []string{"unitCostMetricId", "unitCostLabelFilter", "unitCostScale"} {
+		if _, ok := body[field]; ok {
+			t.Errorf("a cost condition sent %s", field)
+		}
+	}
+}
+
+// ClearGroupBy goes out only when set; an update that names no grouping keeps the alert's.
+func TestUpdateCostAlertClearsTheGroupingOnlyWhenAsked(t *testing.T) {
+	c, got := testClient(t, stub{200, costAlertJSON}, stub{200, costAlertJSON})
+
+	if _, err := c.UpdateCostAlert(context.Background(), "ws_1", "cal_1", &UpdateCostAlertInput{ClearGroupBy: true}); err != nil {
+		t.Fatal(err)
+	}
+	if (*got)[0].Body["clearGroupBy"] != true {
+		t.Fatalf("clearGroupBy sent as %v", (*got)[0].Body["clearGroupBy"])
+	}
+
+	metric, scale := "bm_1", 1000
+	if _, err := c.UpdateCostAlert(context.Background(), "ws_1", "cal_1", &UpdateCostAlertInput{
+		UnitCostMetricID: &metric, UnitCostScale: &scale,
+		UnitCostLabelFilter: []UnitCostLabelCondition{{Key: "region", Values: []string{"eu"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[1], "unitCostMetricId", "bm_1")
+	if _, ok := (*got)[1].Body["clearGroupBy"]; ok {
+		t.Error("an update that keeps the grouping sent clearGroupBy")
 	}
 }
 
@@ -213,6 +276,18 @@ func TestCostAlertEventStatusesMatchTheContract(t *testing.T) {
 	})
 }
 
+func TestCostAlertConditionValuesMatchTheContract(t *testing.T) {
+	wantContractValues(t, "CostAlertCompare", []string{
+		CostAlertConditionCompareNone, CostAlertConditionCompareShiftDays,
+		CostAlertConditionComparePreviousPeriod, CostAlertConditionCompareFilter,
+	})
+	wantContractValues(t, "CostAlertDirection", []string{CostAlertDirectionRise, CostAlertDirectionDrop, CostAlertDirectionEither})
+	wantContractValues(t, "CostAlertChangeBy", []string{CostAlertChangeByAmount, CostAlertChangeByPercent})
+	wantContractValues(t, "CostAlertMeasure", []string{
+		CostAlertMeasureCost, CostAlertMeasureUnitCost, CostAlertMeasureGrossMargin, CostAlertMeasureCommitmentCoverage,
+	})
+}
+
 func TestPreviewCostAlertSendsTheDraftAndReadsTheReplay(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-16","endDate":"2026-10-18",
 		"firingDays":2,"notifications":1,"days":[
@@ -253,6 +328,64 @@ func TestPreviewCostAlertSendsTheDraftAndReadsTheReplay(t *testing.T) {
 	}
 	if gap := preview.Days[2]; gap.Breached != nil || gap.Actual != nil {
 		t.Errorf("third day = %+v, want an unmeasured gap, not a zero", gap)
+	}
+}
+
+func TestPreviewCostAlertSendsAGroupedConditionAndReadsEachGroup(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-18","endDate":"2026-10-18",
+		"firingDays":1,"notifications":1,"groupsLeftOut":true,
+		"groups":[{"key":"Amazon EC2","label":"Amazon EC2"},{"key":"Amazon S3","label":"Amazon S3"}],
+		"days":[{"date":"2026-10-18","actual":"440.00000000","comparison":"350.00000000","breached":true,"notifies":true,"suppressed":false,
+		"groups":[{"key":"Amazon EC2","actual":"850.00000000","comparison":"700.00000000","breached":true,"notifies":true},
+		{"key":"Amazon S3","actual":null,"comparison":null,"breached":null,"notifies":false}]}]}`})
+
+	rolling, shift := 7, 7
+	preview, err := c.PreviewCostAlert(context.Background(), &PreviewCostAlertInput{
+		ThresholdType: CostAlertThresholdCondition, ThresholdValue: "20",
+		Condition: &CostAlertCondition{RollingDays: &rolling, Compare: "shiftDays", ShiftDays: &shift, Direction: "rise", By: "percent", Measure: "cost"},
+		GroupBy:   &Grouping{Dimension: "ServiceName"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "POST", "/v1/cost-alerts/preview")
+	condition, _ := g.Body["condition"].(map[string]any)
+	if condition["rollingDays"] != float64(7) || condition["compare"] != "shiftDays" || condition["by"] != "percent" {
+		t.Errorf("condition = %v, want the rolling week against the week before by percent", g.Body["condition"])
+	}
+	if groupBy, _ := g.Body["groupBy"].(map[string]any); groupBy["dimension"] != "ServiceName" {
+		t.Errorf("groupBy = %v, want ServiceName", g.Body["groupBy"])
+	}
+	if !preview.GroupsLeftOut || len(preview.Groups) != 2 || preview.Groups[1].Label != "Amazon S3" {
+		t.Fatalf("groups = %+v, left out %v", preview.Groups, preview.GroupsLeftOut)
+	}
+	day := preview.Days[0]
+	if len(day.Groups) != 2 || !day.Groups[0].Notifies || day.Groups[1].Breached != nil || day.Groups[1].Actual != nil {
+		t.Errorf("day groups = %+v, want EC2 crossing and S3 unmeasured", day.Groups)
+	}
+}
+
+func TestListArchivedCostAlertsAsksForTheArchivedOnesAndTheDefaultListDoesNot(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"links":{"self":"p1"},"data":[{"id":"cal_1","name":"Old","archivedAt":"2026-12-01T10:00:00Z"}]}`},
+		stub{200, `{"links":{"self":"p1"},"data":[{"id":"cal_2","name":"Live"}]}`},
+	)
+
+	archived, err := c.ListAllArchivedCostAlerts(context.Background(), "ws_1", 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(archived) != 1 || archived[0].ArchivedAt == nil {
+		t.Fatalf("archived = %+v, want the one archived alert with its time", archived)
+	}
+	wantQuery(t, (*got)[0], "archived", "true")
+
+	if _, err := c.ListCostAlerts(context.Background(), "ws_1", nil); err != nil {
+		t.Fatal(err)
+	}
+	if v, sent := (*got)[1].Query["archived"]; sent {
+		t.Errorf("the default list sent archived = %v", v)
 	}
 }
 
@@ -309,5 +442,91 @@ func TestListCostAlertEventsReadsTheGroupThatCrossed(t *testing.T) {
 	}
 	if page.Data[0].GroupValue == nil || *page.Data[0].GroupValue != "Amazon RDS" || page.Data[1].GroupValue != nil {
 		t.Fatalf("decoded groups %v and %v", page.Data[0].GroupValue, page.Data[1].GroupValue)
+	}
+}
+
+func TestArchiveAndRestoreCostAlertAnswerTheAlert(t *testing.T) {
+	c, got := testClient(t, stub{200, costAlertJSON}, stub{200, costAlertJSON})
+
+	if _, err := c.ArchiveCostAlert(context.Background(), "ws_1", "cal_1"); err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "POST", "/v1/cost-alerts/cal_1/archive")
+	wantQuery(t, (*got)[0], "workspaceId", "ws_1")
+
+	alert, err := c.RestoreCostAlert(context.Background(), "ws_1", "cal_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[1], "POST", "/v1/cost-alerts/cal_1/restore")
+	if alert.ID != "cal_1" {
+		t.Fatalf("decoded %+v", alert)
+	}
+}
+
+// A duplicate is a create: it carries an Idempotency-Key, so a server error is resent with the same
+// key, and it reads the copy back.
+func TestDuplicateCostAlertIsResentUnderOneKeyAndReadsTheCopyBack(t *testing.T) {
+	var keys []string
+	c := retryingClient(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/cost-alerts/cal_1/duplicate":
+			if r.URL.Query().Get("workspaceId") != "ws_1" {
+				t.Errorf("workspaceId = %q", r.URL.Query().Get("workspaceId"))
+			}
+			keys = append(keys, r.Header.Get(idempotencyKeyHeader))
+			if len(keys) == 1 {
+				w.WriteHeader(http.StatusBadGateway)
+				_, _ = io.WriteString(w, `{"status":502,"title":"bad gateway"}`)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = io.WriteString(w, `{"id":"cal_2","name":"Copy of Spike"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/cost-alerts/cal_2":
+			_, _ = io.WriteString(w, costAlertJSON)
+		default:
+			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+		}
+	})
+	recordSleeps(c)
+
+	if _, err := c.DuplicateCostAlert(context.Background(), "ws_1", "cal_1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("Idempotency-Key per attempt = %q, want one key sent twice", keys)
+	}
+}
+
+func TestSendCostAlertTestReportsAnAlertWithNoChannel(t *testing.T) {
+	c, got := testClient(t, stub{409, `{"code":"conflict","title":"Conflict","status":409}`})
+
+	err := c.SendCostAlertTest(context.Background(), "ws_1", "cal_1")
+	wantRequest(t, (*got)[0], "POST", "/v1/cost-alerts/cal_1/test")
+	if !IsConflict(err) {
+		t.Fatalf("err = %v, want a conflict", err)
+	}
+}
+
+func TestBulkUpdateCostAlertsSendsOneActionForEveryAlert(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"updated":2}`})
+
+	severity := "critical"
+	updated, err := c.BulkUpdateCostAlerts(context.Background(), &BulkUpdateCostAlertsInput{
+		AlertIDs: []string{"cal_1", "cal_2"}, Action: CostAlertBulkSetSeverity, Severity: &severity,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "POST", "/v1/cost-alerts/bulk")
+	wantBody(t, (*got)[0], "workspaceId", "ws_default")
+	wantBody(t, (*got)[0], "action", "setSeverity")
+	wantBody(t, (*got)[0], "severity", "critical")
+	if _, ok := (*got)[0].Body["appIds"]; ok {
+		t.Error("a severity edit sent appIds")
+	}
+	if updated.Updated != 2 {
+		t.Fatalf("updated = %d", updated.Updated)
 	}
 }

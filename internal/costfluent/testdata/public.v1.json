@@ -20558,6 +20558,321 @@
         ]
       }
     },
+    "/v1/cost-alerts/{alertId}/archive": {
+      "post": {
+        "tags": [
+          "Cost Alerts"
+        ],
+        "summary": "Archive cost alert",
+        "description": "Archives a cost alert: it keeps its history, leaves the default list for the one with archived=true, and is never evaluated until it is restored.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "operationId": "ArchiveCostAlert",
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostAlertPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Applies the write only while the resource still has this ETag, and answers 412 precondition_failed otherwise. Without it, the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "The stored version of the resource, to send back as If-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostAlertResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The If-Match header names a version the resource no longer has; read it again and retry",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageAlerts"
+        ]
+      }
+    },
+    "/v1/cost-alerts/bulk": {
+      "post": {
+        "tags": [
+          "Cost Alerts"
+        ],
+        "summary": "Bulk update cost alerts",
+        "description": "Makes one change to up to 100 cost alerts of a workspace, all or none: pause, resume, archive, restore, set the severity or set the channels.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "operationId": "BulkUpdateCostAlerts",
+        "requestBody": {
+          "x-name": "BulkUpdateCostAlertsRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkUpdateCostAlertsRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostAlertsBulkUpdatedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageAlerts"
+        ]
+      }
+    },
     "/v1/cost-alerts": {
       "post": {
         "tags": [
@@ -21390,6 +21705,173 @@
         ]
       }
     },
+    "/v1/cost-alerts/{alertId}/duplicate": {
+      "post": {
+        "tags": [
+          "Cost Alerts"
+        ],
+        "summary": "Duplicate cost alert",
+        "description": "Creates a paused copy of a cost alert named \u0022Copy of\u0022 it, with its threshold, scope, condition, grouping, severity and channels and none of its history.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "operationId": "DuplicateCostAlert",
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostAlertPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "A unique value, at most 255 printable ASCII characters, such as a UUID, that makes retrying this create safe. A retry with the same key and the same request within 24 hours answers the first response again, marked Idempotent-Replayed: true, and creates nothing; the same key with another request answers 422 idempotency_key_reused. A key is kept only for a create that succeeded. Without it, every request creates.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostAlertCreatedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was already used with another request to this operation; send this one under a new key",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with this Idempotency-Key is still running; retry it shortly",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageAlerts"
+        ]
+      }
+    },
     "/v1/cost-alerts/{alertId}/events": {
       "get": {
         "tags": [
@@ -21924,7 +22406,7 @@
           "Cost Alerts"
         ],
         "summary": "Preview cost alert",
-        "description": "Replays an unsaved alert over the last settled days, 45 unless \u0060days\u0060 says otherwise and at most 90, and returns the days it would have fired, the days it stayed silent while already triggered, and the notifications it would have sent, one per crossing. It reads today\u0027s cost, so cost that arrives late can change a past day, and a day it cannot state in the workspace\u0027s currency is unmeasured, never zero. Nothing is saved. A tagCoverageBelow alert is refused. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace.",
+        "description": "Replays an unsaved alert over the last settled days, 45 unless \u0060days\u0060 says otherwise and at most 90, and returns the days it would have fired, the days it stayed silent while already triggered, and the notifications it would have sent, one per crossing. It reads today\u0027s cost, so cost that arrives late can change a past day, and a day it cannot state in the workspace\u0027s currency is unmeasured, never zero. Nothing is saved. A tagCoverageBelow alert is refused, and so is a condition on anything but cost. A grouped condition is replayed per group over its eight largest groups, listed in \u0060groups\u0060; \u0060groupsLeftOut\u0060 says whether more groups exist, which a created alert evaluates too. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace.",
         "operationId": "PreviewCostAlert",
         "requestBody": {
           "x-name": "PreviewCostAlertRequest",
@@ -22080,6 +22562,169 @@
         ]
       }
     },
+    "/v1/cost-alerts/{alertId}/restore": {
+      "post": {
+        "tags": [
+          "Cost Alerts"
+        ],
+        "summary": "Restore cost alert",
+        "description": "Restores an archived cost alert armed, so its next crossing fires, and answers it as stored.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "operationId": "RestoreCostAlert",
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostAlertPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Applies the write only while the resource still has this ETag, and answers 412 precondition_failed otherwise. Without it, the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "The stored version of the resource, to send back as If-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostAlertResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The If-Match header names a version the resource no longer has; read it again and retry",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageAlerts"
+        ]
+      }
+    },
     "/v1/cost-alerts/{alertId}/resume": {
       "post": {
         "tags": [
@@ -22216,6 +22861,146 @@
           },
           "412": {
             "description": "The If-Match header names a version the resource no longer has; read it again and retry",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageAlerts"
+        ]
+      }
+    },
+    "/v1/cost-alerts/{alertId}/test": {
+      "post": {
+        "tags": [
+          "Cost Alerts"
+        ],
+        "summary": "Send cost alert test",
+        "description": "Sends the alert\u0027s message to its channels now, marked a test, with its current figures. Nothing is recorded: no firing, event or state, so the alert fires on its next crossing as before. 409 when the alert has no channel. An organization may send 5 tests an hour; the next is 429.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "operationId": "SendCostAlertTest",
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostAlertPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "responses": {
+          "409": {
+            "description": "The alert names no channel to send to (conflict); nothing was sent",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
             "content": {
               "application/problem\u002Bjson": {
                 "schema": {
@@ -23574,7 +24359,7 @@
           "Business Metrics"
         ],
         "summary": "Import business metric values",
-        "description": "Stores dated values, each replacing the amount the metric holds for its day and labels, so a repeated request changes nothing. An organization stores a bounded number of values across all its metrics: a request that would add past it is refused whole with 422 limit_exceeded, and one that only replaces stored values always passes.\n\nNeeds a token with \u0060manageBusinessMetrics\u0060 on the workspace.",
+        "description": "Stores dated values, each replacing the amount the metric holds for its day and labels, so a repeated request changes nothing. An organization stores a bounded number of values across all its metrics: a request that would add past it is refused whole with 422 limit_exceeded, and one that only replaces stored values always passes. A metric filled from a connection in the console takes no import while its source stands: 409.\n\nNeeds a token with \u0060manageBusinessMetrics\u0060 on the workspace.",
         "operationId": "ImportBusinessMetricValues",
         "parameters": [
           {
@@ -23608,6 +24393,16 @@
           "x-position": 1
         },
         "responses": {
+          "409": {
+            "description": "The metric is filled from a connection\u0027s source (conflict; the detail names the connection); nothing was stored. Remove the source in the console to import values",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "422": {
             "description": "The values this request adds would take the organization past the business metric values it may store (limit_exceeded; the detail names the limit); nothing was stored",
             "content": {
@@ -30801,6 +31596,7 @@
           "Zoom",
           "ElevenLabs",
           "FireworksAi",
+          "BigQueryTable",
           "Custom",
           "FocusExport"
         ],
@@ -30883,6 +31679,7 @@
           "zoom",
           "elevenLabs",
           "fireworksAi",
+          "bigQueryTable",
           "custom",
           "focusExport"
         ]
@@ -33544,6 +34341,7 @@
         "required": [
           "month",
           "isImported",
+          "isImporting",
           "recordCount",
           "onRequest",
           "providerTotal"
@@ -33554,6 +34352,9 @@
             "format": "date"
           },
           "isImported": {
+            "type": "boolean"
+          },
+          "isImporting": {
             "type": "boolean"
           },
           "recordCount": {
@@ -37261,12 +38062,14 @@
         "x-enumNames": [
           "Cost",
           "Usage",
-          "Count"
+          "Count",
+          "NormalizedUsage"
         ],
         "x-extensible-enum": [
           "cost",
           "usage",
-          "count"
+          "count",
+          "normalizedUsage"
         ]
       },
       "BusinessMetricPublicId": {
@@ -37950,6 +38753,14 @@
           },
           "measure": {
             "$ref": "#/components/schemas/CostMeasure"
+          },
+          "countOf": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportGroupingResponse"
+              }
+            ]
           },
           "unitCostMetricId": {
             "nullable": true,
@@ -39842,142 +40653,6 @@
         "type": "object",
         "additionalProperties": false
       },
-      "CostAlertCreatedResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "id",
-          "name"
-        ],
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/CostAlertPublicId"
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
-      "CostAlertPublicId": {
-        "type": "string",
-        "pattern": "^alrt_[A-Za-z0-9_-]{22}$"
-      },
-      "CreateCostAlertRequest": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "workspaceId",
-          "name",
-          "thresholdType",
-          "thresholdValue"
-        ],
-        "properties": {
-          "workspaceId": {
-            "minLength": 1,
-            "nullable": false,
-            "$ref": "#/components/schemas/WorkspacePublicId"
-          },
-          "name": {
-            "type": "string",
-            "maxLength": 255,
-            "minLength": 0,
-            "nullable": false
-          },
-          "thresholdType": {
-            "$ref": "#/components/schemas/AlertThresholdType"
-          },
-          "thresholdValue": {
-            "type": "string",
-            "format": "decimal",
-            "minimum": 0.0,
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "exclusiveMinimum": true
-          },
-          "comparisonPeriod": {
-            "nullable": true,
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ComparisonPeriod"
-              }
-            ]
-          },
-          "minimumAmount": {
-            "type": "string",
-            "format": "decimal",
-            "minimum": 0.0,
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "providerIds": {
-            "type": "array",
-            "nullable": true,
-            "items": {
-              "$ref": "#/components/schemas/ProviderPublicId"
-            }
-          },
-          "filter": {
-            "type": "string",
-            "nullable": true
-          },
-          "appIds": {
-            "type": "array",
-            "nullable": true,
-            "items": {
-              "$ref": "#/components/schemas/AppPublicId"
-            }
-          },
-          "evaluationFrequencyMinutes": {
-            "type": "integer",
-            "format": "int32",
-            "maximum": 1440.0,
-            "minimum": 15.0
-          }
-        }
-      },
-      "AlertThresholdType": {
-        "type": "string",
-        "description": "",
-        "x-enumNames": [
-          "Absolute",
-          "PercentageIncrease",
-          "BudgetPercentage",
-          "TagCoverageBelow",
-          "UnitCostAbove",
-          "Condition",
-          "Anomaly"
-        ],
-        "x-extensible-enum": [
-          "absolute",
-          "percentageIncrease",
-          "budgetPercentage",
-          "tagCoverageBelow",
-          "unitCostAbove",
-          "condition",
-          "anomaly"
-        ]
-      },
-      "ComparisonPeriod": {
-        "type": "string",
-        "description": "",
-        "x-enumNames": [
-          "PreviousDay",
-          "PreviousWeek",
-          "PreviousMonth",
-          "SameDayLastMonth",
-          "PreviousQuarter"
-        ],
-        "enum": [
-          "previousDay",
-          "previousWeek",
-          "previousMonth",
-          "sameDayLastMonth",
-          "previousQuarter"
-        ]
-      },
-      "DeleteCostAlertRequest": {
-        "type": "object",
-        "additionalProperties": false
-      },
       "CostAlertResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -40109,6 +40784,32 @@
           }
         }
       },
+      "CostAlertPublicId": {
+        "type": "string",
+        "pattern": "^alrt_[A-Za-z0-9_-]{22}$"
+      },
+      "AlertThresholdType": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Absolute",
+          "PercentageIncrease",
+          "BudgetPercentage",
+          "TagCoverageBelow",
+          "UnitCostAbove",
+          "Condition",
+          "Anomaly"
+        ],
+        "x-extensible-enum": [
+          "absolute",
+          "percentageIncrease",
+          "budgetPercentage",
+          "tagCoverageBelow",
+          "unitCostAbove",
+          "condition",
+          "anomaly"
+        ]
+      },
       "AlertStatus": {
         "type": "string",
         "description": "",
@@ -40229,6 +40930,282 @@
           "grossMargin",
           "commitmentCoverage"
         ]
+      },
+      "ArchiveCostAlertRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "CostAlertsBulkUpdatedResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "updated"
+        ],
+        "properties": {
+          "updated": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "BulkUpdateCostAlertsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "alertIds",
+          "action"
+        ],
+        "properties": {
+          "workspaceId": {
+            "minLength": 1,
+            "nullable": false,
+            "$ref": "#/components/schemas/WorkspacePublicId"
+          },
+          "alertIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostAlertPublicId"
+            }
+          },
+          "action": {
+            "$ref": "#/components/schemas/CostAlertBulkAction"
+          },
+          "severity": {
+            "type": "string",
+            "nullable": true
+          },
+          "appIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
+          }
+        }
+      },
+      "CostAlertBulkAction": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Pause",
+          "Resume",
+          "Archive",
+          "Restore",
+          "SetSeverity",
+          "SetChannels"
+        ],
+        "enum": [
+          "pause",
+          "resume",
+          "archive",
+          "restore",
+          "setSeverity",
+          "setChannels"
+        ]
+      },
+      "CostAlertCreatedResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/CostAlertPublicId"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateCostAlertRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "name",
+          "thresholdType",
+          "thresholdValue"
+        ],
+        "properties": {
+          "workspaceId": {
+            "minLength": 1,
+            "nullable": false,
+            "$ref": "#/components/schemas/WorkspacePublicId"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 255,
+            "minLength": 0,
+            "nullable": false
+          },
+          "thresholdType": {
+            "$ref": "#/components/schemas/AlertThresholdType"
+          },
+          "thresholdValue": {
+            "type": "string",
+            "format": "decimal",
+            "minimum": 0.0,
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "exclusiveMinimum": true
+          },
+          "comparisonPeriod": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ComparisonPeriod"
+              }
+            ]
+          },
+          "minimumAmount": {
+            "type": "string",
+            "format": "decimal",
+            "minimum": 0.0,
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "providerIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/ProviderPublicId"
+            }
+          },
+          "filter": {
+            "type": "string",
+            "nullable": true
+          },
+          "appIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
+          },
+          "evaluationFrequencyMinutes": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 1440.0,
+            "minimum": 15.0
+          },
+          "condition": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAlertConditionRequest"
+              }
+            ]
+          },
+          "groupBy": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportGroupingRequest"
+              }
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "nullable": true
+          },
+          "unitCostMetricId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BusinessMetricPublicId"
+              }
+            ]
+          },
+          "unitCostLabelFilter": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/UnitCostLabelConditionRequest"
+            }
+          },
+          "unitCostScale": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          }
+        }
+      },
+      "ComparisonPeriod": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "PreviousDay",
+          "PreviousWeek",
+          "PreviousMonth",
+          "SameDayLastMonth",
+          "PreviousQuarter"
+        ],
+        "enum": [
+          "previousDay",
+          "previousWeek",
+          "previousMonth",
+          "sameDayLastMonth",
+          "previousQuarter"
+        ]
+      },
+      "CostAlertConditionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "compare",
+          "direction",
+          "by",
+          "measure"
+        ],
+        "properties": {
+          "rollingDays": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "toDate": {
+            "type": "string",
+            "nullable": true
+          },
+          "weekdays": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "compare": {
+            "$ref": "#/components/schemas/CostAlertCompare"
+          },
+          "shiftDays": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "compareFilter": {
+            "type": "string",
+            "nullable": true
+          },
+          "direction": {
+            "$ref": "#/components/schemas/CostAlertDirection"
+          },
+          "by": {
+            "$ref": "#/components/schemas/CostAlertChangeBy"
+          },
+          "measure": {
+            "$ref": "#/components/schemas/CostAlertMeasure"
+          }
+        }
+      },
+      "DeleteCostAlertRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "DuplicateCostAlertRequest": {
+        "type": "object",
+        "additionalProperties": false
       },
       "GetCostAlertRequest": {
         "type": "object",
@@ -40440,7 +41417,8 @@
           "endDate",
           "firingDays",
           "notifications",
-          "days"
+          "days",
+          "groupsLeftOut"
         ],
         "properties": {
           "currency": {
@@ -40468,6 +41446,16 @@
             "items": {
               "$ref": "#/components/schemas/CostAlertPreviewDayResponse"
             }
+          },
+          "groups": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostAlertPreviewGroupResponse"
+            }
+          },
+          "groupsLeftOut": {
+            "type": "boolean"
           }
         }
       },
@@ -40505,6 +41493,61 @@
           },
           "suppressed": {
             "type": "boolean"
+          },
+          "groups": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostAlertPreviewGroupDayResponse"
+            }
+          }
+        }
+      },
+      "CostAlertPreviewGroupDayResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "notifies"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "actual": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "comparison": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "breached": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "notifies": {
+            "type": "boolean"
+          }
+        }
+      },
+      "CostAlertPreviewGroupResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "label"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
           }
         }
       },
@@ -40559,10 +41602,34 @@
             "type": "integer",
             "format": "int32",
             "nullable": true
+          },
+          "condition": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAlertConditionRequest"
+              }
+            ]
+          },
+          "groupBy": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportGroupingRequest"
+              }
+            ]
           }
         }
       },
+      "RestoreCostAlertRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
       "ResumeCostAlertRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "SendCostAlertTestRequest": {
         "type": "object",
         "additionalProperties": false
       },
@@ -40639,6 +41706,50 @@
             "format": "int32",
             "maximum": 1440.0,
             "minimum": 15.0,
+            "nullable": true
+          },
+          "condition": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAlertConditionRequest"
+              }
+            ]
+          },
+          "groupBy": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportGroupingRequest"
+              }
+            ]
+          },
+          "clearGroupBy": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "severity": {
+            "type": "string",
+            "nullable": true
+          },
+          "unitCostMetricId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BusinessMetricPublicId"
+              }
+            ]
+          },
+          "unitCostLabelFilter": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/UnitCostLabelConditionRequest"
+            }
+          },
+          "unitCostScale": {
+            "type": "integer",
+            "format": "int32",
             "nullable": true
           }
         }
@@ -43784,6 +44895,14 @@
             "items": {
               "$ref": "#/components/schemas/AllocationCoverageShare"
             }
+          },
+          "undistributed": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AllocationCoverageUndistributed"
+              }
+            ]
           }
         }
       },
@@ -43818,6 +44937,74 @@
             "type": "string",
             "format": "decimal",
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          }
+        }
+      },
+      "AllocationCoverageUndistributed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "unmappedLabels",
+          "noUsage",
+          "emptyJoinValue",
+          "groupsWithoutUsage",
+          "groupsBeyondCap",
+          "beyondCapShare"
+        ],
+        "properties": {
+          "unmappedLabels": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "noUsage": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "emptyJoinValue": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "groupsWithoutUsage": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllocationCoverageGroupWithoutUsage"
+            }
+          },
+          "groupsBeyondCap": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "beyondCapShare": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "AllocationCoverageGroupWithoutUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "values",
+          "cost",
+          "beyondCap"
+        ],
+        "properties": {
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "beyondCap": {
+            "type": "boolean"
           }
         }
       },

@@ -229,3 +229,69 @@ resource "costfluent_cost_alert" "test" {
 		},
 	})
 }
+
+// A grouped condition alert with a severity round-trips, changes its condition in place, drops its
+// grouping in place, and imports as configured.
+func TestAccCostAlert_conditionPerGroup(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	var id string
+	config := func(shift int, grouped bool) string {
+		group := ""
+		if grouped {
+			group = "  group_by = { dimension = \"ServiceName\" }\n"
+		}
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_alert" "test" {
+  workspace_id    = costfluent_workspace.fixture.id
+  name            = %q
+  threshold_type  = "condition"
+  threshold_value = 20
+  severity        = "critical"
+  condition = {
+    rolling_days = 7
+    compare      = "shiftDays"
+    shift_days   = %d
+    direction    = "rise"
+    by           = "percent"
+    measure      = "cost"
+  }
+%s}
+`, rName, shift, group)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_alert", costAlertExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config(7, true),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "threshold_type", "condition"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "condition.shift_days", "7"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "group_by.dimension", "ServiceName"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "severity", "critical"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.test", "archived_at"),
+					testAccKeepsID("costfluent_cost_alert.test", &id),
+				),
+			},
+			{
+				ResourceName:      "costfluent_cost_alert.test",
+				ImportState:       true,
+				ImportStateIdFunc: workspaceScopedImportID("costfluent_cost_alert.test"),
+				ImportStateVerify: true,
+			},
+			{
+				Config: config(14, false),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "condition.shift_days", "14"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.test", "group_by.dimension"),
+					testAccKeepsID("costfluent_cost_alert.test", &id),
+				),
+			},
+		},
+	})
+}

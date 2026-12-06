@@ -149,7 +149,8 @@ type BusinessMetricImport struct {
 
 // ImportBusinessMetricValues stores up to 10,000 values, each replacing the amount the metric holds
 // for its day and labels, so sending the same values again changes nothing. One refused value
-// refuses them all.
+// refuses them all. A metric filled from a connection in the console takes no import while its
+// source stands: the API answers 409, which IsConflict reports, and stores nothing.
 func (c *Client) ImportBusinessMetricValues(ctx context.Context, workspaceID, id string, values []BusinessMetricValue) (*BusinessMetricImport, error) {
 	body := struct {
 		Values []BusinessMetricValue `json:"values"`
