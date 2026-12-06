@@ -57,8 +57,11 @@ type CollectionStatusDetail struct {
 // CollectionMonth is one month of a source: what arrived, what it cost and the provider's own total.
 type CollectionMonth struct {
 	// Month is the month's first day, as YYYY-MM-DD.
-	Month          string     `json:"month"`
-	IsImported     bool       `json:"isImported"`
+	Month      string `json:"month"`
+	IsImported bool   `json:"isImported"`
+	// IsImporting marks a month with a collection of some of its days still on its way: its records
+	// and amounts are what arrived so far, and more are coming.
+	IsImporting    bool       `json:"isImporting"`
 	RecordCount    int64      `json:"recordCount"`
 	LastImportedAt *time.Time `json:"lastImportedAt,omitempty"`
 	// OnRequest marks a month older than the first collection reached, collected only by a full sync.

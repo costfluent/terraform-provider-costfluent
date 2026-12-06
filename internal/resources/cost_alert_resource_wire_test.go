@@ -45,6 +45,9 @@ func fakeCostAlerts(api *fakeapi.Server) {
 				"providerIds":                body["providerIds"],
 				"filter":                     storedFilter(costAlertDocuments, body["filter"]),
 				"appIds":                     body["appIds"],
+				"condition":                  storedCondition(body["condition"]),
+				"groupBy":                    body["groupBy"],
+				"severity":                   body["severity"],
 				"evaluationFrequencyMinutes": 60,
 				"lastEvaluatedAt":            "2026-10-01T10:00:00Z",
 				"status":                     "active",
@@ -64,6 +67,7 @@ func fakeCostAlerts(api *fakeapi.Server) {
 		Apply: func(obj, body map[string]any) {
 			clears := map[string]string{
 				"clearComparisonPeriod": "comparisonPeriod", "clearMinimumAmount": "minimumAmount", "clearFilter": "filter",
+				"clearGroupBy": "groupBy",
 			}
 			for k, v := range body {
 				if field, isClear := clears[k]; isClear {
@@ -80,6 +84,9 @@ func fakeCostAlerts(api *fakeapi.Server) {
 			if filter, sent := body["filter"]; sent && filter != nil {
 				obj["filter"] = storedFilter(costAlertDocuments, filter)
 			}
+			if condition, sent := body["condition"]; sent {
+				obj["condition"] = storedCondition(condition)
+			}
 			obj["updatedAt"] = "2026-10-05T11:00:00Z"
 		},
 	})
@@ -93,6 +100,26 @@ func fakeCostAlerts(api *fakeapi.Server) {
 			return fakeapi.NoContent()
 		})
 	}
+}
+
+// storedCondition is a condition as the API answers it: weekdays always listed, empty for every day,
+// and a second filter sent as CQL stored as its JSON document.
+func storedCondition(sent any) any {
+	condition, ok := sent.(map[string]any)
+	if !ok {
+		return nil
+	}
+	stored := map[string]any{}
+	for k, v := range condition {
+		stored[k] = v
+	}
+	if stored["weekdays"] == nil {
+		stored["weekdays"] = []any{}
+	}
+	if filter, set := stored["compareFilter"]; set && filter != nil {
+		stored["compareFilter"] = storedFilter(costAlertDocuments, filter)
+	}
+	return stored
 }
 
 // storedFloor is the minimum amount as the API keeps it: at eight decimals, and a zero as none.
@@ -468,6 +495,19 @@ func TestCostAlertRejectsInvalidConfigurationAtPlan(t *testing.T) {
 		// inconsistent result; leaving filter out is how an alert has none.
 		"empty filter": {`threshold_type = "absolute"
   filter = ""`, `string length must be at least 1`},
+		"condition alert without a condition": {`threshold_type = "condition"`, `needs a condition`},
+		"condition on a spend alert": {`threshold_type = "absolute"
+  condition = { rolling_days = 7, compare = "none", direction = "rise", by = "amount", measure = "cost" }`, `Only a cost alert with threshold_type condition takes`},
+		"grouping on a spend alert": {`threshold_type = "absolute"
+  group_by = { dimension = "ServiceName" }`, `evaluated per group`},
+		"a unit cost measure before its metric attributes": {`threshold_type = "condition"
+  condition = { rolling_days = 7, compare = "shiftDays", shift_days = 7, direction = "rise", by = "percent", measure = "unitCost" }`, `value must be one of`},
+		"an unknown weekday": {`threshold_type = "condition"
+  condition = { rolling_days = 7, weekdays = ["funday"], compare = "none", direction = "rise", by = "amount", measure = "cost" }`, `value must be one of`},
+		"91 rolling days": {`threshold_type = "condition"
+  condition = { rolling_days = 91, compare = "none", direction = "rise", by = "amount", measure = "cost" }`, `must be between 1 and 90`},
+		"an unknown severity": {`threshold_type = "absolute"
+  severity = "urgent"`, `value must be one of`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -726,4 +766,192 @@ func TestCostAlertCreateWhoseFilterTranslationFailsIsTainted(t *testing.T) {
 	createWhoseFilterTranslationFailsIsTainted(t, api, "/v1/cost-alerts", "cal_", "costfluent_cost_alert.a",
 		costAlertConfig(api, "EC2 spike", 20, fmt.Sprintf("  filter = %q\n", costAlertQuery)),
 		"Failed to compare the cost alert filter")
+}
+
+func costAlertConditionConfig(api *fakeapi.Server, attrs string) string {
+	return api.ProviderBlock() + fmt.Sprintf(`
+resource "costfluent_cost_alert" "a" {
+  workspace_id    = %q
+  name            = "Any service up"
+  threshold_type  = "condition"
+  threshold_value = 20
+%s}
+`, testWorkspace, attrs)
+}
+
+// A condition, its grouping and a severity are sent as the contract spells them, kept in the
+// configured spelling, changed in place, and the grouping removed with clearGroupBy.
+func TestCostAlertConditionGroupingAndSeverityAreSentAndChangedInPlace(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	weekly := `  condition = {
+    rolling_days = 7
+    compare      = "shiftDays"
+    shift_days   = %d
+    direction    = "rise"
+    by           = "percent"
+    measure      = "cost"
+  }
+`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: costAlertConditionConfig(api, fmt.Sprintf(weekly, 7)+"  group_by = { dimension = \"serviceName\" }\n  severity = \"critical\"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "condition.shift_days", "7"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "condition.weekdays"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "group_by.dimension", "serviceName"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "severity", "critical"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "archived_at"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/cost-alerts")
+						condition, _ := create.Body["condition"].(map[string]any)
+						groupBy, _ := create.Body["groupBy"].(map[string]any)
+						switch {
+						case create.Body["thresholdType"] != "condition", create.Body["severity"] != "critical",
+							condition["rollingDays"] != float64(7), condition["compare"] != "shiftDays",
+							condition["shiftDays"] != float64(7), condition["by"] != "percent", condition["measure"] != "cost",
+							groupBy["dimension"] != "serviceName":
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						if _, sent := condition["weekdays"]; sent {
+							return fmt.Errorf("create sent unset weekdays: %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: costAlertConditionConfig(api, fmt.Sprintf(weekly, 14)+"  severity = \"critical\"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "condition.shift_days", "14"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "group_by.dimension"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+						condition, _ := update.Body["condition"].(map[string]any)
+						if update.Body["clearGroupBy"] != true || condition["shiftDays"] != float64(14) {
+							return fmt.Errorf("update body = %s, want the new condition and clearGroupBy", update.Raw)
+						}
+						for _, key := range []string{"groupBy", "severity", "name", "thresholdValue"} {
+							if _, sent := update.Body[key]; sent {
+								return fmt.Errorf("update sent unchanged %s: %s", key, update.Raw)
+							}
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: costAlertConditionConfig(api, fmt.Sprintf(weekly, 14)),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "severity", "warning"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+						if update.Body["severity"] != "warning" || len(update.Body) != 1 {
+							return fmt.Errorf("update body = %s, want severity back to warning alone", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:      "costfluent_cost_alert.a",
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + costAlertOnlyID(t, api), nil
+				},
+				// The API lists a condition's weekdays empty, which an import cannot tell from omitted.
+				ImportStateVerifyIgnore: []string{"condition.weekdays", "condition.weekdays.#"},
+			},
+		},
+	})
+}
+
+// A second filter written as CQL, which the API stores as its JSON document, and weekdays in
+// another case than the API answers, plan no change once applied.
+func TestCostAlertSecondFilterAndWeekdaysAsConfiguredPlanNoChange(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	config := costAlertConditionConfig(api, fmt.Sprintf(`  filter = %q
+  condition = {
+    rolling_days   = 7
+    weekdays       = ["Saturday", "Sunday"]
+    compare        = "filter"
+    compare_filter = %q
+    direction      = "rise"
+    by             = "amount"
+    measure        = "cost"
+  }
+`, costAlertAWSQuery, costAlertQuery))
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "condition.compare_filter", costAlertQuery),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "condition.weekdays.0", "Saturday"),
+					func(*terraform.State) error {
+						stored, _ := api.Get("/v1/cost-alerts", costAlertOnlyID(t, api))
+						condition, _ := stored["condition"].(map[string]any)
+						if condition["compareFilter"] != costAlertStored {
+							return fmt.Errorf("stored second filter = %v, want its JSON document", condition["compareFilter"])
+						}
+						return nil
+					},
+				),
+			},
+			{
+				PreConfig: func() {
+					api.Update("/v1/cost-alerts", costAlertOnlyID(t, api), func(obj map[string]any) {
+						condition, _ := obj["condition"].(map[string]any)
+						condition["weekdays"] = []any{"saturday", "sunday"}
+					})
+				},
+				Config:   config,
+				PlanOnly: true,
+			},
+			// Applied, so the destroy carries the version the change outside Terraform made.
+			{Config: config},
+		},
+	})
+}
+
+// An alert archived in the app reads its archived_at and plans nothing, and one stored before
+// severities reads warning without a change.
+func TestCostAlertArchivedOutsideTerraformAndStoredWithoutSeverityPlanNoChange(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	config := costAlertConfig(api, "Kept", 20, "  comparison_period = \"previousWeek\"\n")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: config},
+			{
+				PreConfig: func() {
+					api.Update("/v1/cost-alerts", costAlertOnlyID(t, api), func(obj map[string]any) {
+						obj["archivedAt"] = "2026-12-01T10:00:00Z"
+						delete(obj, "severity")
+					})
+				},
+				Config:   config,
+				PlanOnly: true,
+			},
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "archived_at", "2026-12-01T10:00:00Z"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "severity", "warning"),
+				),
+			},
+		},
+	})
 }

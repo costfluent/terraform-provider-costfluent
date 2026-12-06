@@ -13,17 +13,19 @@ import (
 )
 
 // webhookVectors is testdata/webhook-vectors.json, which the Python and TypeScript clients and
-// the n8n trigger verify too.
+// the n8n trigger verify too. A case's secret is SecretPrefix and Secret joined, as the file never
+// holds a whole whsec_ secret (its _comment says why).
 type webhookVectors struct {
 	ToleranceSeconds int `json:"toleranceSeconds"`
 	Cases            []struct {
-		Name    string            `json:"name"`
-		Secret  string            `json:"secret"`
-		Body    string            `json:"body"`
-		Headers map[string]string `json:"headers"`
-		Now     int64             `json:"now"`
-		Valid   bool              `json:"valid"`
-		Error   string            `json:"error"`
+		Name         string            `json:"name"`
+		SecretPrefix string            `json:"secretPrefix"`
+		Secret       string            `json:"secret"`
+		Body         string            `json:"body"`
+		Headers      map[string]string `json:"headers"`
+		Now          int64             `json:"now"`
+		Valid        bool              `json:"valid"`
+		Error        string            `json:"error"`
 	} `json:"cases"`
 }
 
@@ -36,6 +38,9 @@ func readWebhookVectors(t *testing.T) webhookVectors {
 	var vectors webhookVectors
 	if err := json.Unmarshal(raw, &vectors); err != nil {
 		t.Fatal(err)
+	}
+	for i := range vectors.Cases {
+		vectors.Cases[i].Secret = vectors.Cases[i].SecretPrefix + vectors.Cases[i].Secret
 	}
 	return vectors
 }

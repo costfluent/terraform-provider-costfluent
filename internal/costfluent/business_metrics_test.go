@@ -61,6 +61,20 @@ func TestImportBusinessMetricValuesSendsExactAmounts(t *testing.T) {
 	}
 }
 
+func TestImportBusinessMetricValuesIntoABoundMetricIsAConflict(t *testing.T) {
+	c, _ := testClient(t, stub{409, `{"type":"about:blank","title":"Conflict","status":409,"code":"conflict","detail":"This metric is filled from its Shop Datadog source. Remove the source to import values.","errors":[{"code":"BusinessMetric.SourceBound","params":{"connection":"Shop Datadog"}}]}`})
+
+	result, err := c.ImportBusinessMetricValues(context.Background(), "ws_1", "bmt_1", []BusinessMetricValue{
+		{Date: "2026-09-01", Amount: "1"},
+	})
+	if !IsConflict(err) {
+		t.Fatalf("want a conflict, got %v", err)
+	}
+	if result != nil {
+		t.Fatalf("decoded a result from a refusal: %+v", result)
+	}
+}
+
 func TestListBusinessMetricValuesNarrowsByDayAndPage(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"data":[{"date":"2026-09-01","amount":"3.00000000","labels":{"region":"eu"}}],"links":{}}`})
 

@@ -67,6 +67,41 @@ func TestGetAllocationCoverageReadsThePools(t *testing.T) {
 	}
 }
 
+// A metric pool reads its undistributed cost by reason and the groups it does not weigh; any
+// other pool reads none.
+func TestGetAllocationCoverageReadsAMetricPoolsUndistributedBreakdown(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"startDate":"2026-09-01","endDate":"2026-09-30","costBasis":"ActualCost",
+		"currencies":[{"billingCurrency":"EUR","totalCost":"60","directCost":"0","sharedCost":"60",
+		"undistributedSharedCost":"20","unallocatedCost":"20","unallocatedRecordCount":2,"recordCount":3,
+		"coverage":0.66666667,"segments":[],"pools":[{"segmentId":"seg_3","label":"GKE nodes","method":"metric",
+		"cost":"60","distributedCost":"40","residual":"0","recordCount":3,
+		"shares":[{"segmentId":"seg_1","share":"40"}],
+		"undistributed":{"unmappedLabels":"5","noUsage":"13","emptyJoinValue":"2",
+		"groupsWithoutUsage":[{"values":["c2","p2"],"cost":"13","beyondCap":false}],
+		"groupsBeyondCap":3,"beyondCapShare":0.05}},
+		{"segmentId":"seg_4","label":"","method":"proportional","cost":"0","distributedCost":"0","residual":"0",
+		"recordCount":0,"shares":[],"undistributed":null}]}]}`})
+
+	coverage, err := c.GetAllocationCoverage(context.Background(), "ws_1", "2026-09-01", "2026-09-30", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pools := coverage.Currencies[0].Pools
+	undistributed := pools[0].Undistributed
+	if undistributed == nil || undistributed.UnmappedLabels != "5" || undistributed.NoUsage != "13" ||
+		undistributed.EmptyJoinValue != "2" || undistributed.GroupsBeyondCap != 3 || undistributed.BeyondCapShare != 0.05 {
+		t.Fatalf("decoded undistributed %+v", undistributed)
+	}
+	if len(undistributed.GroupsWithoutUsage) != 1 || undistributed.GroupsWithoutUsage[0].Cost != "13" ||
+		undistributed.GroupsWithoutUsage[0].BeyondCap || len(undistributed.GroupsWithoutUsage[0].Values) != 2 ||
+		undistributed.GroupsWithoutUsage[0].Values[1] != "p2" {
+		t.Fatalf("decoded groups without usage %+v", undistributed.GroupsWithoutUsage)
+	}
+	if pools[1].Undistributed != nil {
+		t.Fatalf("a proportional pool decoded a breakdown %+v", pools[1].Undistributed)
+	}
+}
+
 func TestGetAllocationCoverageDefaultsToActualCost(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"startDate":"2026-09-01","endDate":"2026-09-01","costBasis":"ActualCost","currencies":[]}`})
 

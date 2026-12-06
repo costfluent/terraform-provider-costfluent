@@ -393,7 +393,8 @@ func TestCommitmentDiscountPlacementsMatchTheContract(t *testing.T) {
 }
 
 func TestMeasuresMatchTheContract(t *testing.T) {
-	wantContractValues(t, "CostMeasure", []string{MeasureCost, MeasureUsage, MeasureCount})
+	wantContractValues(t, "CostMeasure", []string{MeasureCost, MeasureUsage, MeasureCount},
+		contractOmission{"normalizedUsage", "the API refuses it until a release that reads it is on prod"})
 }
 
 func TestGranularitiesMatchTheContract(t *testing.T) {

@@ -4,4 +4,4 @@ package costfluent
 
 // ContractSHA256 is the SHA-256 of the Public API document this client was built against,
 // costfluent/testdata/public.v1.json.
-const ContractSHA256 = "dbc58a6d273b2b6c806a8598849fedb7a5f1bc3788dac6c23f98d7ed19ef5150"
+const ContractSHA256 = "b7bcd63d0f3fbdc8d87113d56347c7b28fae12df2a9e271bdac9cd8eb5213a45"

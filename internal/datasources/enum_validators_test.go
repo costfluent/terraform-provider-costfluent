@@ -25,13 +25,28 @@ func TestEnumValidatorsMatchTheContract(t *testing.T) {
 		dataSource datasource.DataSource
 		attribute  string
 		schema     string
+		// omitted maps a declared value the provider refuses on purpose to why.
+		omitted map[string]string
 	}{
-		{dataSource: NewCostDataDataSource(), attribute: "measure", schema: "CostMeasure"},
+		{dataSource: NewCostDataDataSource(), attribute: "measure", schema: "CostMeasure",
+			omitted: map[string]string{"normalizedUsage": "the API refuses it until a release that reads it is on prod"}},
 		{dataSource: NewSavingsItemsDataSource(), attribute: "sort", schema: "SavingsQueueSort"},
 	} {
 		attribute := stringAttribute(t, tc.dataSource, tc.attribute)
 		declared := contractEnum(t, tc.schema)
+		for value, reason := range tc.omitted {
+			if !slices.Contains(declared, value) {
+				t.Errorf("the contract's %s no longer declares %q, which %s refuses because %s; remove the omission",
+					tc.schema, value, tc.attribute, reason)
+			}
+			if validateString(attribute, value) == "" {
+				t.Errorf("%s accepts %q, which it leaves out because %s; remove the omission", tc.attribute, value, reason)
+			}
+		}
 		for _, value := range declared {
+			if _, omitted := tc.omitted[value]; omitted {
+				continue
+			}
 			if diags := validateString(attribute, value); diags != "" {
 				t.Errorf("%s refuses %q, which the contract's %s declares: %s", tc.attribute, value, tc.schema, diags)
 			}

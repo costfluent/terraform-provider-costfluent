@@ -207,6 +207,38 @@ type AllocationCoveragePool struct {
 	RecordCount int64   `json:"recordCount"`
 	// Shares are each segment's share, in split order; the last took the residual.
 	Shares []AllocationCoverageShare `json:"shares"`
+	// Undistributed is why a metric pool's Cost minus DistributedCost reached no segment; nil for
+	// every other split method.
+	Undistributed *AllocationCoverageUndistributed `json:"undistributed,omitempty"`
+}
+
+// AllocationCoverageUndistributed is a metric pool's undistributed cost by reason, the three
+// summing to it exactly.
+type AllocationCoverageUndistributed struct {
+	// UnmappedLabels is usage whose labels no target takes.
+	UnmappedLabels Decimal `json:"unmappedLabels"`
+	// NoUsage is the rows whose group had no usage within reach, or that the split does not weigh.
+	NoUsage Decimal `json:"noUsage"`
+	// EmptyJoinValue is the rows with an empty value in a join field.
+	EmptyJoinValue Decimal `json:"emptyJoinValue"`
+	// GroupsWithoutUsage are the costliest groups with no usage within the window's reach, at most ten.
+	GroupsWithoutUsage []AllocationCoverageGroupWithoutUsage `json:"groupsWithoutUsage"`
+	// GroupsBeyondCap counts the groups beyond the 50 the split weighs that hold usage.
+	GroupsBeyondCap int `json:"groupsBeyondCap"`
+	// BeyondCapShare is their share of the metric's usage, 0 to 1.
+	BeyondCapShare float64 `json:"beyondCapShare"`
+}
+
+// AllocationCoverageGroupWithoutUsage is one group of a joined metric pool with no usage within the
+// window's reach.
+type AllocationCoverageGroupWithoutUsage struct {
+	// Values are its join values, in join key order.
+	Values []string `json:"values"`
+	// Cost is its pool cost in the window.
+	Cost Decimal `json:"cost"`
+	// BeyondCap tells whether its usage ranks beyond the 50 groups the split weighs; false when it
+	// ranks within them with no usage within reach, or holds none at all.
+	BeyondCap bool `json:"beyondCap"`
 }
 
 // AllocationCoverageShare is one segment's share of a pool.

@@ -16,3 +16,24 @@ resource "costfluent_cost_alert" "ec2_growth" {
   evaluation_frequency_minutes = 360
   is_paused                    = true
 }
+
+# Any service up 20 % over a rolling 7 days against the 7 days before, each service alone
+resource "costfluent_cost_alert" "any_service_up" {
+  name            = "Any service up 20 % week over week"
+  threshold_type  = "condition"
+  threshold_value = "20"
+  severity        = "critical"
+
+  condition = {
+    rolling_days = 7
+    compare      = "shiftDays"
+    shift_days   = 7
+    direction    = "rise"
+    by           = "percent"
+    measure      = "cost"
+  }
+
+  group_by = {
+    dimension = "ServiceName"
+  }
+}
