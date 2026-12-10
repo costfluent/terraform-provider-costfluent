@@ -8,8 +8,9 @@ resource "costfluent_budget" "monthly" {
 
   # Alert thresholds, as percentages of the current period's amount: the actual ones, held against
   # the spend so far, lowest first, then the forecast ones, which notify once a period when the
-  # forecast for the period's end reaches them. When several are crossed at once, only the highest
-  # notifies. Changing them updates the budget in place.
+  # forecast for the period's end reaches them. When several are crossed at once, each channel hears
+  # once, about the highest crossed threshold that names it. Changing them updates the budget in
+  # place.
   alerts = [
     { threshold_percent = 50 },
     { threshold_percent = 80 },
@@ -19,6 +20,21 @@ resource "costfluent_budget" "monthly" {
 
   # Notification channels every threshold delivers to, by ID.
   app_ids = ["app_AAAAAAAAAAAAAAAAAAAAAA"]
+}
+
+# Each threshold sends to its own channels: the team's Slack hears 50%, finance's email 100%.
+# A threshold that names none sends only the in-product notification. Conflicts with app_ids.
+resource "costfluent_budget" "routed" {
+  name       = "Routed Cloud Budget"
+  amount     = "10000"
+  currency   = "EUR"
+  start_date = "2026-01-01"
+
+  alerts = [
+    { threshold_percent = 50, app_ids = ["app_BBBBBBBBBBBBBBBBBBBBBB"] },
+    { threshold_percent = 80 },
+    { threshold_percent = 100, app_ids = ["app_CCCCCCCCCCCCCCCCCCCCCC"] },
+  ]
 }
 
 resource "costfluent_segment" "platform" {

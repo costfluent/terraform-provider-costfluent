@@ -112,6 +112,40 @@ func TestUpdateBudgetChannels(t *testing.T) {
 	}
 }
 
+// A threshold's own channels go on that alert: nil sends no appIds, so the API's rule applies, an
+// empty slice sends [] to remove them, and a list sends it.
+func TestBudgetAlertInputChannels(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"bdg_1"}`})
+	none := []string{}
+	email := []string{"app_1"}
+	alerts := []BudgetAlertInput{
+		{ThresholdPercent: 50},
+		{ThresholdPercent: 80, AppIDs: &none},
+		{ThresholdPercent: 100, AppIDs: &email},
+	}
+
+	if _, err := c.UpdateBudget(context.Background(), "bdg_1", &UpdateBudgetInput{Alerts: &alerts}); err != nil {
+		t.Fatal(err)
+	}
+
+	sent, _ := (*got)[0].Body["alerts"].([]any)
+	if len(sent) != 3 {
+		t.Fatalf("alerts = %v, want three", (*got)[0].Body["alerts"])
+	}
+	if _, present := sent[0].(map[string]any)["appIds"]; present {
+		t.Errorf("an alert without channels sent appIds = %v", sent[0])
+	}
+	if ids, ok := sent[1].(map[string]any)["appIds"].([]any); !ok || len(ids) != 0 {
+		t.Errorf("clearing a threshold's channels sent %v, want appIds []", sent[1])
+	}
+	if ids, ok := sent[2].(map[string]any)["appIds"].([]any); !ok || len(ids) != 1 || ids[0] != "app_1" {
+		t.Errorf("a threshold's channels sent %v, want appIds [app_1]", sent[2])
+	}
+	if _, present := (*got)[0].Body["appIds"]; present {
+		t.Errorf("per-threshold channels also sent the budget's appIds = %v", (*got)[0].Body["appIds"])
+	}
+}
+
 func TestCreateBudgetOnAReportSendsItsScopeCadenceAndPeriods(t *testing.T) {
 	c, got := testClient(t, stub{201, `{"id":"bdg_1","costReportId":"rpt_1","startDate":"2026-03-01",
 		"intervalCount":3,"intervalUnit":"month","state":"notStarted",

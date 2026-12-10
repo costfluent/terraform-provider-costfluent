@@ -26,11 +26,11 @@ var (
 	_ resource.ResourceWithConfigure   = &CostReportSubscriptionResource{}
 	_ resource.ResourceWithModifyPlan  = &CostReportSubscriptionResource{}
 	_ resource.ResourceWithImportState = &CostReportSubscriptionResource{}
+
+	_ resource.ResourceWithValidateConfig = &CostReportSubscriptionResource{}
 )
 
-// subscriptionScheduleTypes are the API's ScheduleType names. The API refuses weekdays and
-// onDemand until the release whose readers all schedule them, so the attribute's description
-// names only the three it takes today.
+// subscriptionScheduleTypes are the API's ScheduleType names.
 var subscriptionScheduleTypes = []string{"daily", "weekly", "monthly", "weekdays", "onDemand"}
 
 type CostReportSubscriptionResource struct {
@@ -48,6 +48,10 @@ type CostReportSubscriptionResourceModel struct {
 	AppIDs       types.List   `tfsdk:"app_ids"`
 	IsActive     types.Bool   `tfsdk:"is_active"`
 	CreatedAt    types.String `tfsdk:"created_at"`
+	DayOfWeek    types.String `tfsdk:"day_of_week"`
+	DayOfMonth   types.Int64  `tfsdk:"day_of_month"`
+	WeekOfMonth  types.String `tfsdk:"week_of_month"`
+	Blocks       types.List   `tfsdk:"blocks"`
 }
 
 func NewCostReportSubscriptionResource() resource.Resource {
@@ -60,98 +64,114 @@ func NewCostReportSubscriptionResource() resource.Resource {
 }
 
 func (r *CostReportSubscriptionResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	attributes := map[string]schema.Attribute{
+		"id": schema.StringAttribute{
+			Computed:    true,
+			Description: "Report notification ID.",
+			PlanModifiers: []planmodifier.String{
+				stringplanmodifier.UseStateForUnknown(),
+			},
+		},
+		"workspace_id": schema.StringAttribute{
+			Optional: true,
+			Computed: true,
+			Description: "Workspace ID. When omitted, the provider's default workspace at creation " +
+				"is recorded and kept, so a later change to the provider's default does not move it.",
+			PlanModifiers: []planmodifier.String{
+				stringplanmodifier.UseStateForUnknown(),
+				stringplanmodifier.RequiresReplace(),
+			},
+			Validators: []validator.String{
+				validators.TokenPrefix("wsp_"),
+			},
+		},
+		"cost_report_id": schema.StringAttribute{
+			Required:    true,
+			Description: "The saved cost report delivered. Changing it recreates the notification.",
+			PlanModifiers: []planmodifier.String{
+				stringplanmodifier.RequiresReplace(),
+			},
+			Validators: []validator.String{
+				validators.TokenPrefix("crp_"),
+			},
+		},
+		"name": schema.StringAttribute{
+			Required:    true,
+			Description: "Notification name.",
+			Validators: []validator.String{
+				stringvalidator.LengthBetween(1, 200),
+			},
+		},
+		"schedule_type": schema.StringAttribute{
+			Required:    true,
+			Description: "One of daily, weekdays, weekly, monthly or onDemand, which only a send now sends.",
+			Validators: []validator.String{
+				stringvalidator.OneOf(subscriptionScheduleTypes...),
+			},
+		},
+		"delivery_hour": schema.Int64Attribute{
+			Optional:    true,
+			Computed:    true,
+			Description: "The hour, 0 to 23 on the wall clock of time_zone, each delivery lands on. The API's 9 when omitted.",
+			Validators: []validator.Int64{
+				int64validator.Between(0, 23),
+			},
+			PlanModifiers: []planmodifier.Int64{
+				int64planmodifier.UseStateForUnknown(),
+			},
+		},
+		"time_zone": schema.StringAttribute{
+			Optional:    true,
+			Computed:    true,
+			Description: "The IANA time zone the schedule runs in, such as Europe/Berlin. The workspace's zone when omitted.",
+			PlanModifiers: []planmodifier.String{
+				stringplanmodifier.UseStateForUnknown(),
+			},
+		},
+		"app_ids": schema.ListAttribute{
+			Required:    true,
+			ElementType: types.StringType,
+			Description: "The email, Slack or Teams apps each delivery goes to, at least one, each listed once.",
+			Validators: []validator.List{
+				listvalidator.SizeAtLeast(1),
+				listvalidator.UniqueValues(),
+			},
+		},
+		"is_active": schema.BoolAttribute{
+			Optional:    true,
+			Computed:    true,
+			Default:     booldefault.StaticBool(true),
+			Description: "Whether the notification delivers; false pauses it without deleting it.",
+		},
+		"created_at": schema.StringAttribute{
+			Computed:    true,
+			Description: "Creation timestamp.",
+			PlanModifiers: []planmodifier.String{
+				stringplanmodifier.UseStateForUnknown(),
+			},
+		},
+		"blocks": subscriptionBlocksSchema(),
+	}
+	for name, attribute := range subscriptionDaysSchema() {
+		attributes[name] = attribute
+	}
 	resp.Schema = schema.Schema{
 		Description: "Manages a report notification: a saved cost report delivered on a schedule to email, Slack or " +
 			"Teams apps. " +
 			r.needs.sentence(),
-		Attributes: map[string]schema.Attribute{
-			"id": schema.StringAttribute{
-				Computed:    true,
-				Description: "Report notification ID.",
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-				},
-			},
-			"workspace_id": schema.StringAttribute{
-				Optional: true,
-				Computed: true,
-				Description: "Workspace ID. When omitted, the provider's default workspace at creation " +
-					"is recorded and kept, so a later change to the provider's default does not move it.",
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-					stringplanmodifier.RequiresReplace(),
-				},
-				Validators: []validator.String{
-					validators.TokenPrefix("wsp_"),
-				},
-			},
-			"cost_report_id": schema.StringAttribute{
-				Required:    true,
-				Description: "The saved cost report delivered. Changing it recreates the notification.",
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.RequiresReplace(),
-				},
-				Validators: []validator.String{
-					validators.TokenPrefix("crp_"),
-				},
-			},
-			"name": schema.StringAttribute{
-				Required:    true,
-				Description: "Notification name.",
-				Validators: []validator.String{
-					stringvalidator.LengthBetween(1, 200),
-				},
-			},
-			"schedule_type": schema.StringAttribute{
-				Required:    true,
-				Description: "One of daily, weekly or monthly.",
-				Validators: []validator.String{
-					stringvalidator.OneOf(subscriptionScheduleTypes...),
-				},
-			},
-			"delivery_hour": schema.Int64Attribute{
-				Optional:    true,
-				Computed:    true,
-				Description: "The hour, 0 to 23 on the wall clock of time_zone, each delivery lands on. The API's 9 when omitted.",
-				Validators: []validator.Int64{
-					int64validator.Between(0, 23),
-				},
-				PlanModifiers: []planmodifier.Int64{
-					int64planmodifier.UseStateForUnknown(),
-				},
-			},
-			"time_zone": schema.StringAttribute{
-				Optional:    true,
-				Computed:    true,
-				Description: "The IANA time zone the schedule runs in, such as Europe/Berlin. The workspace's zone when omitted.",
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-				},
-			},
-			"app_ids": schema.ListAttribute{
-				Required:    true,
-				ElementType: types.StringType,
-				Description: "The email, Slack or Teams apps each delivery goes to, at least one, each listed once.",
-				Validators: []validator.List{
-					listvalidator.SizeAtLeast(1),
-					listvalidator.UniqueValues(),
-				},
-			},
-			"is_active": schema.BoolAttribute{
-				Optional:    true,
-				Computed:    true,
-				Default:     booldefault.StaticBool(true),
-				Description: "Whether the notification delivers; false pauses it without deleting it.",
-			},
-			"created_at": schema.StringAttribute{
-				Computed:    true,
-				Description: "Creation timestamp.",
-				PlanModifiers: []planmodifier.String{
-					stringplanmodifier.UseStateForUnknown(),
-				},
-			},
-		},
+		Attributes: attributes,
 	}
+}
+
+// ValidateConfig refuses at plan the days and blocks the API refuses at apply.
+func (r *CostReportSubscriptionResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config CostReportSubscriptionResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	validateSubscriptionDays(config, &resp.Diagnostics)
+	validateSubscriptionBlocks(ctx, config.Blocks, &resp.Diagnostics)
 }
 
 func (r *CostReportSubscriptionResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -168,10 +188,21 @@ func (r *CostReportSubscriptionResource) Create(ctx context.Context, req resourc
 		Name:         plan.Name.ValueString(),
 		ScheduleType: plan.ScheduleType.ValueString(),
 		TimeZone:     plan.TimeZone.ValueString(),
+		DayOfWeek:    plan.DayOfWeek.ValueString(),
+		WeekOfMonth:  plan.WeekOfMonth.ValueString(),
 	}
 	if !plan.DeliveryHour.IsNull() && !plan.DeliveryHour.IsUnknown() {
 		hour := int(plan.DeliveryHour.ValueInt64())
 		input.DeliveryHour = &hour
+	}
+	if !plan.DayOfMonth.IsNull() && !plan.DayOfMonth.IsUnknown() {
+		day := int(plan.DayOfMonth.ValueInt64())
+		input.DayOfMonth = &day
+	}
+	if !plan.Blocks.IsNull() && !plan.Blocks.IsUnknown() {
+		blocks, diags := subscriptionBlocksInput(ctx, plan.Blocks)
+		resp.Diagnostics.Append(diags...)
+		input.Blocks = blocks
 	}
 	resp.Diagnostics.Append(plan.AppIDs.ElementsAs(ctx, &input.AppIDs, false)...)
 	if resp.Diagnostics.HasError() {
@@ -248,6 +279,17 @@ func (r *CostReportSubscriptionResource) Update(ctx context.Context, req resourc
 		var appIDs []string
 		resp.Diagnostics.Append(plan.AppIDs.ElementsAs(ctx, &appIDs, false)...)
 		input.AppIDs = &appIDs
+	}
+	applySubscriptionDaysChange(plan, state, input)
+	if !plan.Blocks.Equal(state.Blocks) && !plan.Blocks.IsUnknown() {
+		// A list taken out of the configuration goes back to the fixed body, which an empty list asks for.
+		blocks := []costfluent.CostReportSubscriptionBlock{}
+		if !plan.Blocks.IsNull() {
+			var diags diag.Diagnostics
+			blocks, diags = subscriptionBlocksInput(ctx, plan.Blocks)
+			resp.Diagnostics.Append(diags...)
+		}
+		input.Blocks = &blocks
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -328,7 +370,51 @@ func mapSubscriptionToModel(ctx context.Context, sub *costfluent.CostReportSubsc
 	model.TimeZone = sameTimeZone(model.TimeZone, sub.TimeZone)
 	model.IsActive = types.BoolValue(sub.IsActive)
 	model.CreatedAt = types.StringValue(sub.CreatedAt.Format(time.RFC3339))
+	model.DayOfWeek = keptDay(model.DayOfWeek, sub.DayOfWeek, subscriptionFilledWeekday(sub.ScheduleType))
+	model.DayOfMonth = keptDayOfMonth(model.DayOfMonth, sub.DayOfMonth)
+	model.WeekOfMonth = keptDay(model.WeekOfMonth, sub.WeekOfMonth, "")
 	appIDs, diags := types.ListValueFrom(ctx, types.StringType, sub.AppIDs)
 	model.AppIDs = appIDs
+	blocks, blockDiags := subscriptionBlocksList(ctx, model.Blocks, sub.Blocks)
+	diags.Append(blockDiags...)
+	model.Blocks = blocks
 	return diags
+}
+
+// subscriptionFilledWeekday is the weekday the provider sends for a weekly schedule whose
+// day_of_week is taken out of the configuration, which the API answers back.
+func subscriptionFilledWeekday(scheduleType string) string {
+	if scheduleType == "weekly" {
+		return "monday"
+	}
+	return ""
+}
+
+// applySubscriptionDaysChange sends the days the plan changes. The API keeps a day an update leaves
+// out, so a day taken out of the configuration is sent as the one the schedule falls back to:
+// Monday on a weekly schedule, the 1st on a monthly one, which also replaces a stored week.
+func applySubscriptionDaysChange(plan, state CostReportSubscriptionResourceModel, input *costfluent.UpdateCostReportSubscriptionInput) {
+	weekly, monthly := plan.ScheduleType.ValueString() == "weekly", plan.ScheduleType.ValueString() == "monthly"
+	if !plan.DayOfWeek.Equal(state.DayOfWeek) || !plan.WeekOfMonth.Equal(state.WeekOfMonth) {
+		switch {
+		case !plan.DayOfWeek.IsNull():
+			input.DayOfWeek = plan.DayOfWeek.ValueStringPointer()
+		case weekly:
+			monday := "monday"
+			input.DayOfWeek = &monday
+		}
+		if !plan.WeekOfMonth.IsNull() {
+			input.WeekOfMonth = plan.WeekOfMonth.ValueStringPointer()
+		}
+	}
+	switch {
+	case !plan.DayOfMonth.IsNull() && !plan.DayOfMonth.Equal(state.DayOfMonth):
+		day := int(plan.DayOfMonth.ValueInt64())
+		input.DayOfMonth = &day
+	case monthly && plan.DayOfMonth.IsNull() && plan.WeekOfMonth.IsNull() &&
+		(!state.DayOfMonth.IsNull() || !state.WeekOfMonth.IsNull()):
+		first := 1
+		input.DayOfMonth = &first
+		input.DayOfWeek = nil
+	}
 }

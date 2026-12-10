@@ -137,7 +137,8 @@ data "costfluent_cost_summary" "s" {
 `,
 			Check: resource.ComposeAggregateTestCheckFunc(
 				sentQuery(api, "/v1/costs/summary", url.Values{"workspaceId": {testWorkspace}}),
-				notSent(api, "/v1/costs/summary", "filter"),
+				notSent(api, "/v1/costs/summary", "filter", "includeEstimates"),
+				resource.TestCheckNoResourceAttr("data.costfluent_cost_summary.s", "total_estimated_cost"),
 			),
 		}},
 	})
@@ -174,5 +175,74 @@ data "costfluent_cost_summary" "s" {
 `,
 			ExpectError: regexp.MustCompile(`Failed to get cost summary(.|\n)*history floor`),
 		}},
+	})
+}
+
+// include_estimates asks for the window's unbilled-day estimates, which reach the state beside the
+// billed total.
+func TestCostSummaryDataSourceReadsTheUnbilledDayEstimates(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	api.Handle("GET /v1/costs/summary", func(fakeapi.Request) fakeapi.Response {
+		return fakeapi.JSON(map[string]any{
+			"totalCost": "95.00000000", "totalListCost": "95.00000000", "totalAmortizedCost": "95.00000000",
+			"totalEstimatedCost": "228.00000000", "currency": "EUR", "topServices": []any{}, "byProvider": []any{},
+		})
+	})
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: api.ProviderBlock() + fmt.Sprintf(`
+data "costfluent_cost_summary" "s" {
+  workspace_id      = %q
+  start_date        = "2026-11-01"
+  end_date          = "2026-11-30"
+  include_estimates = true
+}
+`, testWorkspace),
+			Check: resource.ComposeAggregateTestCheckFunc(
+				sentQuery(api, "/v1/costs/summary", url.Values{"workspaceId": {testWorkspace}, "includeEstimates": {"true"}}),
+				resource.TestCheckResourceAttr("data.costfluent_cost_summary.s", "total_cost", "95.00000000"),
+				resource.TestCheckResourceAttr("data.costfluent_cost_summary.s", "total_estimated_cost", "228.00000000"),
+			),
+		}},
+	})
+}
+
+// An amount is sent as the API names it; an unknown one is refused before any request.
+func TestCostSummaryDataSourceSendsTheAmount(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostSummary(api)
+
+	config := func(amount string) string {
+		return api.ProviderBlock() + fmt.Sprintf(`
+data "costfluent_cost_summary" "s" {
+  workspace_id = %q
+  start_date   = "2026-09-01"
+  end_date     = "2026-09-30"
+  amount       = %q
+}
+`, testWorkspace, amount)
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:      config("net"),
+				ExpectError: regexp.MustCompile(`Invalid Attribute Value Match`),
+			},
+			{
+				Config: config("contracted"),
+				Check: sentQuery(api, "/v1/costs/summary", url.Values{
+					"workspaceId": {testWorkspace},
+					"startDate":   {"2026-09-01"},
+					"endDate":     {"2026-09-30"},
+					"amount":      {"contracted"},
+				}),
+			},
+		},
 	})
 }

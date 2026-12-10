@@ -183,7 +183,8 @@ func TestBudgetUpgradeState_v021CarriesTheBudgetOver(t *testing.T) {
 	wantAlerts(t, attrs, "actual 80", "actual 100")
 }
 
-// wantAlerts fails unless the state's alerts are want, each written as "basis threshold".
+// wantAlerts fails unless the state's alerts are want, each written as "basis threshold", and none
+// names channels of its own: every prior version gave every threshold the budget's app_ids.
 func wantAlerts(t *testing.T, attrs map[string]tftypes.Value, want ...string) {
 	t.Helper()
 	var alerts []tftypes.Value
@@ -199,6 +200,9 @@ func wantAlerts(t *testing.T, attrs map[string]tftypes.Value, want ...string) {
 		basis, threshold := stringAttr(t, fields, "basis"), new(big.Float)
 		if err := fields["threshold_percent"].As(&threshold); err != nil || basis == nil {
 			t.Fatalf("alert = %v (%v), want a basis and a threshold", fields, err)
+		}
+		if appIDs, ok := fields["app_ids"]; !ok || !appIDs.IsNull() {
+			t.Fatalf("alert app_ids = %v, want null", fields["app_ids"])
 		}
 		got = append(got, *basis+" "+threshold.String())
 	}
@@ -481,6 +485,7 @@ func TestBudgetUpgradeState_FromVersion2CarriesOn(t *testing.T) {
 	}
 	wantNull(t, attrs, "split")
 	wantNull(t, attrs, "lines")
+	wantAlerts(t, attrs, "actual 80")
 
 	prior, planned, _ := planUpgradedBudget(t, server, upgraded, map[string]any{
 		"workspace_id": "wsp_1", "name": "Cloud", "amount": "1000", "currency": "EUR",

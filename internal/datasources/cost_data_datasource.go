@@ -25,18 +25,21 @@ type CostDataDataSource struct {
 }
 
 type CostDataDataSourceModel struct {
-	WorkspaceID  types.String `tfsdk:"workspace_id"`
-	StartDate    types.String `tfsdk:"start_date"`
-	EndDate      types.String `tfsdk:"end_date"`
-	Granularity  types.String `tfsdk:"granularity"`
-	GroupBy      types.List   `tfsdk:"group_by"`
-	Filter       types.String `tfsdk:"filter"`
-	Measure      types.String `tfsdk:"measure"`
-	Limit        types.Int64  `tfsdk:"limit"`
-	Data         types.List   `tfsdk:"data"`
-	TotalCost    types.String `tfsdk:"total_cost"`
-	TotalRecords types.Int64  `tfsdk:"total_records"`
-	Currency     types.String `tfsdk:"currency"`
+	WorkspaceID        types.String `tfsdk:"workspace_id"`
+	StartDate          types.String `tfsdk:"start_date"`
+	EndDate            types.String `tfsdk:"end_date"`
+	Granularity        types.String `tfsdk:"granularity"`
+	GroupBy            types.List   `tfsdk:"group_by"`
+	Filter             types.String `tfsdk:"filter"`
+	Measure            types.String `tfsdk:"measure"`
+	Amount             types.String `tfsdk:"amount"`
+	Limit              types.Int64  `tfsdk:"limit"`
+	IncludeEstimates   types.Bool   `tfsdk:"include_estimates"`
+	Data               types.List   `tfsdk:"data"`
+	TotalCost          types.String `tfsdk:"total_cost"`
+	TotalEstimatedCost types.String `tfsdk:"total_estimated_cost"`
+	TotalRecords       types.Int64  `tfsdk:"total_records"`
+	Currency           types.String `tfsdk:"currency"`
 	// ConnectionsWithoutHours names, for an hourly read, the connections whose cost no hour holds.
 	ConnectionsWithoutHours types.List `tfsdk:"connections_without_hours"`
 }
@@ -48,6 +51,7 @@ type CostDataRowModel struct {
 	Cost          types.String  `tfsdk:"cost"`
 	ListCost      types.String  `tfsdk:"list_cost"`
 	AmortizedCost types.String  `tfsdk:"amortized_cost"`
+	EstimatedCost types.String  `tfsdk:"estimated_cost"`
 	Currency      types.String  `tfsdk:"currency"`
 	Quantity      types.Float64 `tfsdk:"quantity"`
 	Unit          types.String  `tfsdk:"unit"`
@@ -60,6 +64,7 @@ var costDataRowAttrTypes = map[string]attr.Type{
 	"cost":           types.StringType,
 	"list_cost":      types.StringType,
 	"amortized_cost": types.StringType,
+	"estimated_cost": types.StringType,
 	"currency":       types.StringType,
 	"quantity":       types.Float64Type,
 	"unit":           types.StringType,
@@ -108,6 +113,14 @@ func (d *CostDataDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 				Optional:    true,
 				Description: "Cost filter expression.",
 			},
+			"amount": schema.StringAttribute{
+				Optional: true,
+				Description: "Which cost the read sums: `billed`, `effective`, `list` or `contracted`. List and contracted " +
+					"count only the rows whose source states them and leave the rest out of every figure. Defaults to `effective`.",
+				Validators: []validator.String{
+					stringvalidator.OneOf(costfluent.Amounts()...),
+				},
+			},
 			"measure": schema.StringAttribute{
 				Optional: true,
 				Description: "What each row's `quantity` holds beside its cost: `usage`, the consumed quantity, one row per " +
@@ -115,6 +128,12 @@ func (d *CostDataDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 				Validators: []validator.String{
 					stringvalidator.OneOf(costfluent.MeasureCost, costfluent.MeasureUsage, costfluent.MeasureCount),
 				},
+			},
+			"include_estimates": schema.BoolAttribute{
+				Optional: true,
+				Description: "Adds the unbilled-day estimates of each source billed by the month: its last billed month's cost " +
+					"per day, carried onto each later day up to yesterday until the next bill replaces them. They are read " +
+					"apart, in each row's `estimated_cost` and `total_estimated_cost`, and every other figure stays billed. Defaults to false, which leaves them null.",
 			},
 			"limit": schema.Int64Attribute{
 				Optional:    true,
@@ -153,6 +172,11 @@ func (d *CostDataDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 							Computed:    true,
 							Description: "Amortized cost.",
 						},
+						"estimated_cost": schema.StringAttribute{
+							Computed: true,
+							Description: "With `include_estimates`, the row's unbilled-day estimate, outside `cost` and every total; " +
+								"a row of estimates alone reads `cost` 0, and a row with nothing estimated reads 0 here. Null otherwise.",
+						},
 						"currency": schema.StringAttribute{
 							Computed:    true,
 							Description: "Currency of the row.",
@@ -171,6 +195,10 @@ func (d *CostDataDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 			"total_cost": schema.StringAttribute{
 				Computed:    true,
 				Description: "Total cost of the rows in `currency`; rows of spend no exchange rate converts keep their billing currency and are not in it.",
+			},
+			"total_estimated_cost": schema.StringAttribute{
+				Computed:    true,
+				Description: "With `include_estimates`, every row's `estimated_cost` summed, outside `total_cost`. Null otherwise, and when `total_cost` is.",
 			},
 			"connections_without_hours": schema.ListAttribute{
 				Computed:    true,
@@ -226,10 +254,12 @@ func (d *CostDataDataSource) Read(ctx context.Context, req datasource.ReadReques
 
 	result, err := d.client.QueryCostData(ctx, &costfluent.CostDataQuery{
 		CostFilterOptions: costfluent.CostFilterOptions{
-			StartDate:   config.StartDate.ValueString(),
-			EndDate:     config.EndDate.ValueString(),
-			WorkspaceID: config.WorkspaceID.ValueString(),
-			Filter:      config.Filter.ValueString(),
+			StartDate:        config.StartDate.ValueString(),
+			EndDate:          config.EndDate.ValueString(),
+			WorkspaceID:      config.WorkspaceID.ValueString(),
+			Filter:           config.Filter.ValueString(),
+			Amount:           config.Amount.ValueString(),
+			IncludeEstimates: config.IncludeEstimates.ValueBoolPointer(),
 		},
 		Granularity: config.Granularity.ValueString(),
 		GroupBy:     groupBy,
@@ -253,6 +283,7 @@ func (d *CostDataDataSource) Read(ctx context.Context, req datasource.ReadReques
 			Cost:          decimalValue(row.Cost),
 			ListCost:      decimalValue(row.ListCost),
 			AmortizedCost: decimalValue(row.AmortizedCost),
+			EstimatedCost: optionalDecimal(row.EstimatedCost),
 			Currency:      types.StringValue(row.Currency),
 			Quantity:      types.Float64PointerValue(row.Quantity),
 			Unit:          types.StringPointerValue(row.Unit),
@@ -262,6 +293,7 @@ func (d *CostDataDataSource) Read(ctx context.Context, req datasource.ReadReques
 	resp.Diagnostics.Append(diags...)
 	config.Data = data
 	config.TotalCost = decimalValue(result.Meta.TotalCost)
+	config.TotalEstimatedCost = optionalDecimal(result.Meta.TotalEstimatedCost)
 	config.TotalRecords = types.Int64Value(int64(result.Meta.TotalRecords))
 	config.Currency = types.StringValue(result.Meta.Currency)
 	withoutHours, diags := types.ListValueFrom(ctx, types.StringType, append([]string{}, result.Meta.ConnectionsWithoutHours...))

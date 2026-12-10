@@ -46,6 +46,7 @@ resource "costfluent_cost_report" "monthly_by_service" {
     include_tax            = true
     show_forecast          = false
     compare_to_last_period = true
+    include_estimates      = true
   }
 }
 
@@ -144,7 +145,7 @@ resource "costfluent_cost_report" "checkout_team" {
 - `filter` (String) The cost filter as its JSON document or as CQL text, such as `costs.provider = 'aws' OR costs.region LIKE 'eu-%'`. The configured text is kept while it means the filter the API stores. Omit for a report with no filter.
 - `folder_id` (String) Folder token the report is filed under. Removing it takes the report out of its folder.
 - `group_by` (Attributes List) Up to 3 slots the report breaks its window down by, outermost first, no slot twice. Omitted, the report groups by ServiceName. Set to `[]` for a single total. (see [below for nested schema](#nestedatt--group_by))
-- `settings` (Attributes) What the report counts and what it charts beside it. `amortize`, `include_credits`, `include_refunds` and `include_tax` decide which money the report counts; `measure` chooses whether it charts that cost, a usage or a count; `show_forecast`, `compare_to_last_period` and `comparison_mode` draw a forecast and a comparison beside it, and the `unit_cost_*` settings a unit cost, none of which changes the money counted. A setting left out takes the workspace's report default on create and keeps the report's own on update, and a comparison window set in the app is kept. (see [below for nested schema](#nestedatt--settings))
+- `settings` (Attributes) What the report counts and what it charts beside it. `amount` (or `amortize`), `include_credits`, `include_refunds` and `include_tax` decide which money the report counts; `measure` chooses whether it charts that cost, a usage or a count; `show_forecast`, `compare_to_last_period` and `comparison_mode` draw a forecast and a comparison beside it, and the `unit_cost_*` settings a unit cost, none of which changes the money counted. A setting left out takes the workspace's report default on create and keeps the report's own on update, and a comparison window set in the app is kept. (see [below for nested schema](#nestedatt--settings))
 - `start_date` (String) Inclusive first day, for a `custom` window. Removed from the configuration, it is cleared while `date_interval` is a relative window and kept while it is `custom`, which needs both dates. A report moved to a relative window in the console keeps its stored dates, so importing it with a configuration that sets none plans clearing them.
 
 ### Read-Only
@@ -162,7 +163,7 @@ Required:
 
 Optional:
 
-- `key` (String) What the dimension needs to name a group, and only Tag and VirtualTag take one: the tag key, at most 128 characters, for Tag; the `id` of a `costfluent_virtual_tag`, not its `key`, for VirtualTag.
+- `key` (String) What the dimension needs to name a group, and only Tag and VirtualTag take one: the tag key, at most 142 characters, for Tag; the `id` of a `costfluent_virtual_tag`, not its `key`, for VirtualTag.
 
 
 <a id="nestedatt--settings"></a>
@@ -170,10 +171,12 @@ Optional:
 
 Optional:
 
-- `amortize` (Boolean) Show amortized rather than actual cost. The two are different measurements and are never mixed in one total.
+- `amortize` (Boolean) Show amortized rather than actual cost. The two are different measurements and are never mixed in one total. Read back as true exactly when `amount` is `effective`; set `amount` instead to choose list or contracted cost.
+- `amount` (String) Which cost the report sums: `billed`, `effective`, `list` or `contracted`. List and contracted count only the rows whose source states them, and the report's data names the providers left out. Set it or `amortize`, not both; left out, `amortize` decides, and with neither the report takes the workspace's default on create and keeps its own on update.
 - `compare_to_last_period` (Boolean)
 - `comparison_mode` (String) What `compare_to_last_period` compares the report with: `previousPeriod`, the period before the report's window, or `samePeriodLastYear`, the same days a year earlier (by day a calendar year back, 29 February to the 28th; by week 52 weeks back, so weekdays pair; by month and quarter twelve months back). A comparison window set in the app wins over it on the report's own range; the mode decides under every dashboard range. Left out, a new report compares with `previousPeriod` and an update keeps the report's own.
 - `include_credits` (Boolean)
+- `include_estimates` (Boolean) Whether the report shows the unbilled-day estimates of each source billed by the month beside its billed cost in the app, its shared links and dashboard widgets: the source's last billed month's cost per day, carried onto each later day until the next bill. The report's data read through the API stays billed cost whatever it says. Left out, a new report takes the workspace's default, on unless turned off, and an update keeps the report's own.
 - `include_refunds` (Boolean)
 - `include_tax` (Boolean)
 - `measure` (String) What the report charts: `cost`, `usage` (the consumed quantity, each unit apart) or `count` (distinct resources). A count has no `Cumulative` date bin. Defaults to `cost`.

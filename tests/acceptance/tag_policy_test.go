@@ -100,7 +100,7 @@ func TestAccTagPolicy_lifecycle(t *testing.T) {
 // one refuses an apply the provider's plan let through.
 func TestAccTagPolicy_atTheLimits(t *testing.T) {
 	rName := acctest.RandomWithPrefix("tf-acc-test")
-	keys := testAccDistinctValues("key", 20, 128)
+	keys := testAccDistinctValues("key", 20, 142)
 	accounts := testAccDistinctValues("acct", 50, 256)
 
 	resource.ParallelTest(t, resource.TestCase{

@@ -286,7 +286,8 @@ func TestGetCostReportDataReadsTheReportsNumbers(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"summary":{"totalCost":"12.50000000","currency":"USD","measure":"cost","comparedThrough":"2026-10-10","comparedCost":"11.00000000","previousComparedThrough":"2026-09-10"},
 		"series":[{"date":"2026-10-01","groups":[{"keys":["AmazonEC2"],"cost":"12.50000000","currency":"USD"}]}],
 		"breakdown":[{"keys":["AmazonEC2"],"cost":"12.50000000","percent":100}],
-		"startDate":"2026-10-01","endDate":"2026-10-31","dataThrough":"2026-10-12","settledThrough":"2026-10-11","includesSampleData":true}`})
+		"startDate":"2026-10-01","endDate":"2026-10-31","dataThrough":"2026-10-12","settledThrough":"2026-10-11","includesSampleData":true,
+		"billedThrough":[{"providerId":"prv_h","providerName":"Hetzner","providerKey":"custom","billedThrough":"2026-09-30"}]}`})
 
 	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
 	if err != nil {
@@ -297,6 +298,8 @@ func TestGetCostReportDataReadsTheReportsNumbers(t *testing.T) {
 	if data.Summary.TotalCost == nil || *data.Summary.TotalCost != "12.50000000" || len(data.Series) != 1 ||
 		len(data.Series[0].Groups) != 1 || data.Breakdown[0].Percent != 100 || data.DataThrough == nil || !data.IncludesSampleData ||
 		data.SettledThrough == nil || *data.SettledThrough != "2026-10-11" ||
+		len(data.BilledThrough) != 1 || data.BilledThrough[0].ProviderID != "prv_h" ||
+		data.BilledThrough[0].BilledThrough == nil || *data.BilledThrough[0].BilledThrough != "2026-09-30" ||
 		data.Summary.ComparedThrough == nil || *data.Summary.ComparedThrough != "2026-10-10" ||
 		data.Summary.ComparedCost == nil || *data.Summary.ComparedCost != "11.00000000" ||
 		data.Summary.PreviousComparedThrough == nil || *data.Summary.PreviousComparedThrough != "2026-09-10" {
@@ -373,6 +376,77 @@ func TestGetCostReportDataReadsEachGroupsComparison(t *testing.T) {
 	}
 	if s3.PreviousCost != nil || s3.ComparedCost != nil || s3.ChangePercent != nil {
 		t.Fatalf("a row without a comparison decoded figures: %+v", s3)
+	}
+}
+
+func TestGetCostReportDataReadsTheUnbilledDayEstimatesBesideTheBilledCost(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"summary":{"totalCost":"5.00000000","totalEstimatedCost":"12.00000000"},
+		"series":[{"date":"2026-11-01","groups":[{"keys":["Compute"],"cost":"5.00000000","estimatedCost":"0.00000000"},
+		{"keys":["Cloud Servers"],"cost":"0.00000000","estimatedCost":"12.00000000"}]}],
+		"breakdown":[{"keys":["Cloud Servers"],"cost":"0.00000000","estimatedCost":"12.00000000","percent":0},
+		{"keys":["Compute"],"cost":"5.00000000","estimatedCost":"0.00000000","percent":100}]}`})
+
+	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !data.Summary.TotalCost.Equal("5") || data.Summary.TotalEstimatedCost == nil || !data.Summary.TotalEstimatedCost.Equal("12") {
+		t.Fatalf("summary decoded %+v", data.Summary)
+	}
+	billed, estimated := data.Series[0].Groups[0], data.Series[0].Groups[1]
+	if billed.EstimatedCost == nil || !billed.EstimatedCost.Equal("0") || !billed.Cost.Equal("5") {
+		t.Fatalf("a billed group decoded %+v", billed)
+	}
+	if estimated.EstimatedCost == nil || !estimated.EstimatedCost.Equal("12") || !estimated.Cost.Equal("0") {
+		t.Fatalf("a group of estimates alone decoded %+v", estimated)
+	}
+	if row := data.Breakdown[0]; row.EstimatedCost == nil || !row.EstimatedCost.Equal("12") || !row.Cost.Equal("0") {
+		t.Fatalf("a breakdown row of estimates alone decoded %+v", row)
+	}
+}
+
+// includeEstimates is sent only when set, so a read without it is the billed read the API answers
+// by default.
+func TestGetCostReportDataSendsIncludeEstimatesOnlyWhenSet(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		opts *CostReportDataOptions
+		want string
+	}{
+		{"nil options", nil, ""},
+		{"unset", &CostReportDataOptions{}, ""},
+		{"true", &CostReportDataOptions{IncludeEstimates: ptr(true)}, "true"},
+		{"false", &CostReportDataOptions{IncludeEstimates: ptr(false)}, "false"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, got := testClient(t, stub{200, `{"summary":{},"series":[],"breakdown":[]}`})
+
+			if _, err := c.GetCostReportDataWithOptions(context.Background(), "ws_1", "rpt_1", tc.opts); err != nil {
+				t.Fatal(err)
+			}
+			wantQuery(t, (*got)[0], "workspaceId", "ws_1")
+			if tc.want == "" {
+				if v, sent := (*got)[0].Query["includeEstimates"]; sent {
+					t.Fatalf("sent includeEstimates %v, want none", v)
+				}
+				return
+			}
+			wantQuery(t, (*got)[0], "includeEstimates", tc.want)
+		})
+	}
+}
+
+func TestGetCostReportDataWithoutEstimatesDecodesNone(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"summary":{"totalCost":"5.00000000"},
+		"series":[{"date":"2026-11-01","groups":[{"keys":["Compute"],"cost":"5.00000000"}]}],
+		"breakdown":[{"keys":["Compute"],"cost":"5.00000000","percent":100}]}`})
+
+	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.Summary.TotalEstimatedCost != nil || data.Series[0].Groups[0].EstimatedCost != nil || data.Breakdown[0].EstimatedCost != nil {
+		t.Fatalf("a report without estimates decoded one: %+v", data)
 	}
 }
 
@@ -622,6 +696,44 @@ func TestCostReportSettingsSendOnlyTheFlagsSet(t *testing.T) {
 	}
 }
 
+// Estimates are on unless a report turns them off, so false is sent as false and read back; a nil
+// flag is left out by TestCostReportSettingsSendOnlyTheFlagsSet.
+func TestCostReportEstimatesAreSentAndRead(t *testing.T) {
+	c, got := testClient(t,
+		stub{201, `{"id":"rpt_1","title":"Billed only"}`},
+		stub{200, `{"id":"rpt_1","title":"Billed only","settings":{"includeTax":true,"includeEstimates":false}}`},
+		stub{200, `{"id":"rpt_1","title":"Billed only","settings":{"includeTax":true,"includeEstimates":true}}`})
+
+	off := false
+	report, err := c.CreateCostReport(context.Background(), &CreateCostReportInput{
+		Title: "Billed only", Settings: &CostReportSettingsInput{IncludeEstimates: &off},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, _ := (*got)[0].Body["settings"].(map[string]any)
+	if len(created) != 1 || created["includeEstimates"] != false {
+		t.Fatalf("create settings = %v, want only includeEstimates false", created)
+	}
+	if report.Settings.IncludeEstimates {
+		t.Fatalf("read settings = %+v, want estimates off", report.Settings)
+	}
+
+	on := true
+	report, err = c.UpdateCostReport(context.Background(), "ws_1", "rpt_1", &UpdateCostReportInput{
+		Settings: &CostReportSettingsInput{IncludeEstimates: &on},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated, _ := (*got)[2].Body["settings"].(map[string]any); len(updated) != 1 || updated["includeEstimates"] != true {
+		t.Fatalf("update settings = %v, want only includeEstimates true", updated)
+	}
+	if !report.Settings.IncludeEstimates {
+		t.Fatalf("read settings = %+v, want estimates on", report.Settings)
+	}
+}
+
 // The comparison window is read from a report and taken as sent on an update, so a caller sends
 // back the window it read; settings without one send no date.
 func TestCostReportComparisonWindowIsReadAndSentBack(t *testing.T) {
@@ -792,6 +904,28 @@ func TestPreviewCostReportSendsTheDefinitionAndReadsTheData(t *testing.T) {
 	if data.Summary.TotalCost == nil || *data.Summary.TotalCost != "12.50000000" || len(data.Series) != 1 ||
 		data.Breakdown[0].Percent != 100 || data.DataThrough == nil || *data.DataThrough != "2026-10-12" {
 		t.Fatalf("decoded %+v", data)
+	}
+}
+
+// IncludeEstimates goes in the query, never the definition, and only when set.
+func TestPreviewCostReportSendsIncludeEstimatesInTheQueryOnlyWhenSet(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"summary":{},"series":[],"breakdown":[]}`},
+		stub{200, `{"summary":{},"series":[],"breakdown":[]}`})
+
+	if _, err := c.PreviewCostReport(context.Background(), &PreviewCostReportInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PreviewCostReport(context.Background(), &PreviewCostReportInput{IncludeEstimates: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if v, sent := (*got)[0].Query["includeEstimates"]; sent {
+		t.Fatalf("sent includeEstimates %v, want none", v)
+	}
+	wantQuery(t, (*got)[1], "includeEstimates", "true")
+	for i, g := range *got {
+		if v, sent := g.Body["includeEstimates"]; sent {
+			t.Errorf("request %d sent includeEstimates %v in the body, want the query alone", i, v)
+		}
 	}
 }
 
@@ -978,5 +1112,52 @@ func TestGetCostReportMonthSnapshotOfAnUnrecordedMonthIsNotFound(t *testing.T) {
 	_, err := c.GetCostReportMonthSnapshot(context.Background(), "ws_1", "rpt_1", "2026-10")
 	if !IsNotFound(err) {
 		t.Fatalf("err = %v, want a not-found error", err)
+	}
+}
+
+// A report's amount is sent beside any amortize the caller sets, the API taking the amount, and read
+// back with the amortize the API derives from it.
+func TestCostReportAmountIsSentAndRead(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"id":"rpt_1","title":"Contracted"}`},
+		stub{200, `{"id":"rpt_1","title":"Contracted","dateInterval":"thisMonth","chartType":"bar","dateBin":"day",
+			"groupBy":[],"settings":{"amortize":false,"amount":"contracted"}}`},
+	)
+
+	amortize := true
+	report, err := c.CreateCostReport(context.Background(), &CreateCostReportInput{
+		WorkspaceID: "ws_1", Title: "Contracted",
+		Settings: &CostReportSettingsInput{Amount: AmountContracted, Amortize: &amortize},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	settings, ok := (*got)[0].Body["settings"].(map[string]any)
+	if !ok || settings["amount"] != "contracted" || settings["amortize"] != true {
+		t.Fatalf("settings sent = %v", (*got)[0].Body["settings"])
+	}
+	if report.Settings.Amount != AmountContracted || report.Settings.Amortize {
+		t.Fatalf("decoded %+v", report.Settings)
+	}
+}
+
+func TestAmountsMatchTheContract(t *testing.T) {
+	wantContractValues(t, "CostAmount", Amounts())
+}
+
+// A report's data names the providers its list or contracted amount leaves out, a mixed-currency
+// read's by name alone.
+func TestGetCostReportDataReadsWhatItsAmountLeavesOut(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"summary":{"totalCost":"11.00000000","currency":"EUR"},"series":[],"breakdown":[],
+		"amountUnstated":[{"provider":"aws","cost":"5.00000000"},{"provider":"azure","cost":null}]}`})
+
+	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.AmountUnstated) != 2 || data.AmountUnstated[0].Provider != "aws" ||
+		data.AmountUnstated[0].Cost == nil || !data.AmountUnstated[0].Cost.Equal("5") || data.AmountUnstated[1].Cost != nil {
+		t.Fatalf("amountUnstated = %+v", data.AmountUnstated)
 	}
 }

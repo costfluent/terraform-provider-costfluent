@@ -31,6 +31,7 @@ resource "costfluent_cost_report" "monthly_by_service" {
     include_tax            = true
     show_forecast          = false
     compare_to_last_period = true
+    include_estimates      = true
   }
 }
 

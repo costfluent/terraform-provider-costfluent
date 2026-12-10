@@ -30,8 +30,7 @@ func TestEnumValidatorsMatchTheContract(t *testing.T) {
 	}{
 		{resource: NewCostAlertResource(), path: []string{"threshold_type"}, schema: "AlertThresholdType",
 			omitted: map[string]string{
-				"unitCostAbove": "the API refuses it until a release that reads it is on prod, and it needs the unit cost attributes",
-				"anomaly":       "the API refuses it until a release that reads it is on prod, and it needs group_by",
+				"anomaly": "the API refuses it until a release that reads it is on prod, and it needs group_by",
 			}},
 		{resource: NewCostAlertResource(), path: []string{"condition", "compare"}, schema: "CostAlertCompare"},
 		{resource: NewCostAlertResource(), path: []string{"condition", "direction"}, schema: "CostAlertDirection"},

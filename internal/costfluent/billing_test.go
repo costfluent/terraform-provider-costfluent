@@ -50,6 +50,27 @@ func TestGetEntitlementDecodesAQuotedRungWithoutAPrice(t *testing.T) {
 	}
 }
 
+// Each rung lists every price it is sold at, so a caller compares a year with twelve months from the
+// ladder alone; a quoted rung lists none.
+func TestGetEntitlementDecodesTheLadderPrices(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"planCode":"Pro","ladder":[
+		{"code":"Pro","name":"Pro","priceAmount":"29","currency":"EUR","historyDays":183,"features":[],
+		 "prices":[{"interval":"month","currency":"EUR","amount":"29"},{"interval":"year","currency":"EUR","amount":"290"}]},
+		{"code":"Custom","name":"Custom","currency":"EUR","historyDays":1095,"features":[],"prices":[]}]}`})
+
+	entitlement, err := c.GetEntitlement(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PlanPrice{{"month", "EUR", "29"}, {"year", "EUR", "290"}}
+	if got := entitlement.Ladder[0].Prices; len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("Pro prices = %+v, want %+v", got, want)
+	}
+	if got := entitlement.Ladder[1].Prices; len(got) != 0 {
+		t.Errorf("Custom prices = %+v, want none", got)
+	}
+}
+
 // The API withholds the organization's tracked spend from a token that does not read costs in every
 // workspace by sending null, which must decode as unset rather than as an amount of zero.
 func TestGetUsageDecodesAWithheldSpendAsUnset(t *testing.T) {

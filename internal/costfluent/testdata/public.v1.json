@@ -15621,6 +15621,158 @@
         ]
       }
     },
+    "/v1/cost-report-subscriptions/bulk": {
+      "post": {
+        "tags": [
+          "Report Notifications"
+        ],
+        "summary": "Bulk update report notifications",
+        "description": "Makes one change to up to 100 report notifications of a workspace, all or none: pause, resume or delete.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace.",
+        "operationId": "BulkUpdateCostReportSubscriptions",
+        "requestBody": {
+          "x-name": "BulkUpdateCostReportSubscriptionsRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkUpdateCostReportSubscriptionsRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportSubscriptionsBulkUpdatedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageCostReportSubscriptions"
+        ]
+      }
+    },
     "/v1/cost-report-subscriptions": {
       "post": {
         "tags": [
@@ -16585,6 +16737,1005 @@
           },
           "412": {
             "description": "The If-Match header names a version the resource no longer has; read it again and retry",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageCostReportSubscriptions"
+        ]
+      }
+    },
+    "/v1/cost-report-subscriptions/{subscriptionId}/duplicate": {
+      "post": {
+        "tags": [
+          "Report Notifications"
+        ],
+        "summary": "Duplicate report notification",
+        "description": "Copies a report notification with its report, schedule, channels and blocks, named \u0022Copy of\u0022 and its name. The copy is paused and has never been sent, so it can be tried with a send now before it is activated.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace.",
+        "operationId": "DuplicateCostReportSubscription",
+        "parameters": [
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostReportSubscriptionPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "A unique value, at most 255 printable ASCII characters, such as a UUID, that makes retrying this create safe. A retry with the same key and the same request within 24 hours answers the first response again, marked Idempotent-Replayed: true, and creates nothing; the same key with another request answers 422 idempotency_key_reused. A key is kept only for a create that succeeded. Without it, every request creates.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportSubscriptionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was already used with another request to this operation; send this one under a new key",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with this Idempotency-Key is still running; retry it shortly",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageCostReportSubscriptions"
+        ]
+      }
+    },
+    "/v1/cost-report-subscriptions/{subscriptionId}/runs/{runId}": {
+      "get": {
+        "tags": [
+          "Report Notifications"
+        ],
+        "summary": "Get report notification run",
+        "description": "What one run of the last 30 days sent, as the rows the channel kind \u0060appKey\u0060 shows, with the figures the run carried, never today\u0027s. \u0060figures\u0060 holds what a summary row states. When the run sent the report\u0027s link alone, \u0060linkOnly\u0060 is true and \u0060rows\u0060 is empty. A run no longer kept is not found.\n\nNeeds a token with \u0060viewCostReportSubscriptions\u0060 and \u0060viewCosts\u0060 on the workspace.",
+        "operationId": "GetCostReportSubscriptionRun",
+        "parameters": [
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostReportSubscriptionPublicId"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "appKey",
+            "in": "query",
+            "schema": {
+              "nullable": true,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/AppKey"
+                }
+              ]
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "nullable": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportSubscriptionPreviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "viewCostReportSubscriptions",
+          "viewCosts"
+        ]
+      }
+    },
+    "/v1/cost-report-subscriptions/{subscriptionId}/runs": {
+      "get": {
+        "tags": [
+          "Report Notifications"
+        ],
+        "summary": "List report notification runs",
+        "description": "The notification\u0027s runs of the last 30 days, newest first, at most 100 in all: each scheduled or requested send, with what happened at every channel it went to.\n\nNeeds a token with \u0060viewCostReportSubscriptions\u0060 on the workspace.",
+        "operationId": "ListCostReportSubscriptionRuns",
+        "parameters": [
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostReportSubscriptionPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The page to return, counted from 1. A page below 1 reads page 1; one past the last returns no items.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Items per page, from 1 to 100. A larger value is clamped to 100, a smaller one to 1.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponseOfCostReportSubscriptionRunResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "viewCostReportSubscriptions"
+        ]
+      }
+    },
+    "/v1/cost-report-subscriptions/preview": {
+      "post": {
+        "tags": [
+          "Report Notifications"
+        ],
+        "summary": "Preview report notification",
+        "description": "Reads the digest a report notification with these options would send now, its first send, and returns it as the rows the channel kind \u0060appKey\u0060 shows, in order: each block\u0027s title and text, or for a notification without blocks the summary, the report\u0027s largest groups and the alerts that fired. \u0060figures\u0060 holds what a summary row states. Slack rows are cut to the 3,000 characters a section takes. An email is written in \u0060language\u0060, Slack and Teams in English. When the report does not read, \u0060linkOnly\u0060 is true, as the delivery would carry the report\u0027s link alone. Nothing is saved or sent.\n\nNeeds a token with \u0060viewCostReportSubscriptions\u0060 and \u0060viewCosts\u0060 and \u0060viewCostReports\u0060 on the workspace.",
+        "operationId": "PreviewCostReportSubscription",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "PreviewCostReportSubscriptionRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewCostReportSubscriptionRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "422": {
+            "description": "The read needs more time or memory than one request may use; narrow the date range, filters or grouping",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportSubscriptionPreviewResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "viewCostReportSubscriptions",
+          "viewCosts",
+          "viewCostReports"
+        ]
+      }
+    },
+    "/v1/cost-report-subscriptions/{subscriptionId}/runs/{runId}/resend": {
+      "post": {
+        "tags": [
+          "Report Notifications"
+        ],
+        "summary": "Resend report notification run",
+        "description": "Sends a run again. Without appIds, every failed delivery of the run is sent again under the key its receiver deduplicates by. With appIds, only those channels: each one\u0027s failed delivery, and the run\u0027s own figures to a channel the run never reached. 409 when nothing in the run failed or is missing from the channels named. Resends and sends now share a budget of 10 an hour per organization; the next is 429.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace.",
+        "operationId": "ResendCostReportSubscriptionRun",
+        "parameters": [
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostReportSubscriptionPublicId"
+            }
+          },
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "ResendCostReportSubscriptionRunRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResendCostReportSubscriptionRunRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "409": {
+            "description": "Nothing in the run failed or is missing from the channels named (conflict)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportSubscriptionRunResentResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageCostReportSubscriptions"
+        ]
+      }
+    },
+    "/v1/cost-report-subscriptions/{subscriptionId}/send": {
+      "post": {
+        "tags": [
+          "Report Notifications"
+        ],
+        "summary": "Send report notification now",
+        "description": "Asks for one delivery outside the schedule, sent within five minutes as a run of its own to every channel the notification names. The schedule and the last scheduled send stay as they are, and a paused or on-request notification can be sent too. 409 while an earlier send now is still waiting, or when the notification names no channel. Sends now and resends share a budget of 10 an hour per organization; the next is 429.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace.",
+        "operationId": "SendCostReportSubscriptionNow",
+        "parameters": [
+          {
+            "name": "subscriptionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostReportSubscriptionPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "responses": {
+          "409": {
+            "description": "A send now is already waiting, or the notification names no channel (conflict)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "The send is asked for; the notification is returned with sendRequestedAt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportSubscriptionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
             "content": {
               "application/problem\u002Bjson": {
                 "schema": {
@@ -17781,7 +18932,7 @@
           "Cost Reports"
         ],
         "summary": "Get cost report data",
-        "description": "Returns the computed cost data for a report. A breakdown row\u0027s \u0060percent\u0060 is its share of the window\u0027s total cost; with conversion off over several currencies, of the total in its own currency.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every report, and \u0060viewCostReports\u0060 too for a report that charts a business metric.",
+        "description": "Returns the computed cost data for a report. A breakdown row\u0027s \u0060percent\u0060 is its share of the window\u0027s total cost; with conversion off over several currencies, of the total in its own currency. With \u0060includeEstimates=true\u0060, each series group and breakdown row also carries \u0060estimatedCost\u0060, its unbilled-day estimates: each source billed by the month carries its last billed month\u0027s cost per day onto each later day up to yesterday until the next bill replaces them, and the summary carries their sum as \u0060totalEstimatedCost\u0060. They are read apart: \u0060cost\u0060, \u0060percent\u0060, \u0060totalCost\u0060 and every comparison figure stay billed, a slice of estimates alone reads \u0060cost\u0060 0, and a slice with nothing estimated reads \u0060estimatedCost\u0060 0. With it, the combinations rank by billed and estimated cost together and the forecast counts the estimates as cost so far, so both can differ from the read without it. Omitted or false, the read is billed alone whatever \u0060settings.includeEstimates\u0060 says, and the response carries neither field. With it, \u0060estimatedCost\u0060 is absent too when no source in the window has a day to estimate, as under \u0060measure\u0060 \u0060usage\u0060 or \u0060count\u0060, and \u0060totalEstimatedCost\u0060 when \u0060totalCost\u0060 is null or when, with the workspace\u0027s conversion off, an estimate is in a currency other than \u0060totalCost\u0060\u0027s.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every report, and \u0060viewCostReports\u0060 too for a report that charts a business metric.",
         "operationId": "GetCostReportData",
         "parameters": [
           {
@@ -17798,6 +18949,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "includeEstimates",
+            "in": "query",
+            "description": "Adds the unbilled-day estimates of each source billed by the month beside the billed cost: its last billed month\u0027s cost per day, carried onto each later day up to yesterday until the next bill replaces them. They are read apart, as each series group\u0027s and breakdown row\u0027s \u0060estimatedCost\u0060 and the summary\u0027s \u0060totalEstimatedCost\u0060, and every other figure stays billed. With it, the combinations rank by billed and estimated cost together, so a slice of estimates alone can take a top series or row and fold a billed one into \u0060isOther\u0060, and the forecast counts the estimates as cost so far. The report\u0027s \u0060settings.includeEstimates\u0060, which the console follows, does not decide it. These are not the cost-of-change estimates of \u0060/v1/cost-estimates\u0060. Omitted or false, the read is billed alone and the response carries neither field.",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           }
         ],
@@ -18075,8 +19235,19 @@
           "Cost Reports"
         ],
         "summary": "Preview cost report data",
-        "description": "Returns the data a cost report with this definition would read, without saving it: the same answer as Get cost report data on the report Create cost report saves from the same fields. A definition create refuses is refused the same way.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every definition, and \u0060viewCostReports\u0060 too for a definition that charts a business metric.",
+        "description": "Returns the data a cost report with this definition would read, without saving it: the same answer as Get cost report data on the report Create cost report saves from the same fields. A definition create refuses is refused the same way. With \u0060includeEstimates=true\u0060, each series group and breakdown row also carries \u0060estimatedCost\u0060, its unbilled-day estimates: each source billed by the month carries its last billed month\u0027s cost per day onto each later day up to yesterday until the next bill replaces them, and the summary carries their sum as \u0060totalEstimatedCost\u0060. They are read apart: \u0060cost\u0060, \u0060percent\u0060, \u0060totalCost\u0060 and every comparison figure stay billed, a slice of estimates alone reads \u0060cost\u0060 0, and a slice with nothing estimated reads \u0060estimatedCost\u0060 0. With it, the combinations rank by billed and estimated cost together and the forecast counts the estimates as cost so far, so both can differ from the read without it. Omitted or false, the read is billed alone whatever \u0060settings.includeEstimates\u0060 says, and the response carries neither field. With it, \u0060estimatedCost\u0060 is absent too when no source in the window has a day to estimate, as under \u0060measure\u0060 \u0060usage\u0060 or \u0060count\u0060, and \u0060totalEstimatedCost\u0060 when \u0060totalCost\u0060 is null or when, with the workspace\u0027s conversion off, an estimate is in a currency other than \u0060totalCost\u0060\u0027s.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every definition, and \u0060viewCostReports\u0060 too for a definition that charts a business metric.",
         "operationId": "PreviewCostReport",
+        "parameters": [
+          {
+            "name": "includeEstimates",
+            "in": "query",
+            "description": "Adds the unbilled-day estimates of each source billed by the month beside the billed cost: its last billed month\u0027s cost per day, carried onto each later day up to yesterday until the next bill replaces them. They are read apart, as each series group\u0027s and breakdown row\u0027s \u0060estimatedCost\u0060 and the summary\u0027s \u0060totalEstimatedCost\u0060, and every other figure stays billed. With it, the combinations rank by billed and estimated cost together, so a slice of estimates alone can take a top series or row and fold a billed one into \u0060isOther\u0060, and the forecast counts the estimates as cost so far. The report\u0027s \u0060settings.includeEstimates\u0060, which the console follows, does not decide it. These are not the cost-of-change estimates of \u0060/v1/cost-estimates\u0060. Omitted or false, the read is billed alone and the response carries neither field.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
         "requestBody": {
           "x-name": "PreviewCostReportRequest",
           "description": "",
@@ -19016,7 +20187,7 @@
           "Cost Data"
         ],
         "summary": "Get cost change",
-        "description": "Explains one calendar month\u0027s cost against the same-length period before it, decomposed by service, resource, account or owner: each billing currency\u0027s totals, the ranked components with their kind (added, removed, increased, decreased) and the residual of the rest, which add up to the total change. Amounts are in their billing currency, on actual cost. Part of change investigation: a plan without it is refused with 422 plan_upgrade_required.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace.",
+        "description": "Explains one calendar month\u0027s cost against the same-length period before it, decomposed by service, resource, account or owner: each billing currency\u0027s totals, the ranked components with their kind (added, removed, increased, decreased) and the residual of the rest, which add up to the total change. Amounts are in their billing currency, on actual cost. A month whose last days are still arriving, the running month always, is compared only through its last settled day, normally two days ago, against as many days before it; currentEndExclusive says where. Part of change investigation: a plan without it is refused with 422 plan_upgrade_required.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace.",
         "operationId": "GetCostChange",
         "parameters": [
           {
@@ -19618,6 +20789,18 @@
             }
           },
           {
+            "name": "amount",
+            "in": "query",
+            "schema": {
+              "nullable": true,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/CostAmount"
+                }
+              ]
+            }
+          },
+          {
             "name": "measure",
             "in": "query",
             "schema": {
@@ -19632,10 +20815,19 @@
           {
             "name": "dataVersion",
             "in": "query",
-            "description": "The \u0060meta.dataVersion\u0060 of an earlier page of the same read. With it, a page is refused with 409 when a sync changed the data the read covers since that page, rather than read from the changed data, whose rows can repeat or skip ones already read; read the window again from page 1. The \u0060links\u0060 of a request that sends it carry it. Omitted, each page is read from whatever is committed when it is requested.",
+            "description": "The \u0060meta.dataVersion\u0060 of an earlier page of the same read. With it, a page is refused with 409 when a sync changed the data the read covers since that page, rather than read from the changed data, whose rows can repeat or skip ones already read; read the window again from page 1. With \u0060includeEstimates=true\u0060 a UTC midnight since that page changes the version too, since the new day takes an estimate. The \u0060links\u0060 of a request that sends it carry it. Omitted, each page is read from whatever is committed when it is requested.",
             "schema": {
               "type": "string",
               "nullable": true
+            }
+          },
+          {
+            "name": "includeEstimates",
+            "in": "query",
+            "description": "Adds the unbilled-day estimates of each source billed by the month beside the billed cost: its last billed month\u0027s cost per day, carried onto each later day up to yesterday until the next bill replaces them. They are read apart, as \u0060totalEstimatedCost\u0060 and each row\u0027s \u0060estimatedCost\u0060, and every other figure stays billed. These are not the cost-of-change estimates of \u0060/v1/cost-estimates\u0060. Omitted or false, the response carries neither field. A row of estimates alone, a day such a source has no bill for yet, reads \u0060cost\u0060, \u0060listCost\u0060 and \u0060amortizedCost\u0060 0 and its estimate in \u0060estimatedCost\u0060; a row with nothing estimated reads \u0060estimatedCost\u0060 0, as every row of a \u0060measure=usage\u0060, \u0060measure=count\u0060 or \u0060granularity=hour\u0060 read does, which carry no estimate.",
+            "schema": {
+              "type": "boolean",
+              "default": false
             }
           },
           {
@@ -20435,6 +21627,27 @@
               "type": "boolean",
               "default": true
             }
+          },
+          {
+            "name": "amount",
+            "in": "query",
+            "schema": {
+              "nullable": true,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/CostAmount"
+                }
+              ]
+            }
+          },
+          {
+            "name": "includeEstimates",
+            "in": "query",
+            "description": "Adds the unbilled-day estimates of each source billed by the month beside the billed cost: its last billed month\u0027s cost per day, carried onto each later day up to yesterday until the next bill replaces them. They are read apart, as \u0060totalEstimatedCost\u0060 and each row\u0027s \u0060estimatedCost\u0060, and every other figure stays billed. These are not the cost-of-change estimates of \u0060/v1/cost-estimates\u0060. Omitted or false, the response carries neither field.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
           }
         ],
         "responses": {
@@ -20879,7 +22092,7 @@
           "Cost Alerts"
         ],
         "summary": "Create cost alert",
-        "description": "Creates a new cost alert. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "description": "Creates a new cost alert. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
         "operationId": "CreateCostAlert",
         "parameters": [
           {
@@ -21515,7 +22728,7 @@
           "Cost Alerts"
         ],
         "summary": "Update cost alert",
-        "description": "Updates a cost alert and returns it as stored. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "description": "Updates a cost alert and returns it as stored. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
         "operationId": "UpdateCostAlert",
         "parameters": [
           {
@@ -22406,7 +23619,7 @@
           "Cost Alerts"
         ],
         "summary": "Preview cost alert",
-        "description": "Replays an unsaved alert over the last settled days, 45 unless \u0060days\u0060 says otherwise and at most 90, and returns the days it would have fired, the days it stayed silent while already triggered, and the notifications it would have sent, one per crossing. It reads today\u0027s cost, so cost that arrives late can change a past day, and a day it cannot state in the workspace\u0027s currency is unmeasured, never zero. Nothing is saved. A tagCoverageBelow alert is refused, and so is a condition on anything but cost. A grouped condition is replayed per group over its eight largest groups, listed in \u0060groups\u0060; \u0060groupsLeftOut\u0060 says whether more groups exist, which a created alert evaluates too. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace.",
+        "description": "Replays an unsaved alert over the last settled days, 45 unless \u0060days\u0060 says otherwise and at most 90, and returns the days it would have fired, the days it stayed silent while already triggered, and the notifications it would have sent, one per crossing. It reads today\u0027s cost, so cost that arrives late can change a past day, and a day it cannot state in the workspace\u0027s currency is unmeasured, never zero. Nothing is saved. A tagCoverageBelow alert is refused, and so is a condition on anything but cost. A unitCostAbove alert replays each day\u0027s seven-day cost per unit of \u0060unitCostMetricId\u0060, which it needs. A grouped condition is replayed per group over its eight largest groups, listed in \u0060groups\u0060; \u0060groupsLeftOut\u0060 says whether more groups exist, which a created alert evaluates too. \u0060message\u0060 is the message the latest notifying day, or \u0060messageDay\u0060, would have sent through the channel kind \u0060appKey\u0060 names (email unless set), in English, from that day\u0027s figures; null when no day notifies. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace.",
         "operationId": "PreviewCostAlert",
         "requestBody": {
           "x-name": "PreviewCostAlertRequest",
@@ -31161,8 +32374,10 @@
           "includeRefunds",
           "includeTax",
           "amortize",
+          "amount",
           "showForecast",
-          "compareToLastPeriod"
+          "compareToLastPeriod",
+          "includeEstimates"
         ],
         "properties": {
           "dateInterval": {
@@ -31183,10 +32398,16 @@
           "amortize": {
             "type": "boolean"
           },
+          "amount": {
+            "$ref": "#/components/schemas/CostAmount"
+          },
           "showForecast": {
             "type": "boolean"
           },
           "compareToLastPeriod": {
+            "type": "boolean"
+          },
+          "includeEstimates": {
             "type": "boolean"
           }
         }
@@ -31271,6 +32492,22 @@
           "quarter",
           "cumulative",
           "hour"
+        ]
+      },
+      "CostAmount": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Billed",
+          "Effective",
+          "List",
+          "Contracted"
+        ],
+        "x-extensible-enum": [
+          "billed",
+          "effective",
+          "list",
+          "contracted"
         ]
       },
       "GetWorkspaceRequest": {
@@ -31448,11 +32685,23 @@
             "type": "boolean",
             "nullable": true
           },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          },
           "showForecast": {
             "type": "boolean",
             "nullable": true
           },
           "compareToLastPeriod": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "includeEstimates": {
             "type": "boolean",
             "nullable": true
           }
@@ -31528,14 +32777,20 @@
           "Linode",
           "Vultr",
           "Hetzner",
+          "TCloudPublic",
+          "UpCloud",
+          "Gcore",
+          "Leaseweb",
           "Ovh",
           "Scaleway",
           "Ionos",
+          "CoreWeave",
           "Kubernetes",
           "OpenShift",
           "Rancher",
           "Databricks",
           "Snowflake",
+          "SnowflakeFocus",
           "BigQuery",
           "Redshift",
           "Firebolt",
@@ -31557,13 +32812,16 @@
           "Grafana",
           "Dynatrace",
           "Honeycomb",
+          "Coralogix",
           "Confluent",
           "Kafka",
           "Pulsar",
+          "TemporalCloud",
           "Cloudflare",
           "Fastly",
           "Akamai",
           "CloudFront",
+          "Bunny",
           "GitHub",
           "GitLab",
           "CircleCi",
@@ -31575,6 +32833,7 @@
           "Render",
           "Fly",
           "Heroku",
+          "CleverCloud",
           "Scalingo",
           "Upsun",
           "OpenAi",
@@ -31587,6 +32846,8 @@
           "VertexAi",
           "Cursor",
           "OpenRouter",
+          "Mistral",
+          "Deepl",
           "Twilio",
           "SendGrid",
           "Mailgun",
@@ -31594,11 +32855,26 @@
           "Atlassian",
           "Slack",
           "Zoom",
+          "Ramp",
           "ElevenLabs",
           "FireworksAi",
+          "TogetherAi",
+          "XAi",
+          "Deepgram",
+          "Baseten",
+          "Cartesia",
+          "BytePlus",
+          "KlingAi",
+          "LiteLlm",
+          "Metronome",
+          "Amplitude",
+          "GoogleSheets",
+          "Tsuga",
           "BigQueryTable",
+          "ParquetFiles",
           "Custom",
-          "FocusExport"
+          "FocusExport",
+          "CloudKitty"
         ],
         "x-extensible-enum": [
           "aws",
@@ -31611,14 +32887,20 @@
           "linode",
           "vultr",
           "hetzner",
+          "tCloudPublic",
+          "upCloud",
+          "gcore",
+          "leaseweb",
           "ovh",
           "scaleway",
           "ionos",
+          "coreWeave",
           "kubernetes",
           "openShift",
           "rancher",
           "databricks",
           "snowflake",
+          "snowflakeFocus",
           "bigQuery",
           "redshift",
           "firebolt",
@@ -31640,13 +32922,16 @@
           "grafana",
           "dynatrace",
           "honeycomb",
+          "coralogix",
           "confluent",
           "kafka",
           "pulsar",
+          "temporalCloud",
           "cloudflare",
           "fastly",
           "akamai",
           "cloudFront",
+          "bunny",
           "gitHub",
           "gitLab",
           "circleCi",
@@ -31658,6 +32943,7 @@
           "render",
           "fly",
           "heroku",
+          "cleverCloud",
           "scalingo",
           "upsun",
           "openAi",
@@ -31670,6 +32956,8 @@
           "vertexAi",
           "cursor",
           "openRouter",
+          "mistral",
+          "deepl",
           "twilio",
           "sendGrid",
           "mailgun",
@@ -31677,11 +32965,26 @@
           "atlassian",
           "slack",
           "zoom",
+          "ramp",
           "elevenLabs",
           "fireworksAi",
+          "togetherAi",
+          "xAi",
+          "deepgram",
+          "baseten",
+          "cartesia",
+          "bytePlus",
+          "klingAi",
+          "liteLlm",
+          "metronome",
+          "amplitude",
+          "googleSheets",
+          "tsuga",
           "bigQueryTable",
+          "parquetFiles",
           "custom",
-          "focusExport"
+          "focusExport",
+          "cloudKitty"
         ]
       },
       "CreateWorkspaceProviderRequest": {
@@ -34128,13 +35431,15 @@
           "NativeConnector",
           "FileUpload",
           "Unsupported",
-          "Agent"
+          "Agent",
+          "MetricSource"
         ],
         "x-extensible-enum": [
           "nativeConnector",
           "fileUpload",
           "unsupported",
-          "agent"
+          "agent",
+          "metricSource"
         ]
       },
       "AwsConnectorResponse": {
@@ -34386,6 +35691,13 @@
           },
           "providerTotal": {
             "$ref": "#/components/schemas/ProviderTotalResponse"
+          },
+          "settlement": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/MonthSettlementResponse"
+            }
           }
         }
       },
@@ -34493,6 +35805,37 @@
           "notCompared",
           "noProviderTotal"
         ]
+      },
+      "MonthSettlementResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "currency",
+          "estimated",
+          "billed",
+          "difference"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "estimated": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "billed": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "difference": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          }
+        }
       },
       "MissingRangeResponse": {
         "type": "object",
@@ -37345,6 +38688,58 @@
         "type": "string",
         "pattern": "^crs_[A-Za-z0-9_-]{22}$"
       },
+      "CostReportSubscriptionsBulkUpdatedResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "updated"
+        ],
+        "properties": {
+          "updated": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "BulkUpdateCostReportSubscriptionsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "subscriptionIds",
+          "action"
+        ],
+        "properties": {
+          "workspaceId": {
+            "minLength": 1,
+            "nullable": false,
+            "$ref": "#/components/schemas/WorkspacePublicId"
+          },
+          "subscriptionIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionPublicId"
+            }
+          },
+          "action": {
+            "$ref": "#/components/schemas/CostReportSubscriptionBulkAction"
+          }
+        }
+      },
+      "CostReportSubscriptionBulkAction": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Pause",
+          "Resume",
+          "Delete"
+        ],
+        "enum": [
+          "pause",
+          "resume",
+          "delete"
+        ]
+      },
       "CostReportSubscriptionCreatedResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -37409,6 +38804,34 @@
             "items": {
               "$ref": "#/components/schemas/AppPublicId"
             }
+          },
+          "dayOfWeek": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DayOfWeek"
+              }
+            ]
+          },
+          "dayOfMonth": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "weekOfMonth": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WeekOfMonth"
+              }
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionBlockRequest"
+            }
           }
         }
       },
@@ -37433,6 +38856,150 @@
       "AppPublicId": {
         "type": "string",
         "pattern": "^app_[A-Za-z0-9_-]{22}$"
+      },
+      "DayOfWeek": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Sunday",
+          "Monday",
+          "Tuesday",
+          "Wednesday",
+          "Thursday",
+          "Friday",
+          "Saturday"
+        ],
+        "x-extensible-enum": [
+          "sunday",
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday"
+        ]
+      },
+      "WeekOfMonth": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "First",
+          "Second",
+          "Third",
+          "Fourth",
+          "Last"
+        ],
+        "x-extensible-enum": [
+          "first",
+          "second",
+          "third",
+          "fourth",
+          "last"
+        ]
+      },
+      "CostReportSubscriptionBlockRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SubscriptionBlockKind"
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "groupBy": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/ReportGroupingRequest"
+            }
+          },
+          "minAmount": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "minPercent": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "direction": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChangeDirection"
+              }
+            ]
+          },
+          "layout": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChangeLayout"
+              }
+            ]
+          },
+          "text": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "SubscriptionBlockKind": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Summary",
+          "TopGroups",
+          "Changes",
+          "Alerts",
+          "Text",
+          "Divider",
+          "Savings"
+        ],
+        "x-extensible-enum": [
+          "summary",
+          "topGroups",
+          "changes",
+          "alerts",
+          "text",
+          "divider",
+          "savings"
+        ]
+      },
+      "ChangeDirection": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Both",
+          "Increases",
+          "Decreases"
+        ],
+        "x-extensible-enum": [
+          "both",
+          "increases",
+          "decreases"
+        ]
+      },
+      "ChangeLayout": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Tree",
+          "Table"
+        ],
+        "x-extensible-enum": [
+          "tree",
+          "table"
+        ]
       },
       "DeactivateCostReportSubscriptionRequest": {
         "type": "object",
@@ -37503,12 +39070,331 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "dayOfWeek": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DayOfWeek"
+              }
+            ]
+          },
+          "dayOfMonth": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "weekOfMonth": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WeekOfMonth"
+              }
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionBlockResponse"
+            }
+          },
+          "sendRequestedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
           }
         }
+      },
+      "CostReportSubscriptionBlockResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/SubscriptionBlockKind"
+          },
+          "limit": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "groupBy": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/ReportGroupingResponse"
+            }
+          },
+          "minAmount": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "minPercent": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "direction": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChangeDirection"
+              }
+            ]
+          },
+          "layout": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChangeLayout"
+              }
+            ]
+          },
+          "text": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "DuplicateCostReportSubscriptionRequest": {
+        "type": "object",
+        "additionalProperties": false
       },
       "GetCostReportSubscriptionRequest": {
         "type": "object",
         "additionalProperties": false
+      },
+      "CostReportSubscriptionPreviewResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "appKey",
+          "language",
+          "subject",
+          "rows",
+          "linkOnly"
+        ],
+        "properties": {
+          "appKey": {
+            "$ref": "#/components/schemas/AppKey"
+          },
+          "language": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "figures": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostReportSubscriptionPreviewFigures"
+              }
+            ]
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionPreviewRow"
+            }
+          },
+          "linkOnly": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AppKey": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Email",
+          "Slack",
+          "Teams",
+          "Webhook"
+        ],
+        "x-extensible-enum": [
+          "email",
+          "slack",
+          "teams",
+          "webhook"
+        ]
+      },
+      "CostReportSubscriptionPreviewFigures": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "period": {
+            "type": "string",
+            "nullable": true
+          },
+          "total": {
+            "type": "string",
+            "nullable": true
+          },
+          "change": {
+            "type": "string",
+            "nullable": true
+          },
+          "dataThrough": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "CostReportSubscriptionPreviewRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "text"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "GetCostReportSubscriptionRunRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "PaginatedResponseOfCostReportSubscriptionRunResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "links",
+          "data"
+        ],
+        "properties": {
+          "links": {
+            "$ref": "#/components/schemas/PaginationLinks"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionRunResponse"
+            }
+          }
+        }
+      },
+      "CostReportSubscriptionRunResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "at",
+          "requested",
+          "destinations"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "requested": {
+            "type": "boolean"
+          },
+          "destinations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionRunDestinationResponse"
+            }
+          }
+        }
+      },
+      "CostReportSubscriptionRunDestinationResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "status",
+          "attempts",
+          "maxAttempts",
+          "createdAt"
+        ],
+        "properties": {
+          "appId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppPublicId"
+              }
+            ]
+          },
+          "appName": {
+            "type": "string",
+            "nullable": true
+          },
+          "status": {
+            "$ref": "#/components/schemas/NotificationDeliveryStatus"
+          },
+          "attempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "maxAttempts": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deliveredAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "nextAttemptAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "NotificationDeliveryStatus": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Pending",
+          "Sending",
+          "Succeeded",
+          "Failed",
+          "Skipped"
+        ],
+        "x-extensible-enum": [
+          "pending",
+          "sending",
+          "succeeded",
+          "failed",
+          "skipped"
+        ]
+      },
+      "ListCostReportSubscriptionRunsRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PaginatedRequest"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
       },
       "PaginatedResponseOfCostReportSubscriptionResponse": {
         "type": "object",
@@ -37539,6 +39425,86 @@
             "additionalProperties": false
           }
         ]
+      },
+      "PreviewCostReportSubscriptionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "costReportId",
+          "scheduleType"
+        ],
+        "properties": {
+          "costReportId": {
+            "minLength": 1,
+            "nullable": false,
+            "$ref": "#/components/schemas/CostReportPublicId"
+          },
+          "scheduleType": {
+            "$ref": "#/components/schemas/ScheduleType"
+          },
+          "appKey": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppKey"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "timeZone": {
+            "type": "string",
+            "nullable": true
+          },
+          "language": {
+            "type": "string",
+            "nullable": true
+          },
+          "blocks": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionBlockRequest"
+            }
+          }
+        }
+      },
+      "CostReportSubscriptionRunResentResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resent",
+          "added"
+        ],
+        "properties": {
+          "resent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "added": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ResendCostReportSubscriptionRunRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "appIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
+          }
+        }
+      },
+      "SendCostReportSubscriptionNowRequest": {
+        "type": "object",
+        "additionalProperties": false
       },
       "UpdateCostReportSubscriptionRouteRequest": {
         "type": "object",
@@ -37582,6 +39548,34 @@
             "nullable": true,
             "items": {
               "$ref": "#/components/schemas/AppPublicId"
+            }
+          },
+          "dayOfWeek": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DayOfWeek"
+              }
+            ]
+          },
+          "dayOfMonth": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "weekOfMonth": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WeekOfMonth"
+              }
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionBlockRequest"
             }
           }
         }
@@ -37992,6 +39986,14 @@
             "type": "boolean",
             "nullable": true
           },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          },
           "showForecast": {
             "type": "boolean",
             "nullable": true
@@ -38053,6 +40055,10 @@
                 "$ref": "#/components/schemas/ComparisonMode"
               }
             ]
+          },
+          "includeEstimates": {
+            "type": "boolean",
+            "nullable": true
           }
         }
       },
@@ -38123,6 +40129,8 @@
           "startDate",
           "endDate",
           "connectionsWithoutHours",
+          "amountUnstated",
+          "billedThrough",
           "includesSampleData"
         ],
         "properties": {
@@ -38173,6 +40181,12 @@
               "$ref": "#/components/schemas/ProviderPublicId"
             }
           },
+          "amountUnstated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderUnstatedCost"
+            }
+          },
           "forecast": {
             "nullable": true,
             "oneOf": [
@@ -38185,6 +40199,12 @@
             "type": "string",
             "format": "date",
             "nullable": true
+          },
+          "billedThrough": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BilledThroughConnection"
+            }
           },
           "settledThrough": {
             "type": "string",
@@ -38235,6 +40255,12 @@
         ],
         "properties": {
           "totalCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "totalEstimatedCost": {
             "type": "string",
             "format": "decimal",
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
@@ -38356,6 +40382,12 @@
             "format": "decimal",
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
           },
+          "estimatedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
           "unit": {
             "type": "string",
             "nullable": true
@@ -38390,6 +40422,12 @@
             "type": "string",
             "format": "decimal",
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "estimatedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
           },
           "percent": {
             "type": "number",
@@ -38486,6 +40524,24 @@
           }
         }
       },
+      "ProviderUnstatedCost": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "cost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          }
+        }
+      },
       "ReportForecastResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -38529,6 +40585,31 @@
             "type": "string",
             "format": "decimal",
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          }
+        }
+      },
+      "BilledThroughConnection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "providerId",
+          "providerKey",
+          "providerName"
+        ],
+        "properties": {
+          "providerId": {
+            "$ref": "#/components/schemas/ProviderPublicId"
+          },
+          "providerName": {
+            "type": "string"
+          },
+          "providerKey": {
+            "$ref": "#/components/schemas/ProviderKey"
+          },
+          "billedThrough": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
           }
         }
       },
@@ -38714,13 +40795,15 @@
           "includeRefunds",
           "includeTax",
           "amortize",
+          "amount",
           "showForecast",
           "compareToLastPeriod",
           "measure",
           "unitCostLabelFilter",
           "unitCostCalculation",
           "unitCostScale",
-          "comparisonMode"
+          "comparisonMode",
+          "includeEstimates"
         ],
         "properties": {
           "includeCredits": {
@@ -38734,6 +40817,9 @@
           },
           "amortize": {
             "type": "boolean"
+          },
+          "amount": {
+            "$ref": "#/components/schemas/CostAmount"
           },
           "showForecast": {
             "type": "boolean"
@@ -38785,6 +40871,9 @@
           },
           "comparisonMode": {
             "$ref": "#/components/schemas/ComparisonMode"
+          },
+          "includeEstimates": {
+            "type": "boolean"
           }
         }
       },
@@ -39984,20 +42073,6 @@
           }
         }
       },
-      "ChangeDirection": {
-        "type": "string",
-        "description": "",
-        "x-enumNames": [
-          "Both",
-          "Increases",
-          "Decreases"
-        ],
-        "x-extensible-enum": [
-          "both",
-          "increases",
-          "decreases"
-        ]
-      },
       "CostChangeTreeStep": {
         "type": "object",
         "additionalProperties": false,
@@ -40021,18 +42096,6 @@
       "GetCostChangeTreeRequest": {
         "type": "object",
         "additionalProperties": false
-      },
-      "ChangeLayout": {
-        "type": "string",
-        "description": "",
-        "x-enumNames": [
-          "Tree",
-          "Table"
-        ],
-        "enum": [
-          "tree",
-          "table"
-        ]
       },
       "CostDataResponse": {
         "type": "object",
@@ -40093,6 +42156,12 @@
             "format": "decimal",
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
           },
+          "estimatedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
           "currency": {
             "type": "string",
             "pattern": "^[A-Z]{3}$"
@@ -40120,6 +42189,8 @@
         "required": [
           "timeZone",
           "dataVersion",
+          "amount",
+          "amountUnstated",
           "startDate",
           "endDate",
           "granularity",
@@ -40129,9 +42200,19 @@
           "commitmentDiscounts",
           "idleCapacitySpread",
           "connectionsWithoutHours",
+          "billedThrough",
           "includesSampleData"
         ],
         "properties": {
+          "amount": {
+            "$ref": "#/components/schemas/CostAmount"
+          },
+          "amountUnstated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderUnstatedCost"
+            }
+          },
           "startDate": {
             "type": "string",
             "format": "date"
@@ -40162,6 +42243,12 @@
             "format": "int32"
           },
           "totalCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "totalEstimatedCost": {
             "type": "string",
             "format": "decimal",
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
@@ -40201,6 +42288,12 @@
             "type": "string",
             "format": "date",
             "nullable": true
+          },
+          "billedThrough": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BilledThroughConnection"
+            }
           },
           "includesSampleData": {
             "type": "boolean"
@@ -40488,11 +42581,14 @@
           "timeZone",
           "startDate",
           "endDate",
+          "amount",
+          "amountUnstated",
           "presentation",
           "commitmentDiscounts",
           "idleCapacitySpread",
           "topServices",
           "byProvider",
+          "billedThrough",
           "includesSampleData"
         ],
         "properties": {
@@ -40533,10 +42629,25 @@
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
             "nullable": true
           },
+          "totalEstimatedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
           "currency": {
             "type": "string",
             "pattern": "^[A-Z]{3}$",
             "nullable": true
+          },
+          "amount": {
+            "$ref": "#/components/schemas/CostAmount"
+          },
+          "amountUnstated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderUnstatedCost"
+            }
           },
           "costChange": {
             "type": "string",
@@ -40584,6 +42695,12 @@
             "type": "string",
             "format": "date",
             "nullable": true
+          },
+          "billedThrough": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BilledThroughConnection"
+            }
           },
           "includesSampleData": {
             "type": "boolean"
@@ -40781,6 +42898,14 @@
             "type": "string",
             "format": "date-time",
             "nullable": true
+          },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
           }
         }
       },
@@ -41129,6 +43254,14 @@
             "type": "integer",
             "format": "int32",
             "nullable": true
+          },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
           }
         }
       },
@@ -41418,7 +43551,8 @@
           "firingDays",
           "notifications",
           "days",
-          "groupsLeftOut"
+          "groupsLeftOut",
+          "amountUnstated"
         ],
         "properties": {
           "currency": {
@@ -41456,6 +43590,20 @@
           },
           "groupsLeftOut": {
             "type": "boolean"
+          },
+          "message": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAlertPreviewMessageResponse"
+              }
+            ]
+          },
+          "amountUnstated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderUnstatedCost"
+            }
           }
         }
       },
@@ -41551,6 +43699,46 @@
           }
         }
       },
+      "CostAlertPreviewMessageResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "day",
+          "appKey",
+          "language",
+          "subject",
+          "lines",
+          "linkLabel"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "appKey": {
+            "$ref": "#/components/schemas/AppKey"
+          },
+          "language": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "linkLabel": {
+            "type": "string"
+          },
+          "reportPath": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
       "PreviewCostAlertRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -41616,6 +43804,47 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/ReportGroupingRequest"
+              }
+            ]
+          },
+          "unitCostMetricId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BusinessMetricPublicId"
+              }
+            ]
+          },
+          "unitCostLabelFilter": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/UnitCostLabelConditionRequest"
+            }
+          },
+          "unitCostScale": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "severity": {
+            "type": "string",
+            "nullable": true
+          },
+          "messageDay": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "appKey": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AppKey"
               }
             ]
           }
@@ -41751,6 +43980,14 @@
             "type": "integer",
             "format": "int32",
             "nullable": true
+          },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
           }
         }
       },
@@ -43151,6 +45388,13 @@
           },
           "basis": {
             "$ref": "#/components/schemas/BudgetAlertBasisValue"
+          },
+          "appIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
           }
         }
       },
@@ -43496,7 +45740,8 @@
           "currency",
           "historyDays",
           "features",
-          "selfServeAvailable"
+          "selfServeAvailable",
+          "prices"
         ],
         "properties": {
           "code": {
@@ -43543,8 +45788,49 @@
           },
           "selfServeAvailable": {
             "type": "boolean"
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanPriceResponse"
+            }
           }
         }
+      },
+      "PlanPriceResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "interval",
+          "currency",
+          "amount"
+        ],
+        "properties": {
+          "interval": {
+            "$ref": "#/components/schemas/BillingInterval"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$"
+          },
+          "amount": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          }
+        }
+      },
+      "BillingInterval": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Month",
+          "Year"
+        ],
+        "x-extensible-enum": [
+          "month",
+          "year"
+        ]
       },
       "UsageResponse": {
         "type": "object",
@@ -43808,22 +46094,6 @@
             "nullable": true
           }
         }
-      },
-      "AppKey": {
-        "type": "string",
-        "description": "",
-        "x-enumNames": [
-          "Email",
-          "Slack",
-          "Teams",
-          "Webhook"
-        ],
-        "x-extensible-enum": [
-          "email",
-          "slack",
-          "teams",
-          "webhook"
-        ]
       },
       "ListAppsRequest": {
         "allOf": [

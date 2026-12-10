@@ -98,7 +98,7 @@ func (r *ProviderResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				Sensitive:   true,
 				ElementType: types.StringType,
 				Description: "Provider credentials: role_arn for AWS; tenant, appId and password for Azure; billing_account_id, project_id and bigquery_dataset for GCP; " +
-					"admin_key for Anthropic (an Admin API key, or a Claude Enterprise Analytics API key), OpenAI and Cursor; for every other source, the fields its connect guide lists. " +
+					"admin_key for Anthropic (an Admin API key, or a Claude Enterprise Analytics API key), OpenAI, Cursor and OpenRouter (a Management API key); for every other source, the fields its connect guide lists. " +
 					"Sensitive hides them from plan output, but the Terraform state holds them in plaintext, " +
 					"so keep state in an encrypted backend with restricted access.",
 			},

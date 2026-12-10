@@ -117,6 +117,8 @@ type CostAlert struct {
 	// ArchivedAt is when the alert was archived: kept, never evaluated, and out of the default
 	// list; nil while it is not.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+	// Amount is the cost the alert measures, one of the Amount constants; nil reads AmountEffective.
+	Amount *string `json:"amount,omitempty"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
@@ -222,9 +224,9 @@ type CreateCostAlertInput struct {
 	GroupBy *Grouping `json:"groupBy,omitempty"`
 	// Severity is info, warning or critical; nil reads warning.
 	Severity *string `json:"severity,omitempty"`
-	// UnitCostMetricID, UnitCostLabelFilter and UnitCostScale are the business metric a unitCost
-	// or grossMargin condition divides by, the label conditions choosing its values, and how many
-	// units the figure is for; refused on any other condition.
+	// UnitCostMetricID, UnitCostLabelFilter and UnitCostScale are the business metric a
+	// unitCostAbove alert, or a unitCost or grossMargin condition, divides by, the label conditions
+	// choosing its values, and how many units the figure is for; required there, refused on any other.
 	UnitCostMetricID    *string                  `json:"unitCostMetricId,omitempty"`
 	UnitCostLabelFilter []UnitCostLabelCondition `json:"unitCostLabelFilter,omitempty"`
 	UnitCostScale       *int                     `json:"unitCostScale,omitempty"`
@@ -255,33 +257,61 @@ func (c *Client) CreateCostAlert(ctx context.Context, input *CreateCostAlertInpu
 // and scope, read as there, so a replay worth keeping is created with the same values. Days is how
 // many settled days to replay, 45 when nil and at most 90. WorkspaceID falls back to the client's
 // default workspace. A condition alert names its Condition, and GroupBy to replay it per group
-// over the largest groups; only a condition on cost is replayed.
+// over the largest groups; only a condition on cost is replayed. A unitCostAbove alert names its
+// UnitCostMetricID, and UnitCostLabelFilter and UnitCostScale as CreateCostAlertInput takes them.
+// Name and Severity are stated in the message; MessageDay picks the notifying day whose message the
+// preview carries (the latest when nil) and AppKey the channel kind it is written for (email when nil).
 type PreviewCostAlertInput struct {
-	WorkspaceID      string              `json:"workspaceId"`
-	ThresholdType    string              `json:"thresholdType"`
-	ThresholdValue   Decimal             `json:"thresholdValue"`
-	ComparisonPeriod *string             `json:"comparisonPeriod,omitempty"`
-	MinimumAmount    *Decimal            `json:"minimumAmount,omitempty"`
-	ProviderIDs      []string            `json:"providerIds,omitempty"`
-	Filter           *string             `json:"filter,omitempty"`
-	Days             *int                `json:"days,omitempty"`
-	Condition        *CostAlertCondition `json:"condition,omitempty"`
-	GroupBy          *Grouping           `json:"groupBy,omitempty"`
+	WorkspaceID         string                   `json:"workspaceId"`
+	ThresholdType       string                   `json:"thresholdType"`
+	ThresholdValue      Decimal                  `json:"thresholdValue"`
+	ComparisonPeriod    *string                  `json:"comparisonPeriod,omitempty"`
+	MinimumAmount       *Decimal                 `json:"minimumAmount,omitempty"`
+	ProviderIDs         []string                 `json:"providerIds,omitempty"`
+	Filter              *string                  `json:"filter,omitempty"`
+	Days                *int                     `json:"days,omitempty"`
+	Condition           *CostAlertCondition      `json:"condition,omitempty"`
+	GroupBy             *Grouping                `json:"groupBy,omitempty"`
+	UnitCostMetricID    *string                  `json:"unitCostMetricId,omitempty"`
+	UnitCostLabelFilter []UnitCostLabelCondition `json:"unitCostLabelFilter,omitempty"`
+	UnitCostScale       *int                     `json:"unitCostScale,omitempty"`
+	Name                *string                  `json:"name,omitempty"`
+	Severity            *string                  `json:"severity,omitempty"`
+	MessageDay          *string                  `json:"messageDay,omitempty"`
+	AppKey              *string                  `json:"appKey,omitempty"`
 }
 
 // CostAlertPreview is the days an unsaved alert would have fired, replayed from today's cost, in
 // Currency, the workspace's. FiringDays counts the days over the threshold; Notifications counts the
 // crossings, one notification each. A grouped condition lists its replayed Groups, the largest
 // first and at most eight; GroupsLeftOut says whether more exist, which a created alert evaluates.
+// AmountUnstated, for an alert on AmountList or AmountContracted, names each provider whose rows over
+// the replayed days state no such amount, with their effective cost; empty on any other amount.
 type CostAlertPreview struct {
-	Currency      string                  `json:"currency"`
-	StartDate     string                  `json:"startDate"`
-	EndDate       string                  `json:"endDate"`
-	FiringDays    int                     `json:"firingDays"`
-	Notifications int                     `json:"notifications"`
-	Days          []CostAlertPreviewDay   `json:"days"`
-	Groups        []CostAlertPreviewGroup `json:"groups,omitempty"`
-	GroupsLeftOut bool                    `json:"groupsLeftOut"`
+	Currency       string                   `json:"currency"`
+	StartDate      string                   `json:"startDate"`
+	EndDate        string                   `json:"endDate"`
+	FiringDays     int                      `json:"firingDays"`
+	Notifications  int                      `json:"notifications"`
+	Days           []CostAlertPreviewDay    `json:"days"`
+	Groups         []CostAlertPreviewGroup  `json:"groups,omitempty"`
+	GroupsLeftOut  bool                     `json:"groupsLeftOut"`
+	Message        *CostAlertPreviewMessage `json:"message,omitempty"`
+	AmountUnstated []ProviderUnstatedCost   `json:"amountUnstated,omitempty"`
+}
+
+// CostAlertPreviewMessage is the message a replayed Day would have sent through the channel kind
+// AppKey names, built from that day's figures as a firing's is, in Language (en through the Public
+// API). Lines is its body, one fact a line; a webhook's are its body's fields. ReportPath is the
+// console path its button opens, nil for the Alerts page. Nothing is stored or sent.
+type CostAlertPreviewMessage struct {
+	Day        string   `json:"day"`
+	AppKey     string   `json:"appKey"`
+	Language   string   `json:"language"`
+	Subject    string   `json:"subject"`
+	Lines      []string `json:"lines"`
+	LinkLabel  string   `json:"linkLabel"`
+	ReportPath *string  `json:"reportPath,omitempty"`
 }
 
 // CostAlertPreviewGroup is one replayed group: its Key as the grouping keys it, and the Label a

@@ -76,7 +76,7 @@ func TestAccVirtualTag_lifecycle(t *testing.T) {
 func TestAccVirtualTag_atTheLimits(t *testing.T) {
 	rName := acctest.RandomWithPrefix("tf-acc-test")
 	key := testAccDistinctValues("team", 1, 128)[0]
-	collapsed := testAccDistinctValues("owner", 10, 128)
+	collapsed := testAccDistinctValues("owner", 10, 142)
 	values := testAccDistinctValues("value", 50, 256)
 	defaultValue := testAccDistinctValues("unowned", 1, 256)[0]
 	// 1,000 UTF-16 code units in 1,986 bytes, so a provider or API counting bytes refuses it, with the

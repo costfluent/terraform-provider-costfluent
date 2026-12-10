@@ -30,7 +30,7 @@ var (
 const (
 	tagPolicyMaxRules           = 20
 	tagPolicyMaxKeys            = 20
-	tagPolicyMaxKeyLength       = 128
+	tagPolicyMaxKeyLength       = costReportMaxGroupingKeyLength
 	tagPolicyMaxAccounts        = 50
 	tagPolicyMaxAccountIDLength = 256
 )

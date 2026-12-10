@@ -37,3 +37,13 @@ resource "costfluent_cost_alert" "any_service_up" {
     dimension = "ServiceName"
   }
 }
+
+# Cost per 1,000 requests in the EU over the last seven settled days, above 0.002
+resource "costfluent_cost_alert" "cost_per_request" {
+  name                   = "Cost per 1,000 EU requests"
+  threshold_type         = "unitCostAbove"
+  threshold_value        = "0.002"
+  unit_cost_metric_id    = "bmt_abc123"
+  unit_cost_label_filter = [{ key = "region", values = ["eu"] }]
+  unit_cost_scale        = 1000
+}

@@ -82,26 +82,36 @@ func (w *Workspace) setETag(etag string) { w.ETag = etag }
 // ReportDefaults is what a new cost report in the workspace starts from for every part its request
 // leaves out. DateInterval is a relative preset, never "custom".
 type ReportDefaults struct {
-	DateInterval        string `json:"dateInterval"`
-	DateBin             string `json:"dateBin"`
-	IncludeCredits      bool   `json:"includeCredits"`
-	IncludeRefunds      bool   `json:"includeRefunds"`
-	IncludeTax          bool   `json:"includeTax"`
-	Amortize            bool   `json:"amortize"`
+	DateInterval   string `json:"dateInterval"`
+	DateBin        string `json:"dateBin"`
+	IncludeCredits bool   `json:"includeCredits"`
+	IncludeRefunds bool   `json:"includeRefunds"`
+	IncludeTax     bool   `json:"includeTax"`
+	Amortize       bool   `json:"amortize"`
+	// Amount is the cost new reports sum, one of the Amount constants; Amortize is true exactly
+	// when it is AmountEffective.
+	Amount              string `json:"amount,omitempty"`
 	ShowForecast        bool   `json:"showForecast"`
 	CompareToLastPeriod bool   `json:"compareToLastPeriod"`
+	// IncludeEstimates is whether new reports show the unbilled-day estimates of each source billed
+	// by the month beside their billed cost, and whether the workspace forecast counts them.
+	IncludeEstimates bool `json:"includeEstimates"`
 }
 
 // ReportDefaultsInput sets the parts it names; each left nil keeps the workspace's current value.
 type ReportDefaultsInput struct {
-	DateInterval        *string `json:"dateInterval,omitempty"`
-	DateBin             *string `json:"dateBin,omitempty"`
-	IncludeCredits      *bool   `json:"includeCredits,omitempty"`
-	IncludeRefunds      *bool   `json:"includeRefunds,omitempty"`
-	IncludeTax          *bool   `json:"includeTax,omitempty"`
-	Amortize            *bool   `json:"amortize,omitempty"`
+	DateInterval   *string `json:"dateInterval,omitempty"`
+	DateBin        *string `json:"dateBin,omitempty"`
+	IncludeCredits *bool   `json:"includeCredits,omitempty"`
+	IncludeRefunds *bool   `json:"includeRefunds,omitempty"`
+	IncludeTax     *bool   `json:"includeTax,omitempty"`
+	Amortize       *bool   `json:"amortize,omitempty"`
+	// Amount, one of the Amount constants, wins over Amortize; nil keeps the workspace's amount
+	// unless Amortize names the other value than the one that amount reads.
+	Amount              *string `json:"amount,omitempty"`
 	ShowForecast        *bool   `json:"showForecast,omitempty"`
 	CompareToLastPeriod *bool   `json:"compareToLastPeriod,omitempty"`
+	IncludeEstimates    *bool   `json:"includeEstimates,omitempty"`
 }
 
 // WorkspacesListResponse is the response for listing workspaces

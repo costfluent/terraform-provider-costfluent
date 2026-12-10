@@ -57,9 +57,11 @@ output "eu_west_total" {
 
 ### Optional
 
+- `amount` (String) Which cost the read sums: `billed`, `effective`, `list` or `contracted`. List and contracted count only the rows whose source states them and leave the rest out of every figure. Defaults to `effective`.
 - `filter` (String) Cost filter expression.
 - `granularity` (String) Period each row covers: day, week, month, quarter, cumulative for daily points that each carry the window's running total, or hour for UTC hours, each row carrying its hour, over at most 31 days within the last 62, from the connections with hourly_cost on. Defaults to day.
 - `group_by` (List of String) Up to three slots to group by, outermost first, each a dimension or `Dimension:key`: Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily. Tag needs the tag key (`Tag:team`), VirtualTag the virtual tag token; Segment and VirtualTag need a workspace. Each row's `dimensions` is keyed by the slot as written here.
+- `include_estimates` (Boolean) Adds the unbilled-day estimates of each source billed by the month: its last billed month's cost per day, carried onto each later day up to yesterday until the next bill replaces them. They are read apart, in each row's `estimated_cost` and `total_estimated_cost`, and every other figure stays billed. Defaults to false, which leaves them null.
 - `limit` (Number) Maximum number of rows to return, from 1 to 5000. Defaults to 5000.
 - `measure` (String) What each row's `quantity` holds beside its cost: `usage`, the consumed quantity, one row per `unit`, or `count`, the distinct resources. Omitted, or `cost`, leaves `quantity` and `unit` null.
 - `workspace_id` (String) Workspace ID. Uses the provider's workspace if not specified, and the whole organization when neither is set.
@@ -70,6 +72,7 @@ output "eu_west_total" {
 - `currency` (String) Currency of the total.
 - `data` (Attributes List) Cost rows. (see [below for nested schema](#nestedatt--data))
 - `total_cost` (String) Total cost of the rows in `currency`; rows of spend no exchange rate converts keep their billing currency and are not in it.
+- `total_estimated_cost` (String) With `include_estimates`, every row's `estimated_cost` summed, outside `total_cost`. Null otherwise, and when `total_cost` is.
 - `total_records` (Number) Number of rows that match, beyond the limit too.
 
 <a id="nestedatt--data"></a>
@@ -82,6 +85,7 @@ Read-Only:
 - `currency` (String) Currency of the row.
 - `date` (String) First day of the period the row covers.
 - `dimensions` (Map of String) Group values for this row, keyed by slot, such as `ServiceName` or `Tag:team`.
+- `estimated_cost` (String) With `include_estimates`, the row's unbilled-day estimate, outside `cost` and every total; a row of estimates alone reads `cost` 0, and a row with nothing estimated reads 0 here. Null otherwise.
 - `hour` (String) With granularity hour, the UTC hour the row starts at (RFC 3339), on date; null otherwise.
 - `list_cost` (String) Cost at list prices.
 - `quantity` (Number) With `measure = "usage"` the consumed quantity in `unit`, with `count` the distinct resources; null for cost.
