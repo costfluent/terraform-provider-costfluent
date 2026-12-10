@@ -161,8 +161,8 @@ func TestCostReportUpgradeState_v0LeavesTheChartAxisToTheNextRead(t *testing.T) 
 	}
 }
 
-// v0.2.1 predates the comparison mode: the upgraded settings carry it null for the next read to
-// fill in, beside the flags v0.2.1 stored.
+// v0.2.1 predates the comparison mode and the estimates: the upgraded settings carry both null for
+// the next read to fill in, beside the flags v0.2.1 stored.
 func TestCostReportUpgradeState_v0LeavesTheComparisonModeToTheNextRead(t *testing.T) {
 	t.Parallel()
 	_, server, upgraded := upgradeCostReportState(t, v021CostReportState("ServiceName"))
@@ -185,6 +185,9 @@ func TestCostReportUpgradeState_v0LeavesTheComparisonModeToTheNextRead(t *testin
 	mode, ok := settings["comparison_mode"]
 	if !ok || !mode.IsNull() {
 		t.Fatalf("settings.comparison_mode = %v (present %t), want null", mode, ok)
+	}
+	if estimates, ok := settings["include_estimates"]; !ok || !estimates.IsNull() {
+		t.Fatalf("settings.include_estimates = %v (present %t), want null", estimates, ok)
 	}
 	var tax bool
 	if err := settings["include_tax"].As(&tax); err != nil || !tax {

@@ -70,7 +70,8 @@ func TestGetProviderCollectionStatusDecodesItsMonthsAndMissingDays(t *testing.T)
 			"restatement":{"lastCommittedAt":"2026-11-03T02:00:00Z","records":50},
 			"amounts":[{"currency":"USD","amount":"125.50000000"}],
 			"providerTotal":{"status":"agrees","reason":null,"providerAmount":"125.52000000","costfluentAmount":"125.50000000",
-				"difference":"-0.02000000","tolerance":"1.00000000","currency":"USD","comparedAt":"2026-11-03T06:00:00Z"}}],
+				"difference":"-0.02000000","tolerance":"1.00000000","currency":"USD","comparedAt":"2026-11-03T06:00:00Z"},
+			"settlement":[{"currency":"USD","estimated":"120.00000000","billed":"125.50000000","difference":"5.50000000"}]}],
 		"missing":[{"startDate":"2026-10-10","endDate":"2026-10-11","scopes":2}]}`})
 
 	detail, err := c.GetProviderCollectionStatus(context.Background(), "prov 1")
@@ -91,6 +92,10 @@ func TestGetProviderCollectionStatusDecodesItsMonthsAndMissingDays(t *testing.T)
 		total.Difference == nil || *total.Difference != "-0.02000000" || total.ComparedAt == nil {
 		t.Fatalf("decoded provider total %+v", total)
 	}
+	if len(m.Settlement) != 1 || m.Settlement[0] != (MonthSettlement{Currency: "USD", Estimated: "120.00000000",
+		Billed: "125.50000000", Difference: "5.50000000"}) {
+		t.Fatalf("decoded settlement %+v", m.Settlement)
+	}
 	if detail.Missing[0] != (MissingRange{StartDate: "2026-10-10", EndDate: "2026-10-11", Scopes: 2}) {
 		t.Fatalf("decoded missing %+v", detail.Missing[0])
 	}
@@ -100,7 +105,8 @@ func TestGetProviderCollectionStatusKeepsWithheldAndAbsentAmountsNil(t *testing.
 	c, _ := testClient(t, stub{200, `{"summary":` + collectionStatusJSON + `,"amountsWithheldReason":"Amounts are shown to members who manage connections.",
 		"months":[{"month":"2026-10-01","isImported":true,"isImporting":false,"recordCount":3,"lastImportedAt":null,"onRequest":false,"restatement":null,
 			"amounts":null,"providerTotal":{"status":"noProviderTotal","reason":"Costfluent reads no provider total for this source.",
-				"providerAmount":null,"costfluentAmount":null,"difference":null,"tolerance":null,"currency":null,"comparedAt":null}}],
+				"providerAmount":null,"costfluentAmount":null,"difference":null,"tolerance":null,"currency":null,"comparedAt":null},
+			"settlement":null}],
 		"missing":[]}`})
 
 	detail, err := c.GetProviderCollectionStatus(context.Background(), "prov_1")
@@ -108,7 +114,7 @@ func TestGetProviderCollectionStatusKeepsWithheldAndAbsentAmountsNil(t *testing.
 		t.Fatal(err)
 	}
 	m := detail.Months[0]
-	if detail.AmountsWithheldReason == nil || m.Amounts != nil || m.Restatement != nil || m.IsImporting {
+	if detail.AmountsWithheldReason == nil || m.Amounts != nil || m.Restatement != nil || m.IsImporting || m.Settlement != nil {
 		t.Fatalf("decoded %+v", m)
 	}
 	if m.ProviderTotal.Status != "noProviderTotal" || m.ProviderTotal.Reason == nil || m.ProviderTotal.ProviderAmount != nil ||

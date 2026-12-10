@@ -141,11 +141,13 @@ var budgetLineAttrTypes = map[string]attr.Type{
 type BudgetAlertModel struct {
 	ThresholdPercent types.Int64  `tfsdk:"threshold_percent"`
 	Basis            types.String `tfsdk:"basis"`
+	AppIDs           types.List   `tfsdk:"app_ids"`
 }
 
 var budgetAlertAttrTypes = map[string]attr.Type{
 	"threshold_percent": types.Int64Type,
 	"basis":             types.StringType,
+	"app_ids":           types.ListType{ElemType: types.StringType},
 }
 
 // budgetAlertBases are the bases in the order the API returns a budget's thresholds.
@@ -184,6 +186,7 @@ func actualBudgetAlert(percent int64) attr.Value {
 	return types.ObjectValueMust(budgetAlertAttrTypes, map[string]attr.Value{
 		"threshold_percent": types.Int64Value(percent),
 		"basis":             types.StringValue(costfluent.BudgetAlertBasisActual),
+		"app_ids":           types.ListNull(types.StringType),
 	})
 }
 
@@ -352,7 +355,8 @@ func (r *BudgetResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 				Optional:    true,
 				ElementType: types.StringType,
 				Description: "Notification channels every alert threshold delivers to. Removing them stops the " +
-					"budget's notifications without recreating it. A budget without alert thresholds keeps none.",
+					"budget's notifications without recreating it. A budget without alert thresholds keeps none. " +
+					"Conflicts with alerts[].app_ids, which names each threshold's own channels.",
 			},
 			"alerts": schema.ListNestedAttribute{
 				Optional: true,
@@ -374,7 +378,8 @@ func (r *BudgetResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 						"threshold_percent": schema.Int64Attribute{
 							Required: true,
 							Description: "Alert threshold as a percentage of the current period's amount (1-200). When several " +
-								"are crossed at once, only the highest notifies, the actual one at an equal percent.",
+								"are crossed at once, each channel hears once, about the highest crossed threshold that names " +
+								"it, the actual one at an equal percent.",
 							Validators: []validator.Int64{
 								int64validator.Between(1, 200),
 							},
@@ -388,6 +393,16 @@ func (r *BudgetResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 								"the threshold. Defaults to actual. A usage budget takes no forecast threshold.",
 							Validators: []validator.String{
 								stringvalidator.OneOf(budgetAlertBases...),
+							},
+						},
+						"app_ids": schema.ListAttribute{
+							Optional:    true,
+							ElementType: types.StringType,
+							Description: "Notification channels this threshold alone delivers to. Once any threshold names " +
+								"its own, a threshold that names none delivers to none. Each channel hears a crossing once, " +
+								"about the highest crossed threshold that names it. Conflicts with the budget's app_ids.",
+							Validators: []validator.List{
+								listvalidator.ConflictsWith(path.MatchRoot("app_ids")),
 							},
 						},
 					},
@@ -733,7 +748,11 @@ func (r *BudgetResource) Update(ctx context.Context, req resource.UpdateRequest,
 	if !plan.UsageUnit.Equal(state.UsageUnit) {
 		input.UsageUnit = knownString(plan.UsageUnit)
 	}
-	if !plan.AppIDs.Equal(state.AppIDs) {
+	planPerThreshold := alertChannelsPerThreshold(ctx, plan.Alerts, &resp.Diagnostics)
+	statePerThreshold := alertChannelsPerThreshold(ctx, state.Alerts, &resp.Diagnostics)
+	// The API refuses the budget's channels beside a threshold's. Leaving per-threshold lists for
+	// none clears them with an empty budget list, since the thresholds then send none of their own.
+	if !planPerThreshold && (!plan.AppIDs.Equal(state.AppIDs) || (statePerThreshold && plan.AppIDs.IsNull())) {
 		// The API reads an empty list as "remove every channel" and an absent one as "leave them".
 		appIDs := []string{}
 		if !plan.AppIDs.IsNull() {
@@ -878,14 +897,35 @@ func plannedAlerts(ctx context.Context, list types.List, diags *diag.Diagnostics
 	}
 	var models []BudgetAlertModel
 	diags.Append(list.ElementsAs(ctx, &models, false)...)
+	perThreshold := slices.ContainsFunc(models, func(m BudgetAlertModel) bool { return !m.AppIDs.IsNull() })
 	alerts := make([]costfluent.BudgetAlertInput, 0, len(models))
 	for _, m := range models {
-		alerts = append(alerts, costfluent.BudgetAlertInput{
+		alert := costfluent.BudgetAlertInput{
 			ThresholdPercent: int(m.ThresholdPercent.ValueInt64()),
 			Basis:            m.Basis.ValueString(),
-		})
+		}
+		// Once one threshold names its own channels, every threshold sends its list, a null one as
+		// empty, so a threshold the configuration gives none keeps none rather than what it held.
+		if perThreshold {
+			appIDs := []string{}
+			if !m.AppIDs.IsUnknown() && !m.AppIDs.IsNull() {
+				diags.Append(m.AppIDs.ElementsAs(ctx, &appIDs, false)...)
+			}
+			alert.AppIDs = &appIDs
+		}
+		alerts = append(alerts, alert)
 	}
 	return alerts, !diags.HasError()
+}
+
+// alertChannelsPerThreshold reports whether a list of alerts names any threshold's own channels.
+func alertChannelsPerThreshold(ctx context.Context, list types.List, diags *diag.Diagnostics) bool {
+	if list.IsNull() || list.IsUnknown() {
+		return false
+	}
+	var models []BudgetAlertModel
+	diags.Append(list.ElementsAs(ctx, &models, false)...)
+	return slices.ContainsFunc(models, func(m BudgetAlertModel) bool { return !m.AppIDs.IsNull() })
 }
 
 // samePeriods holds two period lists equal when their days match and their amounts are the same
@@ -964,15 +1004,27 @@ func mapBudgetToModel(b *costfluent.Budget, model *BudgetResourceModel) diag.Dia
 	unconvertedList, d := types.ListValueFrom(context.Background(), types.ObjectType{AttrTypes: budgetCurrencyAmountAttrTypes}, unconverted)
 	model.Unconverted = unconvertedList
 	diags.Append(d...)
-	// Every threshold names the same channels, so the first one speaks for the budget.
-	var appIDs []string
-	if len(b.Alerts) > 0 {
-		appIDs = b.Alerts[0].AppIDs
+	// The thresholds' channels read into the budget's app_ids while every threshold names the same
+	// ones and the configuration names none of its own; otherwise each threshold reads its own, so a
+	// list set outside Terraform shows as a change rather than hiding behind the first threshold's.
+	var prior []BudgetAlertModel
+	if !model.Alerts.IsNull() && !model.Alerts.IsUnknown() {
+		diags.Append(model.Alerts.ElementsAs(context.Background(), &prior, false)...)
 	}
-	if len(appIDs) > 0 || !model.AppIDs.IsNull() {
-		var d diag.Diagnostics
-		model.AppIDs, d = types.ListValueFrom(context.Background(), types.StringType, appIDs)
-		diags.Append(d...)
+	perThreshold := slices.ContainsFunc(prior, func(m BudgetAlertModel) bool { return !m.AppIDs.IsNull() }) ||
+		!sameAlertChannels(b.Alerts)
+	if perThreshold {
+		model.AppIDs = types.ListNull(types.StringType)
+	} else {
+		var appIDs []string
+		if len(b.Alerts) > 0 {
+			appIDs = b.Alerts[0].AppIDs
+		}
+		if len(appIDs) > 0 || !model.AppIDs.IsNull() {
+			var d diag.Diagnostics
+			model.AppIDs, d = types.ListValueFrom(context.Background(), types.StringType, appIDs)
+			diags.Append(d...)
+		}
 	}
 
 	if len(b.Alerts) == 0 {
@@ -981,14 +1033,56 @@ func mapBudgetToModel(b *costfluent.Budget, model *BudgetResourceModel) diag.Dia
 	}
 	alerts := make([]BudgetAlertModel, 0, len(b.Alerts))
 	for _, a := range b.Alerts {
-		alerts = append(alerts, BudgetAlertModel{
+		alert := BudgetAlertModel{
 			ThresholdPercent: types.Int64Value(int64(a.ThresholdPercent)),
 			Basis:            types.StringValue(a.Basis),
-		})
+			AppIDs:           types.ListNull(types.StringType),
+		}
+		if perThreshold {
+			priorIDs := types.ListNull(types.StringType)
+			for _, p := range prior {
+				if p.ThresholdPercent.ValueInt64() == int64(a.ThresholdPercent) && p.Basis.ValueString() == a.Basis {
+					priorIDs = p.AppIDs
+				}
+			}
+			// A threshold the configuration gives no list holds none, which the API answers empty.
+			if len(a.AppIDs) > 0 || !priorIDs.IsNull() {
+				var d diag.Diagnostics
+				alert.AppIDs, d = types.ListValueFrom(context.Background(), types.StringType, keptOrder(priorIDs, a.AppIDs))
+				diags.Append(d...)
+			}
+		}
+		alerts = append(alerts, alert)
 	}
 	list, d := types.ListValueFrom(context.Background(), types.ObjectType{AttrTypes: budgetAlertAttrTypes}, alerts)
 	model.Alerts = list
 	return append(diags, d...)
+}
+
+// sameAlertChannels reports whether every threshold names the same channels, in any order.
+func sameAlertChannels(alerts []costfluent.BudgetAlert) bool {
+	for _, a := range alerts[min(1, len(alerts)):] {
+		if len(a.AppIDs) != len(alerts[0].AppIDs) || !sameSet(a.AppIDs, alerts[0].AppIDs) {
+			return false
+		}
+	}
+	return true
+}
+
+// keptOrder is the API's ids in the order the prior state wrote them when they are the same set,
+// so a list the API answers in another order plans no change.
+func keptOrder(prior types.List, ids []string) []string {
+	if prior.IsNull() || prior.IsUnknown() {
+		return ids
+	}
+	var written []string
+	if diags := prior.ElementsAs(context.Background(), &written, false); diags.HasError() {
+		return ids
+	}
+	if len(written) == len(ids) && sameSet(written, ids) {
+		return written
+	}
+	return ids
 }
 
 // mapBudgetPeriods takes the API's periods, keeping each prior amount written at another scale.
@@ -1440,6 +1534,7 @@ func v0Alerts(ctx context.Context, value any, diags *diag.Diagnostics) types.Lis
 		alerts = append(alerts, BudgetAlertModel{
 			ThresholdPercent: types.Int64Value(n),
 			Basis:            types.StringValue(costfluent.BudgetAlertBasisActual),
+			AppIDs:           types.ListNull(types.StringType),
 		})
 	}
 	list, d := types.ListValueFrom(ctx, elementType, alerts)

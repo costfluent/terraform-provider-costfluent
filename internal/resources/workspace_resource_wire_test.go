@@ -74,8 +74,8 @@ func fakeWorkspaces(api *fakeapi.Server) {
 				"recordDay":                      16,
 				"reportDefaults": map[string]any{
 					"dateInterval": "thisMonth", "dateBin": "day", "includeCredits": false,
-					"includeRefunds": false, "includeTax": true, "amortize": true,
-					"showForecast": false, "compareToLastPeriod": true,
+					"includeRefunds": false, "includeTax": true, "amortize": true, "amount": "effective",
+					"showForecast": false, "compareToLastPeriod": true, "includeEstimates": true,
 				},
 				"providerCount": 0,
 				"createdAt":     "2026-10-01T09:30:00Z",
@@ -94,6 +94,14 @@ func fakeWorkspaces(api *fakeapi.Server) {
 					current, _ := obj[k].(map[string]any)
 					for part, value := range parts {
 						current[part] = workspaceStoredSpelling(part, value)
+					}
+					// The amount wins over amortize, which the API answers as true exactly on
+					// effective cost; amortize named alone reads billed or effective cost.
+					if amount, named := parts["amount"].(string); named {
+						current["amortize"] = amount == "effective"
+					} else if amortize, named := parts["amortize"].(bool); named && amortize != (current["amount"] == "effective") {
+						// The amortize the stored amount reads keeps it, as an older client echoes it back.
+						current["amount"] = map[bool]string{true: "effective", false: "billed"}[amortize]
 					}
 					continue
 				}
@@ -768,7 +776,7 @@ func TestWorkspaceReportDefaultsSendOnlyWhatTheConfigurationNames(t *testing.T) 
 	})
 }
 
-// Each report default flag travels under its own field both ways. The steps turn the four flags
+// Each report default flag travels under its own field both ways. The steps turn the five flags
 // away from the API's defaults one at a time, so every pair of them holds different values at some
 // step and a flag sent as, or read from, another flag's field shows in the request or in state.
 func TestWorkspaceReportDefaultsSendAndReadEachFlagByItsOwnField(t *testing.T) {
@@ -794,21 +802,23 @@ func TestWorkspaceReportDefaultsSendAndReadEachFlagByItsOwnField(t *testing.T) {
 			return nil
 		}
 	}
-	stateFlags := func(credits, refunds, forecast, compare string) resource.TestCheckFunc {
+	stateFlags := func(credits, refunds, forecast, compare, estimates string) resource.TestCheckFunc {
 		return resource.ComposeAggregateTestCheckFunc(
 			resource.TestCheckResourceAttr("costfluent_workspace.w", "report_defaults.include_credits", credits),
 			resource.TestCheckResourceAttr("costfluent_workspace.w", "report_defaults.include_refunds", refunds),
 			resource.TestCheckResourceAttr("costfluent_workspace.w", "report_defaults.show_forecast", forecast),
 			resource.TestCheckResourceAttr("costfluent_workspace.w", "report_defaults.compare_to_last_period", compare),
+			resource.TestCheckResourceAttr("costfluent_workspace.w", "report_defaults.include_estimates", estimates),
 		)
 	}
 	const (
-		credits  = "    include_credits = true\n"
-		refunds  = "    include_refunds = true\n"
-		forecast = "    show_forecast = true\n"
-		compare  = "    compare_to_last_period = false\n"
+		credits   = "    include_credits = true\n"
+		refunds   = "    include_refunds = true\n"
+		forecast  = "    show_forecast = true\n"
+		compare   = "    compare_to_last_period = false\n"
+		estimates = "    include_estimates = false\n"
 	)
-	allFlags := flagsConfig(credits + refunds + forecast + compare)
+	allFlags := flagsConfig(credits + refunds + forecast + compare + estimates)
 
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
@@ -817,21 +827,30 @@ func TestWorkspaceReportDefaultsSendAndReadEachFlagByItsOwnField(t *testing.T) {
 				Config: flagsConfig(credits),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					sentDefaults(map[string]any{"includeCredits": true}),
-					stateFlags("true", "false", "false", "true"),
+					stateFlags("true", "false", "false", "true", "true"),
 				),
 			},
 			{
 				Config: flagsConfig(credits + refunds),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					sentDefaults(map[string]any{"includeCredits": true, "includeRefunds": true}),
-					stateFlags("true", "true", "false", "true"),
+					stateFlags("true", "true", "false", "true", "true"),
 				),
 			},
 			{
 				Config: flagsConfig(credits + refunds + forecast),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					sentDefaults(map[string]any{"includeCredits": true, "includeRefunds": true, "showForecast": true}),
-					stateFlags("true", "true", "true", "true"),
+					stateFlags("true", "true", "true", "true", "true"),
+				),
+			},
+			{
+				Config: flagsConfig(credits + refunds + forecast + compare),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					sentDefaults(map[string]any{
+						"includeCredits": true, "includeRefunds": true, "showForecast": true, "compareToLastPeriod": false,
+					}),
+					stateFlags("true", "true", "true", "false", "true"),
 				),
 			},
 			{
@@ -839,8 +858,9 @@ func TestWorkspaceReportDefaultsSendAndReadEachFlagByItsOwnField(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					sentDefaults(map[string]any{
 						"includeCredits": true, "includeRefunds": true, "showForecast": true, "compareToLastPeriod": false,
+						"includeEstimates": false,
 					}),
-					stateFlags("true", "true", "true", "false"),
+					stateFlags("true", "true", "true", "false", "false"),
 				),
 			},
 			{
@@ -865,8 +885,9 @@ func TestWorkspaceReportDefaultsSendAndReadEachFlagByItsOwnField(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					sentDefaults(map[string]any{
 						"includeCredits": true, "includeRefunds": true, "showForecast": true, "compareToLastPeriod": false,
+						"includeEstimates": false,
 					}),
-					stateFlags("true", "true", "true", "false"),
+					stateFlags("true", "true", "true", "false", "false"),
 				),
 			},
 		},
@@ -1028,4 +1049,41 @@ func TestWorkspaceRecordDayOutsideOneToTwentyEightIsRefusedAtPlan(t *testing.T) 
 			}},
 		})
 	}
+}
+
+// The defaults' amount is sent alone when configured, read back with the amortize it implies and
+// planning no drift; naming amortize beside it is refused at plan.
+func TestWorkspaceReportDefaultsAmountIsSentAndReadBack(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeWorkspaces(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:      workspaceConfig(api, "Platform", "  report_defaults = { amount = \"list\", amortize = false }\n"),
+				ExpectError: regexp.MustCompile(`Invalid Attribute Combination`),
+			},
+			{
+				Config: workspaceConfig(api, "Platform", "  report_defaults = { amount = \"contracted\" }\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_workspace.w", "report_defaults.amount", "contracted"),
+					resource.TestCheckResourceAttr("costfluent_workspace.w", "report_defaults.amortize", "false"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/workspaces/"+workspaceOnlyID(t, api))
+						sent, ok := update.Body["reportDefaults"].(map[string]any)
+						if !ok || len(sent) != 1 || sent["amount"] != "contracted" {
+							return fmt.Errorf("update body = %s, want reportDefaults amount only", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config:   workspaceConfig(api, "Platform", "  report_defaults = { amount = \"contracted\" }\n"),
+				PlanOnly: true,
+			},
+		},
+	})
 }

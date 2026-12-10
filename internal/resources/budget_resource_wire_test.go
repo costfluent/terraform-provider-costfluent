@@ -106,11 +106,7 @@ func fakeBudgets(api *fakeapi.Server) {
 				setPeriods(obj, sent)
 			}
 			if sent, ok := body["alerts"].([]any); ok {
-				current := channels(nil)
-				if prior, _ := obj["alerts"].([]any); len(prior) > 0 {
-					current = prior[0].(map[string]any)["appIds"].([]any)
-				}
-				obj["alerts"] = replaceAlerts(obj["alerts"].([]any), sent, current)
+				obj["alerts"] = replaceAlerts(obj["alerts"].([]any), sent, sharedChannels(obj["alerts"].([]any)))
 			}
 			if ids, ok := body["appIds"]; ok {
 				for _, a := range obj["alerts"].([]any) {
@@ -168,7 +164,8 @@ func setLines(obj map[string]any, sent any) {
 }
 
 // replaceAlerts is the sent thresholds in the API's order: a basis left out is actual, one kept at
-// the same percent and basis keeps whether it fired, and a new one starts armed on appIDs.
+// the same percent and basis keeps whether it fired and its channels, a new one starts armed on
+// appIDs, and one sent with its own appIds takes them.
 func replaceAlerts(prior, sent, appIDs []any) []any {
 	alerts := make([]any, 0, len(sent))
 	for _, a := range sent {
@@ -181,7 +178,11 @@ func replaceAlerts(prior, sent, appIDs []any) []any {
 		for _, p := range prior {
 			if p := p.(map[string]any); p["thresholdPercent"] == a["thresholdPercent"] && p["basis"] == basis {
 				alert["isTriggered"] = p["isTriggered"]
+				alert["appIds"] = p["appIds"]
 			}
+		}
+		if own, ok := a["appIds"]; ok {
+			alert["appIds"] = channels(own)
 		}
 		alerts = append(alerts, alert)
 	}
@@ -221,7 +222,22 @@ func eightDecimals(sent any) any {
 	return string(canonical)
 }
 
-// channels is the per-threshold appIds the API answers: every threshold names the budget's channels.
+// sharedChannels is the list every held threshold names, the one a new threshold takes; none when
+// their lists differ.
+func sharedChannels(alerts []any) []any {
+	if len(alerts) == 0 {
+		return []any{}
+	}
+	first := fmt.Sprint(alerts[0].(map[string]any)["appIds"])
+	for _, a := range alerts[1:] {
+		if fmt.Sprint(a.(map[string]any)["appIds"]) != first {
+			return []any{}
+		}
+	}
+	return alerts[0].(map[string]any)["appIds"].([]any)
+}
+
+// channels is a sent appIds list as the API answers it, an absent one as none.
 func channels(sent any) []any {
 	if ids, ok := sent.([]any); ok {
 		return ids
@@ -1682,6 +1698,213 @@ func TestBudgetLinesKeepTheConfiguredOrder(t *testing.T) {
 				Check:  resource.TestCheckResourceAttr("costfluent_budget.b", "lines.#", "0"),
 			},
 			{Config: budgetConfig(api, "Platform", "500", "  split = { dimension = \"serviceName\" }\n  lines = []\n"), PlanOnly: true},
+		},
+	})
+}
+
+const perThresholdAlerts = `  alerts = [
+    { threshold_percent = 80, app_ids = ["app_email"] },
+    { threshold_percent = 100 },
+  ]
+`
+
+// sentAlertChannels is each sent threshold's appIds, or "absent" for one sent without them.
+func sentAlertChannels(body map[string]any) []string {
+	alerts, _ := body["alerts"].([]any)
+	out := make([]string, 0, len(alerts))
+	for _, a := range alerts {
+		if ids, ok := a.(map[string]any)["appIds"]; ok {
+			out = append(out, fmt.Sprint(ids))
+		} else {
+			out = append(out, "absent")
+		}
+	}
+	return out
+}
+
+// A threshold that names its own channel sends every threshold its list, one naming none as empty,
+// and no budget list; state holds each threshold's own and an import reads them back alike.
+func TestBudgetAlertChannels_CreatePerThreshold(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+	importID := func(*terraform.State) (string, error) {
+		return testWorkspace + ":" + budgetOnlyID(t, api), nil
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: budgetConfig(api, "Platform", "500", perThresholdAlerts),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.b", "alerts.0.app_ids.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "alerts.0.app_ids.0", "app_email"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "alerts.1.app_ids.#"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "app_ids.#"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/budgets")
+						got := sentAlertChannels(create.Body)
+						if _, budgetList := create.Body["appIds"]; budgetList || !slices.Equal(got, []string{"[app_email]", "[]"}) {
+							return fmt.Errorf("create body = %s, want each threshold's list and no appIds", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:      "costfluent_budget.b",
+				ImportState:       true,
+				ImportStateKind:   resource.ImportBlockWithID,
+				ImportStateIdFunc: importID,
+				ImportPlanChecks: resource.ImportPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				ResourceName:            "costfluent_budget.b",
+				ImportState:             true,
+				ImportStateIdFunc:       importID,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"workspace_id"},
+			},
+		},
+	})
+}
+
+// Moving from the budget's channels to a threshold's and back changes the same budget in place:
+// per-threshold lists go without a budget list, and the budget list returns as one list that every
+// threshold takes, clearing what a threshold named alone.
+func TestBudgetAlertChannels_MoveBetweenBudgetAndThresholdsInPlace(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+	lastUpdate := func() fakeapi.Request {
+		return api.LastRequest(http.MethodPut, "/v1/budgets/"+budgetOnlyID(t, api))
+	}
+	shared := "  alerts = [{ threshold_percent = 80 }, { threshold_percent = 100 }]\n  app_ids = [\"app_slack\"]\n"
+	none := "  alerts = [{ threshold_percent = 80 }, { threshold_percent = 100 }]\n"
+	var id string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: budgetConfig(api, "Platform", "500", shared),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.b", "app_ids.0", "app_slack"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "alerts.0.app_ids.#"),
+					func(s *terraform.State) error {
+						id = s.RootModule().Resources["costfluent_budget.b"].Primary.ID
+						return nil
+					},
+				),
+			},
+			{
+				Config: budgetConfig(api, "Platform", "500", perThresholdAlerts),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("costfluent_budget.b", plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPtr("costfluent_budget.b", "id", &id),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "alerts.0.app_ids.0", "app_email"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "alerts.1.app_ids.#"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "app_ids.#"),
+					func(*terraform.State) error {
+						update := lastUpdate()
+						got := sentAlertChannels(update.Body)
+						if _, budgetList := update.Body["appIds"]; budgetList || !slices.Equal(got, []string{"[app_email]", "[]"}) {
+							return fmt.Errorf("update body = %s, want each threshold's list and no appIds", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: budgetConfig(api, "Platform", "500", shared),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPtr("costfluent_budget.b", "id", &id),
+					resource.TestCheckResourceAttr("costfluent_budget.b", "app_ids.0", "app_slack"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "alerts.0.app_ids.#"),
+					func(*terraform.State) error {
+						update := lastUpdate()
+						if ids, ok := update.Body["appIds"].([]any); !ok || len(ids) != 1 || ids[0] != "app_slack" {
+							return fmt.Errorf("update body = %s, want appIds [app_slack]", update.Raw)
+						}
+						if got := sentAlertChannels(update.Body); !slices.Equal(got, []string{"absent", "absent"}) {
+							return fmt.Errorf("update body = %s, want thresholds without lists", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			// Back to per-threshold lists, then to none at all: an empty budget list clears them.
+			{Config: budgetConfig(api, "Platform", "500", perThresholdAlerts)},
+			{
+				Config: budgetConfig(api, "Platform", "500", none),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "app_ids.#"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.b", "alerts.0.app_ids.#"),
+					func(*terraform.State) error {
+						update := lastUpdate()
+						if ids, ok := update.Body["appIds"].([]any); !ok || len(ids) != 0 {
+							return fmt.Errorf("update body = %s, want appIds []", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// An import reads a shared list into the budget's app_ids and differing lists per threshold, so
+// either configuration imports with nothing to plan.
+func TestBudgetAlertChannels_ImportReadsSharedOrPerThreshold(t *testing.T) {
+	t.Parallel()
+	for name, attrs := range map[string]string{
+		"shared":        "  alerts = [{ threshold_percent = 80 }, { threshold_percent = 100 }]\n  app_ids = [\"app_slack\"]\n",
+		"per threshold": perThresholdAlerts,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			api := fakeapi.New(t)
+			fakeBudgets(api)
+			importID := func(*terraform.State) (string, error) {
+				return testWorkspace + ":" + budgetOnlyID(t, api), nil
+			}
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: factories,
+				Steps: []resource.TestStep{
+					{Config: budgetConfig(api, "Platform", "500", attrs)},
+					{
+						ResourceName:      "costfluent_budget.b",
+						ImportState:       true,
+						ImportStateKind:   resource.ImportBlockWithID,
+						ImportStateIdFunc: importID,
+						ImportPlanChecks: resource.ImportPlanChecks{
+							PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+						},
+					},
+				},
+			})
+		})
+	}
+}
+
+// The budget's app_ids beside a threshold's own is refused at plan, before any request.
+func TestBudgetAlertChannels_BudgetAndThresholdListsConflict(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:      budgetConfig(api, "Platform", "500", perThresholdAlerts+"  app_ids = [\"app_slack\"]\n"),
+				ExpectError: regexp.MustCompile(`(?s)Invalid Attribute Combination`),
+			},
 		},
 	})
 }

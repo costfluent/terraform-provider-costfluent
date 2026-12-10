@@ -90,7 +90,7 @@ Required:
 
 Optional:
 
-- `key` (String) What the dimension needs to name a group, and only Tag and VirtualTag take one: the tag key, at most 128 characters, for Tag; the `id` of a `costfluent_virtual_tag`, not its `key`, for VirtualTag.
+- `key` (String) What the dimension needs to name a group, and only Tag and VirtualTag take one: the tag key, at most 142 characters, for Tag; the `id` of a `costfluent_virtual_tag`, not its `key`, for VirtualTag.
 
 ## Import
 

@@ -64,8 +64,10 @@ var reportDefaultsAttrTypes = map[string]attr.Type{
 	"include_refunds":        types.BoolType,
 	"include_tax":            types.BoolType,
 	"amortize":               types.BoolType,
+	"amount":                 types.StringType,
 	"show_forecast":          types.BoolType,
 	"compare_to_last_period": types.BoolType,
+	"include_estimates":      types.BoolType,
 }
 
 func NewWorkspaceResource() resource.Resource {
@@ -214,12 +216,33 @@ func (r *WorkspaceResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 						Computed:    true,
 						Description: "The granularity: day, week, month, quarter or cumulative.",
 					},
-					"include_credits":        schema.BoolAttribute{Optional: true, Computed: true},
-					"include_refunds":        schema.BoolAttribute{Optional: true, Computed: true},
-					"include_tax":            schema.BoolAttribute{Optional: true, Computed: true},
-					"amortize":               schema.BoolAttribute{Optional: true, Computed: true},
+					"include_credits": schema.BoolAttribute{Optional: true, Computed: true},
+					"include_refunds": schema.BoolAttribute{Optional: true, Computed: true},
+					"include_tax":     schema.BoolAttribute{Optional: true, Computed: true},
+					"amortize": schema.BoolAttribute{
+						Optional:    true,
+						Computed:    true,
+						Description: "Whether new reports read effective rather than billed cost; read back as true exactly when `amount` is `effective`.",
+					},
+					"amount": schema.StringAttribute{
+						Optional: true,
+						Computed: true,
+						Description: "Which cost new reports sum: `billed`, `effective`, `list` or `contracted`. Set it or " +
+							"`amortize`, not both; left out, `amortize` decides, and with neither the workspace keeps its own.",
+						Validators: []validator.String{
+							stringvalidator.OneOf(costfluent.Amounts()...),
+							stringvalidator.ConflictsWith(path.MatchRelative().AtParent().AtName("amortize")),
+						},
+					},
 					"show_forecast":          schema.BoolAttribute{Optional: true, Computed: true},
 					"compare_to_last_period": schema.BoolAttribute{Optional: true, Computed: true},
+					"include_estimates": schema.BoolAttribute{
+						Optional: true,
+						Computed: true,
+						Description: "Whether new reports show the unbilled-day estimates of each source billed by the " +
+							"month beside their billed cost, and whether the workspace forecast counts them. On unless " +
+							"turned off.",
+					},
 				},
 			},
 			"provider_count": schema.Int64Attribute{
@@ -511,8 +534,10 @@ func reportDefaultsInput(value types.Object) *costfluent.ReportDefaultsInput {
 		IncludeRefunds:      knownBoolAttr(attrs["include_refunds"]),
 		IncludeTax:          knownBoolAttr(attrs["include_tax"]),
 		Amortize:            knownBoolAttr(attrs["amortize"]),
+		Amount:              knownStringAttr(attrs["amount"]),
 		ShowForecast:        knownBoolAttr(attrs["show_forecast"]),
 		CompareToLastPeriod: knownBoolAttr(attrs["compare_to_last_period"]),
+		IncludeEstimates:    knownBoolAttr(attrs["include_estimates"]),
 	}
 	if *input == (costfluent.ReportDefaultsInput{}) {
 		return nil
@@ -562,8 +587,10 @@ func mapWorkspaceToModel(ws *costfluent.Workspace, model *WorkspaceResourceModel
 		"include_refunds":        types.BoolValue(ws.ReportDefaults.IncludeRefunds),
 		"include_tax":            types.BoolValue(ws.ReportDefaults.IncludeTax),
 		"amortize":               types.BoolValue(ws.ReportDefaults.Amortize),
+		"amount":                 types.StringValue(ws.ReportDefaults.Amount),
 		"show_forecast":          types.BoolValue(ws.ReportDefaults.ShowForecast),
 		"compare_to_last_period": types.BoolValue(ws.ReportDefaults.CompareToLastPeriod),
+		"include_estimates":      types.BoolValue(ws.ReportDefaults.IncludeEstimates),
 	})
 	model.AnomaliesExcludeMarketplace = types.BoolValue(ws.AnomaliesExcludeMarketplace)
 	model.AnomaliesExcludeCommitmentFees = types.BoolValue(ws.AnomaliesExcludeCommitmentFees)

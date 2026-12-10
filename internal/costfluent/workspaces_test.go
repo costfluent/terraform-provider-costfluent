@@ -231,3 +231,67 @@ func TestUpdateWorkspaceSendsTheRecordDay(t *testing.T) {
 		t.Errorf("an unset record day was sent: %v", (*got)[1].Body)
 	}
 }
+
+// The defaults' amount is sent only when named and read back with the amortize it implies.
+// Estimates are on by default, so a workspace turns them off by sending false, and reads back
+// which way its new reports start.
+func TestUpdateWorkspaceSendsTheReportDefaultsEstimates(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"id":"ws_1","name":"Prod","timeZone":"UTC",
+			"reportDefaults":{"dateInterval":"thisMonth","dateBin":"day","includeCredits":false,"includeRefunds":false,
+			"includeTax":true,"amortize":true,"showForecast":false,"compareToLastPeriod":true,"includeEstimates":false}}`},
+		stub{200, `{"id":"ws_1","name":"Prod","timeZone":"UTC",
+			"reportDefaults":{"dateInterval":"thisMonth","dateBin":"day","includeCredits":false,"includeRefunds":false,
+			"includeTax":true,"amortize":true,"showForecast":false,"compareToLastPeriod":true,"includeEstimates":true}}`})
+
+	off := false
+	ws, err := c.UpdateWorkspace(context.Background(), "ws_1", &UpdateWorkspaceInput{
+		ReportDefaults: &ReportDefaultsInput{IncludeEstimates: &off},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, ok := (*got)[0].Body["reportDefaults"].(map[string]any)
+	if !ok || len(sent) != 1 || sent["includeEstimates"] != false {
+		t.Fatalf("reportDefaults sent = %v, want only includeEstimates false", (*got)[0].Body["reportDefaults"])
+	}
+	if ws.ReportDefaults.IncludeEstimates {
+		t.Fatalf("reportDefaults read = %+v, want estimates off", ws.ReportDefaults)
+	}
+
+	on := true
+	ws, err = c.UpdateWorkspace(context.Background(), "ws_1", &UpdateWorkspaceInput{
+		ReportDefaults: &ReportDefaultsInput{IncludeEstimates: &on},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent, _ := (*got)[1].Body["reportDefaults"].(map[string]any); sent["includeEstimates"] != true {
+		t.Fatalf("reportDefaults sent = %v, want includeEstimates true", sent)
+	}
+	if !ws.ReportDefaults.IncludeEstimates {
+		t.Fatalf("reportDefaults read = %+v, want estimates on", ws.ReportDefaults)
+	}
+}
+
+func TestUpdateWorkspaceSendsTheReportDefaultsAmount(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"ws_1","name":"Prod","timeZone":"UTC",
+		"reportDefaults":{"dateInterval":"thisMonth","dateBin":"day","includeCredits":false,"includeRefunds":false,
+		"includeTax":true,"amortize":false,"amount":"list","showForecast":false,"compareToLastPeriod":true}}`})
+
+	amount := AmountList
+	ws, err := c.UpdateWorkspace(context.Background(), "ws_1", &UpdateWorkspaceInput{
+		ReportDefaults: &ReportDefaultsInput{Amount: &amount},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sent, ok := (*got)[0].Body["reportDefaults"].(map[string]any)
+	if !ok || len(sent) != 1 || sent["amount"] != "list" {
+		t.Fatalf("reportDefaults sent = %v, want only amount", (*got)[0].Body["reportDefaults"])
+	}
+	if ws.ReportDefaults.Amount != AmountList || ws.ReportDefaults.Amortize {
+		t.Fatalf("reportDefaults read = %+v", ws.ReportDefaults)
+	}
+}

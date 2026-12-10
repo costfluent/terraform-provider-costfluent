@@ -25,3 +25,25 @@ resource "costfluent_cost_report_subscription" "weekly" {
   time_zone      = "Europe/Berlin"
   app_ids        = [costfluent_app.finance.id]
 }
+
+# The first Monday of each month, opening with the figures, then what moved by service and account
+resource "costfluent_cost_report_subscription" "monthly_review" {
+  workspace_id   = costfluent_workspace.production.id
+  cost_report_id = costfluent_cost_report.monthly.id
+  name           = "Monthly review"
+  schedule_type  = "monthly"
+  day_of_week    = "monday"
+  week_of_month  = "first"
+  app_ids        = [costfluent_app.finance.id]
+
+  blocks = [
+    { kind = "summary" },
+    {
+      kind       = "changes"
+      group_by   = [{ dimension = "ServiceName" }, { dimension = "SubAccount" }]
+      min_amount = "100"
+      direction  = "increases"
+    },
+    { kind = "text", text = "Questions about {report}? Reply to this message." },
+  ]
+}

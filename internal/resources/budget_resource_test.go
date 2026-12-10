@@ -31,6 +31,7 @@ func alertList(t *testing.T, thresholds ...int64) types.List {
 		values = append(values, types.ObjectValueMust(budgetAlertAttrTypes, map[string]attr.Value{
 			"threshold_percent": types.Int64Value(threshold),
 			"basis":             types.StringValue(costfluent.BudgetAlertBasisActual),
+			"app_ids":           types.ListNull(types.StringType),
 		}))
 	}
 	return types.ListValueMust(types.ObjectType{AttrTypes: budgetAlertAttrTypes}, values)

@@ -59,6 +59,7 @@ func fakeCostAlerts(api *fakeapi.Server) {
 			if obj["appIds"] == nil {
 				obj["appIds"] = []any{}
 			}
+			storeUnitCost(obj, body)
 			return obj
 		},
 		Created: func(obj map[string]any) fakeapi.Response {
@@ -87,6 +88,7 @@ func fakeCostAlerts(api *fakeapi.Server) {
 			if condition, sent := body["condition"]; sent {
 				obj["condition"] = storedCondition(condition)
 			}
+			storeUnitCost(obj, obj)
 			obj["updatedAt"] = "2026-10-05T11:00:00Z"
 		},
 	})
@@ -508,6 +510,19 @@ func TestCostAlertRejectsInvalidConfigurationAtPlan(t *testing.T) {
   condition = { rolling_days = 91, compare = "none", direction = "rise", by = "amount", measure = "cost" }`, `must be between 1 and 90`},
 		"an unknown severity": {`threshold_type = "absolute"
   severity = "urgent"`, `value must be one of`},
+		"a unit cost alert without its metric": {`threshold_type = "unitCostAbove"`, `needs unit_cost_metric_id`},
+		"a metric on a spend alert": {`threshold_type = "absolute"
+  unit_cost_metric_id = "bmt_requests"`, `Only a cost alert with threshold_type unitCostAbove takes`},
+		"a label filter on a spend alert": {`threshold_type = "absolute"
+  unit_cost_label_filter = [{ key = "region", values = ["eu"] }]`, `Only a cost alert with threshold_type unitCostAbove takes`},
+		"a scale of 7": {`threshold_type = "unitCostAbove"
+  unit_cost_metric_id = "bmt_requests"
+  unit_cost_scale = 7`, `value must be one of`},
+		"a label column twice": {`threshold_type = "unitCostAbove"
+  unit_cost_metric_id = "bmt_requests"
+  unit_cost_label_filter = [{ key = "region", values = ["eu"] }, { key = "Region", values = ["us"] }]`, `repeats the label column`},
+		"a metric that is no metric id": {`threshold_type = "unitCostAbove"
+  unit_cost_metric_id = "rpt_1"`, `bmt_`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -766,6 +781,127 @@ func TestCostAlertCreateWhoseFilterTranslationFailsIsTainted(t *testing.T) {
 	createWhoseFilterTranslationFailsIsTainted(t, api, "/v1/cost-alerts", "cal_", "costfluent_cost_alert.a",
 		costAlertConfig(api, "EC2 spike", 20, fmt.Sprintf("  filter = %q\n", costAlertQuery)),
 		"Failed to compare the cost alert filter")
+}
+
+// storeUnitCost answers the unit cost fields as the API does: a unitCostAbove alert's metric, label
+// filter and scale, and on any other type no metric, no labels and a scale of one.
+func storeUnitCost(obj, from map[string]any) {
+	if obj["thresholdType"] != "unitCostAbove" {
+		delete(obj, "unitCostMetricId")
+		obj["unitCostLabelFilter"] = []any{}
+		obj["unitCostScale"] = 1
+		return
+	}
+	obj["unitCostMetricId"] = from["unitCostMetricId"]
+	if labels, ok := from["unitCostLabelFilter"]; ok && labels != nil {
+		obj["unitCostLabelFilter"] = labels
+	} else if _, kept := obj["unitCostLabelFilter"]; !kept {
+		obj["unitCostLabelFilter"] = []any{}
+	}
+	if scale, ok := from["unitCostScale"]; ok && scale != nil {
+		obj["unitCostScale"] = scale
+	} else if _, kept := obj["unitCostScale"]; !kept {
+		obj["unitCostScale"] = 1
+	}
+}
+
+func costAlertUnitCostConfig(api *fakeapi.Server, threshold, attrs string) string {
+	return api.ProviderBlock() + fmt.Sprintf(`
+resource "costfluent_cost_alert" "a" {
+  workspace_id    = %q
+  name            = "Cost per request"
+  threshold_type  = %q
+  threshold_value = "0.002"
+%s}
+`, testWorkspace, threshold, attrs)
+}
+
+// A unit cost alert sends its metric, label filter and scale as the contract spells them, changes
+// one alone in place, and a switch to another type clears them; taking the label filter away from a
+// unit cost alert replaces it, since an update cannot send an empty one.
+func TestCostAlertUnitCostIsSentChangedAndClearedBySwitchingType(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	labelled := `  unit_cost_metric_id    = "bmt_requests"
+  unit_cost_label_filter = [{ key = "region", values = ["eu"] }]
+  unit_cost_scale        = %d
+`
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: costAlertUnitCostConfig(api, "unitCostAbove", fmt.Sprintf(labelled, 1000)),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "threshold_type", "unitCostAbove"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "unit_cost_metric_id", "bmt_requests"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "unit_cost_label_filter.0.key", "region"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "unit_cost_scale", "1000"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/cost-alerts")
+						labels, _ := create.Body["unitCostLabelFilter"].([]any)
+						if create.Body["thresholdType"] != "unitCostAbove" || create.Body["unitCostMetricId"] != "bmt_requests" ||
+							create.Body["unitCostScale"] != float64(1000) || len(labels) != 1 {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:      "costfluent_cost_alert.a",
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + costAlertOnlyID(t, api), nil
+				},
+			},
+			{
+				Config: costAlertUnitCostConfig(api, "unitCostAbove", fmt.Sprintf(labelled, 1_000_000)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.a", plancheck.ResourceActionUpdate)},
+				},
+				Check: func(*terraform.State) error {
+					update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+					if update.Body["unitCostScale"] != float64(1_000_000) || len(update.Body) != 1 {
+						return fmt.Errorf("update body = %s, want the scale alone", update.Raw)
+					}
+					return nil
+				},
+			},
+			{
+				Config: costAlertUnitCostConfig(api, "unitCostAbove", "  unit_cost_metric_id = \"bmt_requests\"\n  unit_cost_scale = 1000000\n"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.a", plancheck.ResourceActionReplace)},
+				},
+				Check: resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "unit_cost_label_filter.#"),
+			},
+			{
+				Config: costAlertUnitCostConfig(api, "absolute", ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.a", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "threshold_type", "absolute"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "unit_cost_metric_id"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "unit_cost_scale"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+						for _, key := range []string{"unitCostMetricId", "unitCostLabelFilter", "unitCostScale"} {
+							if _, sent := update.Body[key]; sent {
+								return fmt.Errorf("a switch to absolute sent %s: %s", key, update.Raw)
+							}
+						}
+						if update.Body["thresholdType"] != "absolute" {
+							return fmt.Errorf("update body = %s, want the new type", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
 }
 
 func costAlertConditionConfig(api *fakeapi.Server, attrs string) string {

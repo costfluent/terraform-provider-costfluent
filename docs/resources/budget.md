@@ -23,8 +23,9 @@ resource "costfluent_budget" "monthly" {
 
   # Alert thresholds, as percentages of the current period's amount: the actual ones, held against
   # the spend so far, lowest first, then the forecast ones, which notify once a period when the
-  # forecast for the period's end reaches them. When several are crossed at once, only the highest
-  # notifies. Changing them updates the budget in place.
+  # forecast for the period's end reaches them. When several are crossed at once, each channel hears
+  # once, about the highest crossed threshold that names it. Changing them updates the budget in
+  # place.
   alerts = [
     { threshold_percent = 50 },
     { threshold_percent = 80 },
@@ -34,6 +35,21 @@ resource "costfluent_budget" "monthly" {
 
   # Notification channels every threshold delivers to, by ID.
   app_ids = ["app_AAAAAAAAAAAAAAAAAAAAAA"]
+}
+
+# Each threshold sends to its own channels: the team's Slack hears 50%, finance's email 100%.
+# A threshold that names none sends only the in-product notification. Conflicts with app_ids.
+resource "costfluent_budget" "routed" {
+  name       = "Routed Cloud Budget"
+  amount     = "10000"
+  currency   = "EUR"
+  start_date = "2026-01-01"
+
+  alerts = [
+    { threshold_percent = 50, app_ids = ["app_BBBBBBBBBBBBBBBBBBBBBB"] },
+    { threshold_percent = 80 },
+    { threshold_percent = 100, app_ids = ["app_CCCCCCCCCCCCCCCCCCCCCC"] },
+  ]
 }
 
 resource "costfluent_segment" "platform" {
@@ -129,7 +145,7 @@ resource "costfluent_budget" "by_service" {
 
 - `alerts` (Attributes List) Alert thresholds, at least one: the actual ones lowest first, then the forecast ones lowest first, each percent once per basis. Defaults to actual thresholds at 50, 80 and 100 percent. Changing them updates the budget in place: a threshold kept at the same percent and basis keeps whether it fired this period, a new one starts armed, and one left out is removed. (see [below for nested schema](#nestedatt--alerts))
 - `amount` (String) The same amount for every period, as a decimal string with at most two decimals ("1250.50"), so it is never rounded through a float: money in currency, or for a usage budget a quantity in usage_unit. The same number at another scale is not a change. Exactly one of amount and periods.
-- `app_ids` (List of String) Notification channels every alert threshold delivers to. Removing them stops the budget's notifications without recreating it. A budget without alert thresholds keeps none.
+- `app_ids` (List of String) Notification channels every alert threshold delivers to. Removing them stops the budget's notifications without recreating it. A budget without alert thresholds keeps none. Conflicts with alerts[].app_ids, which names each threshold's own channels.
 - `carry_on` (Boolean) Whether a day after the last stored period falls in a period carrying the last amount on (true, the default) or the budget ends with its last stored period (false).
 - `cost_report_id` (String) Saved cost report whose total the budget tracks: its filter, virtual tags and money settings. Conflicts with segment_id; a usage budget requires it. A report carries at most one cost budget and one usage budget. Changing or removing it moves the same budget in place.
 - `interval_count` (Number) How many interval_units each period lasts: a quarter is 3 months. Defaults to 1. Changing it recreates the budget.
@@ -161,10 +177,11 @@ resource "costfluent_budget" "by_service" {
 
 Required:
 
-- `threshold_percent` (Number) Alert threshold as a percentage of the current period's amount (1-200). When several are crossed at once, only the highest notifies, the actual one at an equal percent.
+- `threshold_percent` (Number) Alert threshold as a percentage of the current period's amount (1-200). When several are crossed at once, each channel hears once, about the highest crossed threshold that names it, the actual one at an equal percent.
 
 Optional:
 
+- `app_ids` (List of String) Notification channels this threshold alone delivers to. Once any threshold names its own, a threshold that names none delivers to none. Each channel hears a crossing once, about the highest crossed threshold that names it. Conflicts with the budget's app_ids.
 - `basis` (String) What the threshold is held against: actual, the spend so far in the period, or forecast, the forecast for the period's end, which notifies once a period when it reaches the threshold. Defaults to actual. A usage budget takes no forecast threshold.
 
 

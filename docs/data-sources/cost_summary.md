@@ -53,7 +53,9 @@ output "production_amortized" {
 
 ### Optional
 
+- `amount` (String) Which cost the read sums: `billed`, `effective`, `list` or `contracted`. List and contracted count only the rows whose source states them and leave the rest out of every figure. Defaults to `effective`.
 - `filter` (String) Cost filter expression.
+- `include_estimates` (Boolean) Adds the unbilled-day estimates of each source billed by the month: its last billed month's cost per day, carried onto each later day up to yesterday until the next bill replaces them. They are read apart, in `total_estimated_cost`, and every other figure stays billed. Defaults to false, which leaves them null.
 - `workspace_id` (String) Workspace ID. Uses the provider's workspace if not specified, and the whole organization when neither is set.
 
 ### Read-Only
@@ -64,4 +66,5 @@ output "production_amortized" {
 - `currency` (String) Currency code. Null when the window mixes currencies.
 - `total_amortized_cost` (String) Total amortized cost.
 - `total_cost` (String) Total cost for the window.
+- `total_estimated_cost` (String) With `include_estimates`, the window's unbilled-day estimates, outside `total_cost` and every other figure. Null otherwise, and when `total_cost` is.
 - `total_list_cost` (String) Total cost at list prices.

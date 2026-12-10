@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -57,6 +58,9 @@ type CostAlertResourceModel struct {
 	GroupBy                    types.Object `tfsdk:"group_by"`
 	Severity                   types.String `tfsdk:"severity"`
 	ArchivedAt                 types.String `tfsdk:"archived_at"`
+	UnitCostMetricID           types.String `tfsdk:"unit_cost_metric_id"`
+	UnitCostLabelFilter        types.List   `tfsdk:"unit_cost_label_filter"`
+	UnitCostScale              types.Int64  `tfsdk:"unit_cost_scale"`
 }
 
 func NewCostAlertResource() resource.Resource {
@@ -105,7 +109,9 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"in the alert's currency), percentageIncrease (that increase as a percentage), budgetPercentage " +
 					"(the month-to-date spend, from the 1st of the month through the last settled day, reaching " +
 					"threshold_value in the alert's currency; it references no budget), tagCoverageBelow (the " +
-					"workspace's tag coverage falling below threshold_value percent) or condition (the condition " +
+					"workspace's tag coverage falling below threshold_value percent), unitCostAbove (the cost per unit " +
+					"of unit_cost_metric_id over the trailing seven settled days, as a report's unit cost line states it, " +
+					"rising above threshold_value in the alert's currency) or condition (the condition " +
 					"attribute's window, comparison, direction and measure, optionally per group of group_by).",
 				Validators: []validator.String{
 					stringvalidator.OneOf(
@@ -113,6 +119,7 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 						costfluent.CostAlertThresholdPercentageIncrease,
 						costfluent.CostAlertThresholdBudgetPercentage,
 						costfluent.CostAlertThresholdTagCoverageBelow,
+						costfluent.CostAlertThresholdUnitCostAbove,
 						costfluent.CostAlertThresholdCondition,
 					),
 				},
@@ -214,6 +221,28 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					costfluent.CostAlertSeverityInfo, costfluent.CostAlertSeverityWarning, costfluent.CostAlertSeverityCritical,
 				)},
 			},
+			"unit_cost_metric_id": schema.StringAttribute{
+				Optional: true,
+				Description: "The `costfluent_business_metric` of the alert's workspace a unitCostAbove alert divides " +
+					"its cost by. Required for unitCostAbove and refused on any other threshold type.",
+				Validators: []validator.String{
+					validators.TokenPrefix("bmt_"),
+				},
+			},
+			// The API keeps a label filter an update leaves out and reads an empty one as none, which
+			// the SDK cannot send, so taking the filter away replaces the alert.
+			"unit_cost_label_filter": unitCostLabelFilterSchema("alert", []planmodifier.List{
+				listplanmodifier.RequiresReplaceIf(labelFilterRemoved,
+					"Removing the label filter replaces the alert.", "Removing the label filter replaces the alert."),
+			}),
+			"unit_cost_scale": schema.Int64Attribute{
+				Optional: true,
+				Description: "How many units of the metric a unitCostAbove alert's figure is for: `1`, `100`, `1000`, " +
+					"`1000000` or `1000000000`. Unset is `1`. Only with unit_cost_metric_id.",
+				Validators: []validator.Int64{
+					int64validator.OneOf(1, 100, 1_000, 1_000_000, 1_000_000_000),
+				},
+			},
 			"archived_at": schema.StringAttribute{
 				Computed: true,
 				Description: "When the alert was archived in the app or through the API: kept, never evaluated. " +
@@ -224,7 +253,8 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 }
 
 // ValidateConfig refuses at plan what the API would refuse at apply: a condition alert without its
-// condition, a condition on another type, and a grouping on anything but a condition alert.
+// condition, a condition on another type, a grouping on anything but a condition alert, a unit cost
+// alert without its metric, and the unit cost attributes on another type.
 func (r *CostAlertResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var config CostAlertResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
@@ -244,6 +274,37 @@ func (r *CostAlertResource) ValidateConfig(ctx context.Context, req resource.Val
 		resp.Diagnostics.AddAttributeError(path.Root("group_by"), "Grouping on another threshold type",
 			"Only a cost alert with threshold_type condition is evaluated per group.")
 	}
+
+	isUnitCost := config.ThresholdType.ValueString() == costfluent.CostAlertThresholdUnitCostAbove
+	switch {
+	case isUnitCost && config.UnitCostMetricID.IsNull():
+		resp.Diagnostics.AddAttributeError(path.Root("unit_cost_metric_id"), "Missing business metric",
+			"A cost alert with threshold_type unitCostAbove needs unit_cost_metric_id, the business metric it divides by.")
+	case !isUnitCost:
+		for _, attribute := range []struct {
+			name string
+			set  bool
+		}{
+			{"unit_cost_metric_id", !config.UnitCostMetricID.IsNull()},
+			{"unit_cost_label_filter", !config.UnitCostLabelFilter.IsNull()},
+			{"unit_cost_scale", !config.UnitCostScale.IsNull()},
+		} {
+			if attribute.set {
+				resp.Diagnostics.AddAttributeError(path.Root(attribute.name), "Unit cost on another threshold type",
+					"Only a cost alert with threshold_type unitCostAbove takes "+attribute.name+".")
+			}
+		}
+	}
+	validateUnitCostLabelFilter(ctx, config.UnitCostLabelFilter, path.Root("unit_cost_label_filter"), &resp.Diagnostics)
+}
+
+// labelFilterRemoved is true when a configured label filter is taken away from an alert that keeps
+// its unit cost type; a change of type clears the filter in place.
+func labelFilterRemoved(ctx context.Context, req planmodifier.ListRequest, resp *listplanmodifier.RequiresReplaceIfFuncResponse) {
+	var threshold types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("threshold_type"), &threshold)...)
+	resp.RequiresReplace = !req.StateValue.IsNull() && req.PlanValue.IsNull() &&
+		threshold.ValueString() == costfluent.CostAlertThresholdUnitCostAbove
 }
 
 func (r *CostAlertResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -264,6 +325,10 @@ func (r *CostAlertResource) Create(ctx context.Context, req resource.CreateReque
 		Condition:        conditionFromPlan(ctx, plan.Condition, &resp.Diagnostics),
 		GroupBy:          groupingFromPlan(ctx, plan.GroupBy, &resp.Diagnostics),
 		Severity:         knownString(plan.Severity),
+
+		UnitCostMetricID:    knownString(plan.UnitCostMetricID),
+		UnitCostLabelFilter: unitCostLabelFilter(ctx, plan.UnitCostLabelFilter, &resp.Diagnostics),
+		UnitCostScale:       knownInt(plan.UnitCostScale),
 	}
 	if !plan.MinimumAmount.IsNull() && !plan.MinimumAmount.IsUnknown() {
 		floor := costfluent.Decimal(plan.MinimumAmount.ValueString())
@@ -394,6 +459,23 @@ func (r *CostAlertResource) Update(ctx context.Context, req resource.UpdateReque
 	}
 	if !plan.Severity.IsUnknown() && !plan.Severity.Equal(state.Severity) {
 		input.Severity = knownString(plan.Severity)
+	}
+	// A change of type clears the unit cost in place, so only a unit cost alert sends its own.
+	if plan.ThresholdType.ValueString() == costfluent.CostAlertThresholdUnitCostAbove {
+		if !plan.UnitCostMetricID.Equal(state.UnitCostMetricID) {
+			input.UnitCostMetricID = knownString(plan.UnitCostMetricID)
+		}
+		if !plan.UnitCostLabelFilter.Equal(state.UnitCostLabelFilter) {
+			input.UnitCostLabelFilter = unitCostLabelFilter(ctx, plan.UnitCostLabelFilter, &resp.Diagnostics)
+		}
+		if !plan.UnitCostScale.Equal(state.UnitCostScale) {
+			// Unset is one unit, which the API keeps otherwise.
+			scale := 1
+			if !plan.UnitCostScale.IsNull() && !plan.UnitCostScale.IsUnknown() {
+				scale = int(plan.UnitCostScale.ValueInt64())
+			}
+			input.UnitCostScale = &scale
+		}
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -537,6 +619,15 @@ func mapCostAlertToModel(
 	grouping, d := groupingToModel(ctx, model.GroupBy, a.GroupBy)
 	diags.Append(d...)
 	model.GroupBy = grouping
+
+	model.UnitCostMetricID = types.StringPointerValue(a.UnitCostMetricID)
+	model.UnitCostLabelFilter = unitCostLabelList(ctx, model.UnitCostLabelFilter, a.UnitCostLabelFilter, &diags)
+	// One unit is what an unset scale means; a configured 1 stays as written.
+	if a.UnitCostScale > 1 || (!model.UnitCostScale.IsNull() && !model.UnitCostScale.IsUnknown()) {
+		model.UnitCostScale = types.Int64Value(int64(max(a.UnitCostScale, 1)))
+	} else {
+		model.UnitCostScale = types.Int64Null()
+	}
 
 	// An omitted list and an empty one mean the same to the API; keep whichever was configured.
 	if len(a.ProviderIDs) > 0 || !model.ProviderIDs.IsNull() {

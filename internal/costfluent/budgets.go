@@ -164,11 +164,15 @@ type BudgetAlert struct {
 // BudgetAlertInput sets a threshold, a whole percent from 1 to 200 of the current period's amount,
 // each percent once per basis. Basis is BudgetAlertBasisActual when unset; a forecast threshold
 // notifies once a period when the forecast for the period's end reaches it, and a usage budget
-// refuses one. When several are crossed at once only the highest notifies, the spend threshold
-// at an equal percent.
+// refuses one. AppIDs names the channels this threshold alone delivers to: nil leaves the API's
+// rule (on create the budget's AppIDs, on update the threshold's own, or for a new threshold the
+// list every held one shares, none when they differ), and an empty slice removes them; the API
+// refuses it beside the budget's AppIDs. When several are crossed at once each channel hears once,
+// about the highest crossed threshold that names it, the spend threshold at an equal percent.
 type BudgetAlertInput struct {
-	ThresholdPercent int    `json:"thresholdPercent"`
-	Basis            string `json:"basis,omitempty"`
+	ThresholdPercent int       `json:"thresholdPercent"`
+	Basis            string    `json:"basis,omitempty"`
+	AppIDs           *[]string `json:"appIds,omitempty"`
 }
 
 // BudgetsListResponse is the response for listing budgets
@@ -266,12 +270,14 @@ func (c *Client) CreateBudget(ctx context.Context, input *CreateBudgetInput) (*B
 
 // UpdateBudgetInput for updating a budget. The start date, cadence, currency and measure are fixed
 // at creation. Amount gives every period that amount and Periods replaces them, at most one of the
-// two, nil leaving the amounts. AppIDs replaces the notification channels: nil leaves them, an
-// empty slice removes them all. UsageUnit changes a usage budget's unit and keeps its periods'
+// two, nil leaving the amounts. AppIDs replaces every threshold's notification channels: nil
+// leaves them, an empty slice removes them all, and the API refuses it beside a threshold's own
+// BudgetAlertInput.AppIDs. UsageUnit changes a usage budget's unit and keeps its periods'
 // amounts; a cost budget refuses it, and a usage budget refuses a segment or ClearCostReport.
 // Alerts replaces the thresholds in place, nil leaving them and an empty slice refused: one kept at
-// the same percent and basis keeps whether it fired this period, a new one starts armed on the
-// budget's channels, and one left out is removed. The budget keeps its ID and history.
+// the same percent and basis keeps whether it fired this period and its channels, a new one starts
+// armed on the channels every held threshold shares, none when they differ, and one left out is
+// removed. The budget keeps its ID and history.
 type UpdateBudgetInput struct {
 	Name    *string         `json:"name,omitempty"`
 	Amount  *Decimal        `json:"amount,omitempty"`

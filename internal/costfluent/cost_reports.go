@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -81,8 +82,9 @@ func (g Grouping) String() string {
 
 // CostReportSettings decide what the report counts. Measure chooses what it charts (MeasureCost,
 // MeasureUsage or MeasureCount; empty keeps the report's own on update and cost on create); every
-// other setting changes the money: Amortize selects effective cost over billed cost, and the
-// inclusions are charge-category predicates. UnitCostMetricID names a business metric of the
+// other setting changes the money: Amount (one of the Amount constants) is the cost the report sums,
+// Amortize is true exactly when that is AmountEffective, and the inclusions are charge-category
+// predicates. UnitCostMetricID names a business metric of the
 // workspace to chart beside the report in a bin other than Cumulative, drawn as UnitCostCalculation
 // says: UnitCostPerUnit (the default) divides the cost or usage measure by the metric's amount,
 // UnitCostGrossMargin charts the margin on the cost measure, and UnitCostMetricValue the metric's own
@@ -97,6 +99,7 @@ func (g Grouping) String() string {
 // comparison under a dashboard's range.
 type CostReportSettings struct {
 	Amortize            bool                     `json:"amortize"`
+	Amount              string                   `json:"amount,omitempty"`
 	IncludeCredits      bool                     `json:"includeCredits"`
 	IncludeRefunds      bool                     `json:"includeRefunds"`
 	IncludeTax          bool                     `json:"includeTax"`
@@ -110,6 +113,28 @@ type CostReportSettings struct {
 	ComparisonStartDate *string                  `json:"comparisonStartDate,omitempty"`
 	ComparisonEndDate   *string                  `json:"comparisonEndDate,omitempty"`
 	ComparisonMode      string                   `json:"comparisonMode,omitempty"`
+	// IncludeEstimates is whether the report shows the unbilled-day estimates of each source billed
+	// by the month beside its billed cost in the console, its shared links and dashboard widgets.
+	// GetCostReportData reads them only when its CostReportDataOptions.IncludeEstimates is true,
+	// whatever this says.
+	IncludeEstimates bool `json:"includeEstimates"`
+}
+
+// The amounts a cost report or a cost read sums. AmountBilled is the invoice's figure, AmountEffective
+// the amortized one with commitment purchases spread over the usage they cover, AmountList the usage
+// at the provider's public price and AmountContracted the usage at the negotiated price before
+// commitment discounts and credits. List and contracted count only the rows whose source states them;
+// a read names the rest in AmountUnstated. More values may be added.
+const (
+	AmountBilled     = "billed"
+	AmountEffective  = "effective"
+	AmountList       = "list"
+	AmountContracted = "contracted"
+)
+
+// Amounts returns every amount the Public API declares, in the contract's order.
+func Amounts() []string {
+	return []string{AmountBilled, AmountEffective, AmountList, AmountContracted}
 }
 
 // The comparison modes a cost report compares with when it has no fixed comparison window.
@@ -140,8 +165,12 @@ type UnitCostLabelCondition struct {
 // cost metric: an update whose settings leave them out clears the window, so send back the window
 // the report holds. ComparisonMode reads as on CostReportSettings, and an empty one is left out like
 // a flag: a new report compares with the previous period and an update keeps the report's own.
+// Amount, one of the Amount constants, wins over Amortize; empty is left out like a flag, and then
+// Amortize, when set, chooses effective or billed cost, except that an update keeps the report's
+// amount for the Amortize that amount reads.
 type CostReportSettingsInput struct {
 	Amortize            *bool                    `json:"amortize,omitempty"`
+	Amount              string                   `json:"amount,omitempty"`
 	IncludeCredits      *bool                    `json:"includeCredits,omitempty"`
 	IncludeRefunds      *bool                    `json:"includeRefunds,omitempty"`
 	IncludeTax          *bool                    `json:"includeTax,omitempty"`
@@ -155,6 +184,7 @@ type CostReportSettingsInput struct {
 	ComparisonStartDate *string                  `json:"comparisonStartDate,omitempty"`
 	ComparisonEndDate   *string                  `json:"comparisonEndDate,omitempty"`
 	ComparisonMode      string                   `json:"comparisonMode,omitempty"`
+	IncludeEstimates    *bool                    `json:"includeEstimates,omitempty"`
 }
 
 // CreateCostReportInput creates a saved cost report.
@@ -269,13 +299,17 @@ type CostReportData struct {
 	// window the report compares with; Comparison is then nil, never a comparison with zero.
 	ComparisonHistoryFloor *string `json:"comparisonHistoryFloor,omitempty"`
 
-	// DataThrough is the latest day every connection the read covers has committed data for, the
-	// earliest of theirs, when the API knows it. A later day may still change.
+	// DataThrough is the latest day every connection billed by the day that the read covers has
+	// committed data for, the earliest of theirs, when the API knows it. A later day may still change.
 	DataThrough *string `json:"dataThrough,omitempty"`
 
 	// SettledThrough is the last day whose cost has settled, as on CostDataMeta. A bin after it is
 	// still arriving and can still change.
 	SettledThrough *string `json:"settledThrough,omitempty"`
+
+	// BilledThrough is as on CostDataMeta: each connection billed by the month that the report
+	// reads, with the last day it is billed through.
+	BilledThrough []BilledThroughConnection `json:"billedThrough,omitempty"`
 
 	// IncludesSampleData is true when the report reads the sample connection a new organization
 	// starts with, so part or all of its cost is synthetic sample data.
@@ -304,6 +338,9 @@ type CostReportData struct {
 	// connections with no hourly cost in the window, whose cost is missing from every hour rather
 	// than zero; empty for every other bin.
 	ConnectionsWithoutHours []string `json:"connectionsWithoutHours,omitempty"`
+	// AmountUnstated, for a report on AmountList or AmountContracted, names each provider whose rows
+	// state no such amount, with those rows' effective cost, which every figure leaves out.
+	AmountUnstated []ProviderUnstatedCost `json:"amountUnstated,omitempty"`
 }
 
 // CostReportForecast is a report's forecast, period by period, from the first day whose cost is
@@ -375,6 +412,12 @@ type CostReportSummary struct {
 	// as many days from its start as the window has through ComparedThrough; nil when both are
 	// compared whole or the window has no settled day yet.
 	PreviousComparedThrough *string `json:"previousComparedThrough,omitempty"`
+	// TotalEstimatedCost is the window's unbilled-day estimates, every breakdown group's
+	// EstimatedCost summed, which TotalCost and every other figure leave out. Nil unless the read
+	// set IncludeEstimates, when no source in the window has a day to estimate, when TotalCost is
+	// nil, and when, with the workspace's conversion off, an estimate is in a currency other than
+	// TotalCost's, since a billing currency is never summed into another's figure.
+	TotalEstimatedCost *Decimal `json:"totalEstimatedCost,omitempty"`
 }
 
 // UnitQuantity is a usage total in one unit.
@@ -397,8 +440,14 @@ type CostReportGroup struct {
 	Keys     []string `json:"keys"`
 	Currency *string  `json:"currency,omitempty"`
 	IsOther  bool     `json:"isOther,omitempty"`
-	Cost     Decimal  `json:"cost"`
-	Unit     *string  `json:"unit,omitempty"`
+	// Cost is the group's billed cost; a group of unbilled-day estimates alone reads 0.
+	Cost Decimal `json:"cost"`
+	// EstimatedCost is the group's unbilled-day estimate, which Cost leaves out: each source billed
+	// by the month carries its last billed month's cost per day onto each later day up to yesterday.
+	// 0 where nothing is estimated; nil unless the read set IncludeEstimates, and when no source in
+	// the window has a day to estimate.
+	EstimatedCost *Decimal `json:"estimatedCost,omitempty"`
+	Unit          *string  `json:"unit,omitempty"`
 }
 
 // CostReportBreakdown is one group's amount over the whole window and its share of the total.
@@ -406,9 +455,14 @@ type CostReportBreakdown struct {
 	Keys     []string `json:"keys"`
 	Currency *string  `json:"currency,omitempty"`
 	IsOther  bool     `json:"isOther,omitempty"`
-	Cost     Decimal  `json:"cost"`
-	Percent  float64  `json:"percent"`
-	Unit     *string  `json:"unit,omitempty"`
+	// Cost is the group's billed cost; a group of unbilled-day estimates alone reads 0.
+	Cost Decimal `json:"cost"`
+	// EstimatedCost is as on CostReportGroup, over the window; Cost, Percent and every comparison
+	// figure leave it out. With it, the groups rank by billed and estimated cost together, so the
+	// top groups can differ from a read without it.
+	EstimatedCost *Decimal `json:"estimatedCost,omitempty"`
+	Percent       float64  `json:"percent"`
+	Unit          *string  `json:"unit,omitempty"`
 	// PreviousCost is this group's part of the summary's PreviousPeriodCost, over the same days, 0
 	// where it had none; the Other row's is every other group's, and an Other row of no cost carries
 	// what only the comparison window had. Nil where the summary has no previous cost.
@@ -446,12 +500,44 @@ type CostReportComparisonPoint struct {
 	PreviousHour *time.Time `json:"previousHour,omitempty"`
 }
 
-// GetCostReportData returns the numbers a saved report shows, computed now.
+// CostReportDataOptions are the options of GetCostReportData; a nil one reads billed cost alone.
+type CostReportDataOptions struct {
+	// IncludeEstimates true adds the unbilled-day estimates of each source billed by the month: its
+	// last billed month's cost per day, carried onto each later day up to yesterday until the next
+	// bill replaces them. They are read apart, as each group's EstimatedCost and the summary's
+	// TotalEstimatedCost, and every other figure stays billed, but the groups then rank by billed and
+	// estimated cost together and the forecast counts the estimates as cost so far. The report's
+	// own CostReportSettings.IncludeEstimates does not decide it. Nil or false reads billed alone.
+	IncludeEstimates *bool
+}
+
+// setIncludeEstimates sends includeEstimates only when it was set.
+func setIncludeEstimates(req *http.Request, include *bool) {
+	if include == nil {
+		return
+	}
+	q := req.URL.Query()
+	q.Set("includeEstimates", strconv.FormatBool(*include))
+	req.URL.RawQuery = q.Encode()
+}
+
+// GetCostReportData returns the numbers a saved report shows, computed now, billed only.
 func (c *Client) GetCostReportData(ctx context.Context, workspaceID, reportID string) (*CostReportData, error) {
+	return c.GetCostReportDataWithOptions(ctx, workspaceID, reportID, nil)
+}
+
+// GetCostReportDataWithOptions is GetCostReportData with its options; opts may be nil, which reads
+// billed only. A method of its own keeps GetCostReportData's published signature.
+func (c *Client) GetCostReportDataWithOptions(
+	ctx context.Context, workspaceID, reportID string, opts *CostReportDataOptions,
+) (*CostReportData, error) {
 	path := "/v1/cost-reports/" + url.PathEscape(reportID) + "/data"
 	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, path, workspaceID, nil)
 	if err != nil {
 		return nil, err
+	}
+	if opts != nil {
+		setIncludeEstimates(req, opts.IncludeEstimates)
 	}
 
 	var data CostReportData
@@ -511,6 +597,9 @@ type PreviewCostReportInput struct {
 	Filter       *string                  `json:"filter,omitempty"`
 	Settings     *CostReportSettingsInput `json:"settings,omitempty"`
 	GroupBy      []Grouping               `json:"groupBy,omitzero"`
+	// IncludeEstimates is CostReportDataOptions.IncludeEstimates, sent as a query parameter rather
+	// than in the definition; Settings.IncludeEstimates does not decide it.
+	IncludeEstimates *bool `json:"-"`
 }
 
 // PreviewCostReport returns the numbers a report with this definition would show, computed now and
@@ -528,6 +617,7 @@ func (c *Client) PreviewCostReport(ctx context.Context, input *PreviewCostReport
 	if err != nil {
 		return nil, err
 	}
+	setIncludeEstimates(req, input.IncludeEstimates)
 
 	var data CostReportData
 	if err := c.do(req, &data); err != nil {

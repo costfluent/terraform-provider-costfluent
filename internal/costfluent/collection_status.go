@@ -70,6 +70,20 @@ type CollectionMonth struct {
 	// Amounts is the billed cost per currency: empty without rows, nil when withheld.
 	Amounts       []MonthAmount `json:"amounts"`
 	ProviderTotal ProviderTotal `json:"providerTotal"`
+	// Settlement is, for a source billed by the month, what the month's days showed as an estimate
+	// before its bill against what it billed, per billing currency and before tax; nil where nothing
+	// was estimated (another cadence, no billed month before it) or amounts are withheld.
+	Settlement []MonthSettlement `json:"settlement,omitempty"`
+}
+
+// MonthSettlement is a month's unbilled-day estimate against its bill in one currency, before tax.
+// Estimated is what the month's days carried from the month before, Billed what the month billed and
+// Difference Billed less Estimated.
+type MonthSettlement struct {
+	Currency   string  `json:"currency"`
+	Estimated  Decimal `json:"estimated"`
+	Billed     Decimal `json:"billed"`
+	Difference Decimal `json:"difference"`
 }
 
 // Restatement is the latest re-collection of a month after it closed.

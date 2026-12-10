@@ -21,6 +21,15 @@ type PlanLadderEntry struct {
 	MaxConnections     *int     `json:"maxConnections"`
 	MaxAllocationRules *int     `json:"maxAllocationRules"`
 	Features           []string `json:"features"`
+	// Prices lists every price the rung is sold at, the monthly one first; empty on Custom.
+	Prices []PlanPrice `json:"prices"`
+}
+
+// PlanPrice is one price of a rung: Amount in Currency, billed every Interval ("month" or "year").
+type PlanPrice struct {
+	Interval string  `json:"interval"`
+	Currency string  `json:"currency"`
+	Amount   Decimal `json:"amount"`
 }
 
 // Entitlement is what one account is allowed, after its plan and any exceptions are folded together.

@@ -213,6 +213,56 @@ func TestAccBudget_channels(t *testing.T) {
 	})
 }
 
+// A threshold names its own channel and another names none; moving to the budget's channels and
+// back changes the same budget in place, and an import reads each threshold's channels back.
+func TestAccBudget_alertChannels(t *testing.T) {
+	appID := testAccRequireEnv(t, "COSTFLUENT_ACC_APP_ID", "the id of a notification channel of the acceptance organization")
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	var id string
+	perThreshold := fmt.Sprintf(`alerts = [
+    { threshold_percent = 80, app_ids = [%q] },
+    { threshold_percent = 100 },
+  ]`, appID)
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_budget", budgetExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccBudgetConfigWithChannels(rName, perThreshold),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.test", "alerts.0.app_ids.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_budget.test", "alerts.0.app_ids.0", appID),
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "alerts.1.app_ids.#"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "app_ids.#"),
+					testAccKeepsID("costfluent_budget.test", &id),
+				),
+			},
+			testAccImportPlansNothing("costfluent_budget.test"),
+			{
+				Config: testAccBudgetConfigWithChannels(rName, fmt.Sprintf("app_ids = [%q]", appID)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("costfluent_budget.test", plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.test", "app_ids.0", appID),
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "alerts.0.app_ids.#"),
+					testAccKeepsID("costfluent_budget.test", &id),
+				),
+			},
+			{
+				Config: testAccBudgetConfigWithChannels(rName, perThreshold),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.test", "alerts.0.app_ids.0", appID),
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "alerts.1.app_ids.#"),
+					testAccKeepsID("costfluent_budget.test", &id),
+				),
+			},
+		},
+	})
+}
+
 // A budget on a saved report counts what the report counts; pointing it at another report, or at
 // none, moves the same budget in place.
 func TestAccBudget_onAReport(t *testing.T) {

@@ -60,6 +60,14 @@ func subscriptionFake(api *fakeapi.Server) {
 			if zone, ok := body["timeZone"]; ok {
 				obj["timeZone"] = subscriptionZone(zone)
 			}
+			for _, day := range []string{"dayOfWeek", "dayOfMonth", "weekOfMonth"} {
+				if v, ok := body[day]; ok {
+					obj[day] = v
+				}
+			}
+			if blocks, ok := body["blocks"]; ok {
+				obj["blocks"] = storedBlocks(blocks)
+			}
 			return obj
 		},
 		Created: fakeapi.IDOnly,
@@ -74,6 +82,22 @@ func subscriptionFake(api *fakeapi.Server) {
 			}
 			if apps, ok := body["appIds"]; ok {
 				obj["appIds"] = distinctApps(apps)
+			}
+			// A day of the month replaces a stored week and its weekday, a week a stored day of the month.
+			if _, ok := body["dayOfMonth"]; ok {
+				delete(obj, "weekOfMonth")
+				if _, weekday := body["dayOfWeek"]; !weekday {
+					delete(obj, "dayOfWeek")
+				}
+			}
+			if _, ok := body["weekOfMonth"]; ok {
+				delete(obj, "dayOfMonth")
+			}
+			if blocks, ok := body["blocks"]; ok {
+				obj["blocks"] = storedBlocks(blocks)
+				if list, _ := blocks.([]any); len(list) == 0 {
+					delete(obj, "blocks")
+				}
 			}
 		},
 	})
@@ -95,6 +119,40 @@ func subscriptionFake(api *fakeapi.Server) {
 	}
 	api.Handle("POST "+path+"/{id}/activate", toggle(true))
 	api.Handle("POST "+path+"/{id}/deactivate", toggle(false))
+}
+
+// storedBlocks is a delivery's blocks as the API stores and answers them: every option the kind takes
+// filled with its default, and amounts with eight decimals.
+func storedBlocks(sent any) any {
+	blocks, ok := sent.([]any)
+	if !ok {
+		return sent
+	}
+	stored := make([]any, 0, len(blocks))
+	for _, b := range blocks {
+		block := map[string]any{}
+		for k, v := range b.(map[string]any) {
+			block[k] = v
+		}
+		switch block["kind"] {
+		case "topGroups":
+			if _, ok := block["limit"]; !ok {
+				block["limit"] = float64(5)
+			}
+		case "changes":
+			defaults := map[string]any{"limit": float64(10), "direction": "both", "layout": "tree", "minAmount": "0", "minPercent": "0"}
+			for k, v := range defaults {
+				if _, ok := block[k]; !ok {
+					block[k] = v
+				}
+			}
+			for _, k := range []string{"minAmount", "minPercent"} {
+				block[k] = eightDecimals(block[k])
+			}
+		}
+		stored = append(stored, block)
+	}
+	return stored
 }
 
 // distinctApps is a list of app IDs as the API stores it: each once, in the order first sent.
@@ -122,6 +180,11 @@ resource "costfluent_cost_report_subscription" "s" {
   app_ids        = [%q]
 %s}
 `, testWorkspace, subscriptionReport, subscriptionApp, extra)
+}
+
+// subscriptionConfigOf is subscriptionConfig on another schedule type.
+func subscriptionConfigOf(api *fakeapi.Server, scheduleType, extra string) string {
+	return strings.Replace(subscriptionConfig(api, extra), `schedule_type  = "weekly"`, fmt.Sprintf(`schedule_type  = %q`, scheduleType), 1)
 }
 
 func subscriptionOnlyID(t *testing.T, api *fakeapi.Server) string {
@@ -496,4 +559,189 @@ func TestCostReportSubscriptionPauseFailureAfterCreateIsTainted(t *testing.T) {
 			},
 		},
 	})
+}
+
+const subscriptionBlocksConfig = `  day_of_week = "wednesday"
+  blocks = [
+    { kind = "summary" },
+    { kind = "changes", group_by = [{ dimension = "ServiceName" }, { dimension = "SubAccount" }], min_amount = "25.5" },
+    { kind = "text", text = "Spend for {report}" },
+  ]
+`
+
+// Blocks and a weekday are sent as configured, read back without a diff although the API fills
+// each block's defaults and writes amounts with eight decimals, and taking either out of the
+// configuration sends what returns the delivery to its default.
+func TestCostReportSubscriptionBlocksAndWeekdayRoundTripAndClear(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	subscriptionFake(api)
+	const res = "costfluent_cost_report_subscription.s"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: subscriptionConfig(api, subscriptionBlocksConfig),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(res, "day_of_week", "wednesday"),
+					resource.TestCheckResourceAttr(res, "blocks.#", "3"),
+					resource.TestCheckResourceAttr(res, "blocks.1.min_amount", "25.5"),
+					resource.TestCheckNoResourceAttr(res, "blocks.1.limit"),
+					resource.TestCheckNoResourceAttr(res, "blocks.1.direction"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/cost-report-subscriptions")
+						blocks, _ := create.Body["blocks"].([]any)
+						if create.Body["dayOfWeek"] != "wednesday" || len(blocks) != 3 {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						changes := blocks[1].(map[string]any)
+						if changes["minAmount"] != "25.5" || changes["limit"] != nil || len(changes["groupBy"].([]any)) != 2 {
+							return fmt.Errorf("changes block = %v", changes)
+						}
+						if summary := blocks[0].(map[string]any); len(summary) != 1 {
+							return fmt.Errorf("a summary block sent options: %v", summary)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config:           subscriptionConfig(api, subscriptionBlocksConfig),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			},
+			{
+				// An import has no configuration to read the blocks against, yet plans nothing.
+				Config:          subscriptionConfig(api, subscriptionBlocksConfig),
+				ResourceName:    res,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + subscriptionOnlyID(t, api), nil
+				},
+				ImportPlanChecks: resource.ImportPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			},
+			{
+				Config: subscriptionConfig(api, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(res, "day_of_week"),
+					resource.TestCheckNoResourceAttr(res, "blocks"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPatch, "/v1/cost-report-subscriptions/"+subscriptionOnlyID(t, api))
+						blocks, sent := update.Body["blocks"].([]any)
+						if update.Body["dayOfWeek"] != "monday" || !sent || len(blocks) != 0 {
+							return fmt.Errorf("update body = %s, want Monday and no blocks", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// A monthly schedule moves between the n-th weekday and a day of the month, and back to the 1st
+// when neither is configured, in place.
+func TestCostReportSubscriptionMonthlyDaysMoveBetweenWeekAndDay(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	subscriptionFake(api)
+	const res = "costfluent_cost_report_subscription.s"
+	lastUpdate := func() map[string]any {
+		return api.LastRequest(http.MethodPatch, "/v1/cost-report-subscriptions/"+subscriptionOnlyID(t, api)).Body
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: subscriptionConfigOf(api, "monthly", "  day_of_week = \"tuesday\"\n  week_of_month = \"first\"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(res, "week_of_month", "first"),
+					resource.TestCheckResourceAttr(res, "day_of_week", "tuesday"),
+				),
+			},
+			{
+				Config: subscriptionConfigOf(api, "monthly", "  day_of_month = 15\n"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(res, plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(res, "day_of_month", "15"),
+					resource.TestCheckNoResourceAttr(res, "week_of_month"),
+					resource.TestCheckNoResourceAttr(res, "day_of_week"),
+					func(*terraform.State) error {
+						if body := lastUpdate(); body["dayOfMonth"] != float64(15) || body["weekOfMonth"] != nil {
+							return fmt.Errorf("update body = %v", body)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: subscriptionConfigOf(api, "monthly", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(res, "day_of_month"),
+					func(*terraform.State) error {
+						if body := lastUpdate(); body["dayOfMonth"] != float64(1) {
+							return fmt.Errorf("update body = %v, want the 1st", body)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: subscriptionConfigOf(api, "onDemand", ""),
+				Check:  resource.TestCheckResourceAttr(res, "schedule_type", "onDemand"),
+			},
+			{
+				Config: subscriptionConfigOf(api, "weekdays", ""),
+				Check:  resource.TestCheckResourceAttr(res, "schedule_type", "weekdays"),
+			},
+		},
+	})
+}
+
+// What the API refuses about days and blocks is refused at plan, naming the attribute, before any
+// request reaches the API.
+func TestCostReportSubscriptionDaysAndBlocksTheAPIRefusesAreRefusedAtPlan(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	subscriptionFake(api)
+	changes := `{ kind = "changes", group_by = [{ dimension = "ServiceName" }] }`
+	cases := []struct {
+		scheduleType, extra, want string
+	}{
+		{"weekly", "  week_of_month = \"first\"\n", `Only a monthly schedule takes week_of_month`},
+		{"weekly", "  day_of_month = 3\n", `takes day_of_week, not day_of_month`},
+		{"monthly", "  week_of_month = \"first\"\n", `needs the day_of_week`},
+		{"monthly", "  day_of_week = \"monday\"\n", `only with week_of_month`},
+		{"monthly", "  day_of_week = \"monday\"\n  week_of_month = \"last\"\n  day_of_month = 2\n", `not both`},
+		{"daily", "  day_of_week = \"monday\"\n", `takes no day`},
+		{"monthly", "  day_of_month = 29\n", `between 1 and 28`},
+		{"weekly", "  blocks = [{ kind = \"summary\", limit = 5 }]\n", `A summary block takes no limit`},
+		{"weekly", "  blocks = [{ kind = \"changes\" }]\n", `groups by at least one dimension`},
+		{"weekly", "  blocks = [{ kind = \"text\" }]\n", `needs its text`},
+		{"weekly", fmt.Sprintf("  blocks = [{ kind = \"text\", text = %q }]\n", strings.Repeat("x", 1001)), `at most 1000 characters`},
+		{"weekly", "  blocks = [" + strings.Repeat(changes+", ", 4) + "]\n", `at most 3 changes blocks`},
+		{"weekly", "  blocks = [{ kind = \"savings\" }]\n", `value must be one of`},
+		{"weekly", "  blocks = [{ kind = \"topGroups\", limit = 51 }]\n", `between 5 and 50`},
+		{"weekly", "  blocks = [{ kind = \"changes\", group_by = [{ dimension = \"ServiceName\" }], min_amount = \"-1\" }]\n", `non-negative decimal`},
+	}
+	for _, c := range cases {
+		t.Run(c.want, func(t *testing.T) {
+			t.Parallel()
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: factories,
+				Steps: []resource.TestStep{{
+					Config:      subscriptionConfigOf(api, c.scheduleType, c.extra),
+					PlanOnly:    true,
+					ExpectError: regexp.MustCompile(regexp.QuoteMeta(c.want)),
+				}},
+			})
+		})
+	}
+	if sent := api.Requests("", "/v1/cost-report-subscriptions"); len(sent) != 0 {
+		t.Fatalf("a refused plan reached the API: %v", sent)
+	}
 }

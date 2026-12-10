@@ -16,14 +16,20 @@ const (
 	ProviderKeyLinode          ProviderKey = "linode"
 	ProviderKeyVultr           ProviderKey = "vultr"
 	ProviderKeyHetzner         ProviderKey = "hetzner"
+	ProviderKeyTCloudPublic    ProviderKey = "tCloudPublic"
+	ProviderKeyUpCloud         ProviderKey = "upCloud"
+	ProviderKeyGcore           ProviderKey = "gcore"
+	ProviderKeyLeaseweb        ProviderKey = "leaseweb"
 	ProviderKeyOvh             ProviderKey = "ovh"
 	ProviderKeyScaleway        ProviderKey = "scaleway"
 	ProviderKeyIonos           ProviderKey = "ionos"
+	ProviderKeyCoreWeave       ProviderKey = "coreWeave"
 	ProviderKeyKubernetes      ProviderKey = "kubernetes"
 	ProviderKeyOpenShift       ProviderKey = "openShift"
 	ProviderKeyRancher         ProviderKey = "rancher"
 	ProviderKeyDatabricks      ProviderKey = "databricks"
 	ProviderKeySnowflake       ProviderKey = "snowflake"
+	ProviderKeySnowflakeFocus  ProviderKey = "snowflakeFocus"
 	ProviderKeyBigQuery        ProviderKey = "bigQuery"
 	ProviderKeyRedshift        ProviderKey = "redshift"
 	ProviderKeyFirebolt        ProviderKey = "firebolt"
@@ -45,13 +51,16 @@ const (
 	ProviderKeyGrafana         ProviderKey = "grafana"
 	ProviderKeyDynatrace       ProviderKey = "dynatrace"
 	ProviderKeyHoneycomb       ProviderKey = "honeycomb"
+	ProviderKeyCoralogix       ProviderKey = "coralogix"
 	ProviderKeyConfluent       ProviderKey = "confluent"
 	ProviderKeyKafka           ProviderKey = "kafka"
 	ProviderKeyPulsar          ProviderKey = "pulsar"
+	ProviderKeyTemporalCloud   ProviderKey = "temporalCloud"
 	ProviderKeyCloudflare      ProviderKey = "cloudflare"
 	ProviderKeyFastly          ProviderKey = "fastly"
 	ProviderKeyAkamai          ProviderKey = "akamai"
 	ProviderKeyCloudFront      ProviderKey = "cloudFront"
+	ProviderKeyBunny           ProviderKey = "bunny"
 	ProviderKeyGitHub          ProviderKey = "gitHub"
 	ProviderKeyGitLab          ProviderKey = "gitLab"
 	ProviderKeyCircleCi        ProviderKey = "circleCi"
@@ -63,6 +72,7 @@ const (
 	ProviderKeyRender          ProviderKey = "render"
 	ProviderKeyFly             ProviderKey = "fly"
 	ProviderKeyHeroku          ProviderKey = "heroku"
+	ProviderKeyCleverCloud     ProviderKey = "cleverCloud"
 	ProviderKeyScalingo        ProviderKey = "scalingo"
 	ProviderKeyUpsun           ProviderKey = "upsun"
 	ProviderKeyOpenAi          ProviderKey = "openAi"
@@ -75,6 +85,8 @@ const (
 	ProviderKeyVertexAi        ProviderKey = "vertexAi"
 	ProviderKeyCursor          ProviderKey = "cursor"
 	ProviderKeyOpenRouter      ProviderKey = "openRouter"
+	ProviderKeyMistral         ProviderKey = "mistral"
+	ProviderKeyDeepl           ProviderKey = "deepl"
 	ProviderKeyTwilio          ProviderKey = "twilio"
 	ProviderKeySendGrid        ProviderKey = "sendGrid"
 	ProviderKeyMailgun         ProviderKey = "mailgun"
@@ -82,11 +94,26 @@ const (
 	ProviderKeyAtlassian       ProviderKey = "atlassian"
 	ProviderKeySlack           ProviderKey = "slack"
 	ProviderKeyZoom            ProviderKey = "zoom"
+	ProviderKeyRamp            ProviderKey = "ramp"
 	ProviderKeyElevenLabs      ProviderKey = "elevenLabs"
 	ProviderKeyFireworksAi     ProviderKey = "fireworksAi"
+	ProviderKeyTogetherAi      ProviderKey = "togetherAi"
+	ProviderKeyXAi             ProviderKey = "xAi"
+	ProviderKeyDeepgram        ProviderKey = "deepgram"
+	ProviderKeyBaseten         ProviderKey = "baseten"
+	ProviderKeyCartesia        ProviderKey = "cartesia"
+	ProviderKeyBytePlus        ProviderKey = "bytePlus"
+	ProviderKeyKlingAi         ProviderKey = "klingAi"
+	ProviderKeyLiteLlm         ProviderKey = "liteLlm"
+	ProviderKeyMetronome       ProviderKey = "metronome"
+	ProviderKeyAmplitude       ProviderKey = "amplitude"
+	ProviderKeyGoogleSheets    ProviderKey = "googleSheets"
+	ProviderKeyTsuga           ProviderKey = "tsuga"
 	ProviderKeyBigQueryTable   ProviderKey = "bigQueryTable"
+	ProviderKeyParquetFiles    ProviderKey = "parquetFiles"
 	ProviderKeyCustom          ProviderKey = "custom"
 	ProviderKeyFocusExport     ProviderKey = "focusExport"
+	ProviderKeyCloudKitty      ProviderKey = "cloudKitty"
 )
 
 // ProviderKeys returns every key the Public API declares, in the contract's order.
@@ -102,14 +129,20 @@ func ProviderKeys() []ProviderKey {
 		ProviderKeyLinode,
 		ProviderKeyVultr,
 		ProviderKeyHetzner,
+		ProviderKeyTCloudPublic,
+		ProviderKeyUpCloud,
+		ProviderKeyGcore,
+		ProviderKeyLeaseweb,
 		ProviderKeyOvh,
 		ProviderKeyScaleway,
 		ProviderKeyIonos,
+		ProviderKeyCoreWeave,
 		ProviderKeyKubernetes,
 		ProviderKeyOpenShift,
 		ProviderKeyRancher,
 		ProviderKeyDatabricks,
 		ProviderKeySnowflake,
+		ProviderKeySnowflakeFocus,
 		ProviderKeyBigQuery,
 		ProviderKeyRedshift,
 		ProviderKeyFirebolt,
@@ -131,13 +164,16 @@ func ProviderKeys() []ProviderKey {
 		ProviderKeyGrafana,
 		ProviderKeyDynatrace,
 		ProviderKeyHoneycomb,
+		ProviderKeyCoralogix,
 		ProviderKeyConfluent,
 		ProviderKeyKafka,
 		ProviderKeyPulsar,
+		ProviderKeyTemporalCloud,
 		ProviderKeyCloudflare,
 		ProviderKeyFastly,
 		ProviderKeyAkamai,
 		ProviderKeyCloudFront,
+		ProviderKeyBunny,
 		ProviderKeyGitHub,
 		ProviderKeyGitLab,
 		ProviderKeyCircleCi,
@@ -149,6 +185,7 @@ func ProviderKeys() []ProviderKey {
 		ProviderKeyRender,
 		ProviderKeyFly,
 		ProviderKeyHeroku,
+		ProviderKeyCleverCloud,
 		ProviderKeyScalingo,
 		ProviderKeyUpsun,
 		ProviderKeyOpenAi,
@@ -161,6 +198,8 @@ func ProviderKeys() []ProviderKey {
 		ProviderKeyVertexAi,
 		ProviderKeyCursor,
 		ProviderKeyOpenRouter,
+		ProviderKeyMistral,
+		ProviderKeyDeepl,
 		ProviderKeyTwilio,
 		ProviderKeySendGrid,
 		ProviderKeyMailgun,
@@ -168,10 +207,25 @@ func ProviderKeys() []ProviderKey {
 		ProviderKeyAtlassian,
 		ProviderKeySlack,
 		ProviderKeyZoom,
+		ProviderKeyRamp,
 		ProviderKeyElevenLabs,
 		ProviderKeyFireworksAi,
+		ProviderKeyTogetherAi,
+		ProviderKeyXAi,
+		ProviderKeyDeepgram,
+		ProviderKeyBaseten,
+		ProviderKeyCartesia,
+		ProviderKeyBytePlus,
+		ProviderKeyKlingAi,
+		ProviderKeyLiteLlm,
+		ProviderKeyMetronome,
+		ProviderKeyAmplitude,
+		ProviderKeyGoogleSheets,
+		ProviderKeyTsuga,
 		ProviderKeyBigQueryTable,
+		ProviderKeyParquetFiles,
 		ProviderKeyCustom,
 		ProviderKeyFocusExport,
+		ProviderKeyCloudKitty,
 	}
 }

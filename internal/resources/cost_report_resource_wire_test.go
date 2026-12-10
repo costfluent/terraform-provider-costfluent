@@ -56,9 +56,10 @@ func costReportFake(api *fakeapi.Server) {
 				"dateBin":      "day",
 				"dateInterval": "thisMonth",
 				"groupBy":      []any{map[string]any{"dimension": "serviceName"}},
-				"settings": map[string]any{"amortize": true, "includeCredits": false, "includeRefunds": false,
+				"settings": map[string]any{"amortize": true, "amount": "effective", "includeCredits": false, "includeRefunds": false,
 					"includeTax": false, "showForecast": false, "compareToLastPeriod": false, "measure": "cost",
-					"unitCostCalculation": "perUnit", "unitCostScale": 1, "comparisonMode": "previousPeriod"},
+					"unitCostCalculation": "perUnit", "unitCostScale": 1, "comparisonMode": "previousPeriod",
+					"includeEstimates": true},
 				"createdAt": "2026-10-05T09:00:00Z",
 			}
 			costReportApply(obj, body)
@@ -101,6 +102,14 @@ func costReportApply(obj, body map[string]any) {
 		}
 		for k, v := range sent {
 			settings[k] = v
+		}
+		// The amount wins over amortize, which the API answers as true exactly on effective cost; a
+		// request naming only amortize reads billed or effective cost.
+		if amount, named := sent["amount"].(string); named {
+			settings["amortize"] = amount == "effective"
+		} else if amortize, named := sent["amortize"].(bool); named && amortize != (settings["amount"] == "effective") {
+			// The amortize the stored amount reads keeps it, as an older client echoes it back.
+			settings["amount"] = map[bool]string{true: "effective", false: "billed"}[amortize]
 		}
 		settings["unitCostLabelFilter"] = normalizedLabelFilter(settings["unitCostLabelFilter"])
 		obj["settings"] = settings
@@ -665,8 +674,8 @@ func TestCostReportRefusesAGroupingTheAPIRefusesAtPlan(t *testing.T) {
 		"Tag with an empty key":                {`[{ dimension = "tag", key = "" }]`, `group_by\[0\]: grouping by Tag needs the key it groups on`},
 		"Tag with a blank key":                 {`[{ dimension = "ServiceName" }, { dimension = "Tag", key = "  " }]`, `group_by\[1\]: grouping by Tag needs`},
 		"VirtualTag without a key":             {`[{ dimension = "VirtualTag" }]`, `group_by\[0\]: grouping by VirtualTag needs the key`},
-		"Tag key over the limit":               {`[{ dimension = "Tag", key = "` + strings.Repeat("k", 129) + `" }]`, `group_by\[0\]: a grouping key is at most 128\s+characters`},
-		"Tag key of 130 code units":            {`[{ dimension = "Tag", key = "` + strings.Repeat("😀", 65) + `" }]`, `group_by\[0\]: a grouping key is at most 128\s+characters`},
+		"Tag key over the limit":               {`[{ dimension = "Tag", key = "userAttribute/` + strings.Repeat("k", 129) + `" }]`, `group_by\[0\]: a grouping key is at most 142\s+characters`},
+		"Tag key of 144 code units":            {`[{ dimension = "Tag", key = "` + strings.Repeat("😀", 72) + `" }]`, `group_by\[0\]: a grouping key is at most 142\s+characters`},
 		"VirtualTag naming its key":            {`[{ dimension = "VirtualTag", key = "team" }]`, `group_by\[0\]: grouping by VirtualTag names the virtual\s+tag's id`},
 		"VirtualTag with an upper-case prefix": {`[{ dimension = "VirtualTag", key = "VTAG_x" }]`, `group_by\[0\]: grouping by VirtualTag names the virtual\s+tag's id`},
 		"VirtualTag with a short name":         {`[{ dimension = "VirtualTag", key = "vtag_team" }]`, `group_by\[0\]: grouping by VirtualTag names the virtual\s+tag's id`},
@@ -676,7 +685,7 @@ func TestCostReportRefusesAGroupingTheAPIRefusesAtPlan(t *testing.T) {
 		"Tag with a tab key":                   {`[{ dimension = "Tag", key = "\t" }]`, `group_by\[0\]: grouping by Tag needs the key it groups on`},
 		"Tag with a no-break space key":        {`[{ dimension = "Tag", key = "\u00a0" }]`, `group_by\[0\]: grouping by Tag needs the key it groups on`},
 		"Tag with an ideographic space key":    {`[{ dimension = "Tag", key = "\u3000" }]`, `group_by\[0\]: grouping by Tag needs the key it groups on`},
-		"a padded Tag key over the limit":      {`[{ dimension = "Tag", key = " ` + strings.Repeat("k", 128) + `" }]`, `group_by\[0\]: a grouping key is at most 128\s+characters`},
+		"a padded Tag key over the limit":      {`[{ dimension = "Tag", key = " ` + strings.Repeat("k", 142) + `" }]`, `group_by\[0\]: a grouping key is at most 142\s+characters`},
 		"a blank key on another dimension":     {`[{ dimension = "ServiceName", key = " " }]`, `group_by\[0\]: only Tag and VirtualTag take a key;\s+ServiceName does not`},
 		"key on another dimension":             {`[{ dimension = "ServiceName", key = "team" }]`, `group_by\[0\]: only Tag and VirtualTag take a key;\s+ServiceName does not`},
 		"key on Segment":                       {`[{ dimension = "Segment", key = "team" }]`, `group_by\[0\]: only Tag and VirtualTag take a key;\s+Segment`},
@@ -727,8 +736,8 @@ func TestCostReportTakesTheGroupingsTheAPITakes(t *testing.T) {
 		"two Tag slots with different keys":  `[{ dimension = "Tag", key = "team" }, { dimension = "Tag", key = "Team" }, { dimension = "Segment" }]`,
 		"two Tag slots differing in padding": `[{ dimension = "Tag", key = "team" }, { dimension = "Tag", key = " team" }]`,
 		"three dimensions without a key":     `[{ dimension = "ServiceName" }, { dimension = "Region" }, { dimension = "Segment" }]`,
-		"a key at the limit":                 `[{ dimension = "Tag", key = "` + strings.Repeat("k", 128) + `" }]`,
-		"a key of 128 code units":            `[{ dimension = "Tag", key = "` + strings.Repeat("é", 128) + `" }]`,
+		"a key at the limit":                 `[{ dimension = "Tag", key = "userAttribute/` + strings.Repeat("k", 128) + `" }]`,
+		"a key of 142 code units":            `[{ dimension = "Tag", key = "` + strings.Repeat("é", 142) + `" }]`,
 		"an empty key on ServiceName":        `[{ dimension = "ServiceName", key = "" }, { dimension = "Tag", key = "team" }]`,
 		"a virtual tag's id unknown at plan": `[{ dimension = "VirtualTag", key = costfluent_virtual_tag.t.id }]`,
 		"a well-formed virtual tag id":       `[{ dimension = "VirtualTag", key = "vtag_AbC-_09xyzAbC-_09xyzaQ" }]`,
@@ -1722,6 +1731,64 @@ func TestCostReportComparisonModeIsSentAndKept(t *testing.T) {
 	})
 }
 
+// Estimates are on unless turned off: a report leaving them out reads the API's true and sends
+// nothing, false is sent and read back, and a later configuration leaving them out keeps the
+// report's own rather than turning them back on.
+func TestCostReportEstimatesAreSentAndKept(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	withSettings := func(title, settings string) string {
+		return costReportConfig(api, fmt.Sprintf("  title    = %q\n  settings = {\n    include_tax = true\n%s  }\n",
+			title, settings))
+	}
+	sentEstimates := func(method string, want any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := "/v1/cost-reports"
+			if method == http.MethodPut {
+				path += "/" + costReportOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			settings, _ := request.Body["settings"].(map[string]any)
+			if estimates, sent := settings["includeEstimates"]; estimates != want || (want == nil && sent) {
+				return fmt.Errorf("sent includeEstimates %v, want %v: %s", estimates, want, request.Raw)
+			}
+			return nil
+		}
+	}
+	off := "    include_estimates = false\n"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: withSettings("Estimated", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "settings.include_estimates", "true"),
+					sentEstimates(http.MethodPost, nil),
+				),
+			},
+			{
+				Config: withSettings("Billed only", off),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "settings.include_estimates", "false"),
+					sentEstimates(http.MethodPut, false),
+				),
+			},
+			{Config: withSettings("Billed only", off), PlanOnly: true},
+			{
+				Config: withSettings("Still billed only", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "title", "Still billed only"),
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "settings.include_estimates", "false"),
+					sentEstimates(http.MethodPut, nil),
+				),
+			},
+			{Config: withSettings("Still billed only", ""), PlanOnly: true},
+		},
+	})
+}
+
 func TestCostReportRefusesAnUnknownComparisonMode(t *testing.T) {
 	t.Parallel()
 	api := fakeapi.New(t)
@@ -2330,4 +2397,62 @@ func TestCostReportResetAndChangedOutsideTerraformIsStillRefused(t *testing.T) {
 			})
 		})
 	}
+}
+
+// An amount is sent on create and update and read back with the amortize the API derives from it,
+// planning no drift; naming amortize beside it is refused at plan, since the API would take the
+// amount and the state would disagree with the configuration.
+func TestCostReportAmountIsSentAndReadBack(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	onAmount := func(amount string) string {
+		return costReportConfig(api, fmt.Sprintf("  title    = \"Engineering\"\n  settings = { amount = %q }\n", amount))
+	}
+	sentAmount := func(method, path, want string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			if path == "" {
+				path = "/v1/cost-reports/" + costReportOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			settings, ok := request.Body["settings"].(map[string]any)
+			if !ok || settings["amount"] != want {
+				return fmt.Errorf("%s %s body = %s", method, path, request.Raw)
+			}
+			if _, sent := settings["amortize"]; sent {
+				return fmt.Errorf("sent amortize beside the amount: %s", request.Raw)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:      costReportConfig(api, "  title    = \"Engineering\"\n  settings = { amount = \"list\", amortize = true }\n"),
+				ExpectError: regexp.MustCompile(`Invalid Attribute Combination`),
+			},
+			{
+				Config:      onAmount("net"),
+				ExpectError: regexp.MustCompile(`Invalid Attribute Value Match`),
+			},
+			{
+				Config: onAmount("contracted"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					sentAmount(http.MethodPost, "/v1/cost-reports", "contracted"),
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "settings.amount", "contracted"),
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "settings.amortize", "false"),
+				),
+			},
+			{Config: onAmount("contracted"), PlanOnly: true},
+			{
+				Config: onAmount("list"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					sentAmount(http.MethodPut, "", "list"),
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "settings.amount", "list"),
+				),
+			},
+		},
+	})
 }

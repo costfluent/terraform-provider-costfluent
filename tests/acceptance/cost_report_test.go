@@ -380,6 +380,7 @@ resource "costfluent_workspace" "defaults" {
   report_defaults = {
     include_tax            = true
     compare_to_last_period = true
+    include_estimates      = false
   }
 }
 
@@ -393,6 +394,7 @@ resource "costfluent_cost_report" "test" {
 				resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.show_forecast", "true"),
 				resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.include_tax", "true"),
 				resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.compare_to_last_period", "true"),
+				resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.include_estimates", "false"),
 				resource.TestCheckResourceAttr("costfluent_cost_report.test", "chart_type", "stackedBar"),
 			),
 		}},
@@ -525,6 +527,78 @@ func testAccCostReportComparesWith(name, mode string) resource.TestCheckFunc {
 	}
 }
 
+// A report shows unbilled-day estimates unless turned off, as its workspace's default has them on;
+// turned off it is stored off, which an import reads back, and an update that leaves the setting
+// out keeps the report's own, as the API does.
+func TestAccCostReport_includeEstimates(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	config := func(title, estimates string) string {
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_report" "test" {
+  workspace_id = costfluent_workspace.fixture.id
+  title        = %q
+  settings = {
+    include_tax = true
+%s  }
+}
+`, title, estimates)
+	}
+	off := "    include_estimates = false\n"
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_report", costReportExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config(rName, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.include_estimates", "true"),
+					testAccCostReportIncludesEstimates("costfluent_cost_report.test", true),
+				),
+			},
+			{
+				Config: config(rName, off),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.include_estimates", "false"),
+					testAccCostReportIncludesEstimates("costfluent_cost_report.test", false),
+				),
+			},
+			testAccImportPlansNothing("costfluent_cost_report.test"),
+			{
+				Config: config(rName+" renamed", ""),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("costfluent_cost_report.test", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.test", "title", rName+" renamed"),
+					resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.include_estimates", "false"),
+					testAccCostReportIncludesEstimates("costfluent_cost_report.test", false),
+				),
+			},
+			{Config: config(rName+" renamed", ""), PlanOnly: true},
+		},
+	})
+}
+
+// testAccCostReportIncludesEstimates checks the API stores the setting on the report, not only the
+// state.
+func testAccCostReportIncludesEstimates(name string, want bool) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs := s.RootModule().Resources[name]
+		report, err := testAccClient().GetCostReport(context.Background(), rs.Primary.Attributes["workspace_id"], rs.Primary.ID)
+		if err != nil {
+			return err
+		}
+		if report.Settings.IncludeEstimates != want {
+			return fmt.Errorf("%s stored includeEstimates %t, want %t", name, report.Settings.IncludeEstimates, want)
+		}
+		return nil
+	}
+}
+
 // A report filtered to a segment names the segment by the id Terraform knows only after the
 // segment is created. The API stores the filter as its JSON document with a Segment clause, and
 // the provider keeps the CQL as written while it means what is stored, so a second apply plans
@@ -646,7 +720,7 @@ resource "costfluent_cost_report" "test" {
 // them, and a provider that stops refusing a keyless Tag slot fails the plan-only step.
 func TestAccCostReport_atTheLimits(t *testing.T) {
 	rName := acctest.RandomWithPrefix("tf-acc-test")
-	tagKey := testAccDistinctValues("team", 1, 128)[0]
+	tagKey := testAccDistinctValues("team", 1, 142)[0]
 	columns := testAccDistinctValues("column", 5, 100)
 	values := testAccDistinctValues("value", 100, 100)
 	// spelled writes the second condition as the API does not store it, its key and value padded and
@@ -808,4 +882,52 @@ func testAccCheckAPIRefusesGrouping(address, name string, slot costfluent.Groupi
 		}
 		return fmt.Errorf("creating a report grouped by %s was refused without naming groupBy: %w", slot, err)
 	}
+}
+
+// A report on the contracted amount, from a workspace whose defaults read list cost: the report's
+// own amount wins, amortize reads back false, and the next plan is empty.
+func TestAccCostReport_amount(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-amount")
+	configOn := func(amount string) string {
+		return fmt.Sprintf(`
+resource "costfluent_workspace" "defaults" {
+  name            = %q
+  report_defaults = { amount = "list" }
+}
+
+resource "costfluent_cost_report" "test" {
+  workspace_id = costfluent_workspace.defaults.id
+  title        = %q
+  settings     = { amount = %q }
+}
+`, rName+"-ws", rName, amount)
+	}
+	config := configOn("contracted")
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_report", costReportExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_workspace.defaults", "report_defaults.amount", "list"),
+					resource.TestCheckResourceAttr("costfluent_workspace.defaults", "report_defaults.amortize", "false"),
+					resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.amount", "contracted"),
+					resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.amortize", "false"),
+				),
+			},
+			{Config: config, PlanOnly: true},
+			// An update to another amount reads back with the amortize the API derives, planning no drift.
+			{
+				Config: configOn("effective"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.amount", "effective"),
+					resource.TestCheckResourceAttr("costfluent_cost_report.test", "settings.amortize", "true"),
+				),
+			},
+			{Config: configOn("effective"), PlanOnly: true},
+		},
+	})
 }

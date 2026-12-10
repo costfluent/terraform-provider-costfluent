@@ -331,6 +331,54 @@ func TestPreviewCostAlertSendsTheDraftAndReadsTheReplay(t *testing.T) {
 	}
 }
 
+func TestPreviewCostAlertReadsTheProvidersAnAmountLeavesUnstated(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-16","endDate":"2026-10-18",
+		"firingDays":0,"notifications":0,"days":[],"groupsLeftOut":false,
+		"amountUnstated":[{"provider":"azure","cost":"42.50000000"}]}`})
+
+	preview, err := c.PreviewCostAlert(context.Background(), &PreviewCostAlertInput{
+		ThresholdType: CostAlertThresholdAbsolute, ThresholdValue: "150",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.AmountUnstated) != 1 || preview.AmountUnstated[0].Provider != "azure" ||
+		preview.AmountUnstated[0].Cost == nil || *preview.AmountUnstated[0].Cost != "42.50000000" {
+		t.Fatalf("amountUnstated = %+v, want azure's 42.50", preview.AmountUnstated)
+	}
+}
+
+func TestPreviewCostAlertSendsAUnitCostDraftItsMetricLabelsAndScale(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currency":"EUR","startDate":"2026-10-18","endDate":"2026-10-18",
+		"firingDays":1,"notifications":1,"days":[
+		{"date":"2026-10-18","actual":"0.00320000","comparison":null,"breached":true,"notifies":true,"suppressed":false}]}`})
+
+	metric := "bmt_requests"
+	scale := 1000
+	preview, err := c.PreviewCostAlert(context.Background(), &PreviewCostAlertInput{
+		ThresholdType: CostAlertThresholdUnitCostAbove, ThresholdValue: "0.002",
+		UnitCostMetricID: &metric, UnitCostScale: &scale,
+		UnitCostLabelFilter: []UnitCostLabelCondition{{Key: "region", Values: []string{"eu"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "POST", "/v1/cost-alerts/preview")
+	for key, want := range map[string]any{
+		"thresholdType": "unitCostAbove", "unitCostMetricId": "bmt_requests", "unitCostScale": float64(1000),
+	} {
+		wantBody(t, g, key, want)
+	}
+	labels, ok := g.Body["unitCostLabelFilter"].([]any)
+	if !ok || len(labels) != 1 {
+		t.Fatalf("unitCostLabelFilter = %v, want one label condition", g.Body["unitCostLabelFilter"])
+	}
+	if first := preview.Days[0]; first.Actual == nil || *first.Actual != "0.00320000" || first.Comparison != nil {
+		t.Errorf("day = %+v, want the per-unit figure and no comparison", first)
+	}
+}
+
 func TestPreviewCostAlertSendsAGroupedConditionAndReadsEachGroup(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-18","endDate":"2026-10-18",
 		"firingDays":1,"notifications":1,"groupsLeftOut":true,
@@ -363,6 +411,54 @@ func TestPreviewCostAlertSendsAGroupedConditionAndReadsEachGroup(t *testing.T) {
 	day := preview.Days[0]
 	if len(day.Groups) != 2 || !day.Groups[0].Notifies || day.Groups[1].Breached != nil || day.Groups[1].Actual != nil {
 		t.Errorf("day groups = %+v, want EC2 crossing and S3 unmeasured", day.Groups)
+	}
+}
+
+func TestPreviewCostAlertAsksForADaysMessageAndReadsIt(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-12","endDate":"2026-10-12",
+		"firingDays":1,"notifications":1,"groupsLeftOut":false,
+		"days":[{"date":"2026-10-12","actual":"440.00000000","comparison":"350.00000000","breached":true,"notifies":true,"suppressed":false}],
+		"message":{"day":"2026-10-12","appKey":"slack","language":"en","subject":"Cost Alert: Any service up",
+		"lines":["Threshold crossed: Condition","Groups that crossed:","Amazon S3: USD 440.00 (before USD 350.00)"],
+		"linkLabel":"View report","reportPath":"/cost-reports/new?ws=ws_1"}}`})
+
+	name, severity, day, appKey := "Any service up", "critical", "2026-10-12", "slack"
+	preview, err := c.PreviewCostAlert(context.Background(), &PreviewCostAlertInput{
+		WorkspaceID: "ws_1", ThresholdType: CostAlertThresholdAbsolute, ThresholdValue: "100",
+		Name: &name, Severity: &severity, MessageDay: &day, AppKey: &appKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	if g.Body["name"] != name || g.Body["severity"] != severity || g.Body["messageDay"] != day || g.Body["appKey"] != appKey {
+		t.Errorf("body = %v, want the name, severity, message day and channel kind", g.Body)
+	}
+	m := preview.Message
+	if m == nil || m.Day != day || m.AppKey != "slack" || m.Subject != "Cost Alert: Any service up" || len(m.Lines) != 3 ||
+		m.LinkLabel != "View report" || m.ReportPath == nil || *m.ReportPath != "/cost-reports/new?ws=ws_1" {
+		t.Fatalf("message = %+v, want the day's Slack message", m)
+	}
+}
+
+func TestPreviewCostAlertWithNoNotifyingDayHasNoMessageAndSendsNoMessageFields(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-12","endDate":"2026-10-12",
+		"firingDays":0,"notifications":0,"groupsLeftOut":false,"message":null,
+		"days":[{"date":"2026-10-12","actual":"10.00000000","breached":false,"notifies":false,"suppressed":false}]}`})
+
+	preview, err := c.PreviewCostAlert(context.Background(), &PreviewCostAlertInput{
+		WorkspaceID: "ws_1", ThresholdType: CostAlertThresholdAbsolute, ThresholdValue: "100",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Message != nil {
+		t.Errorf("message = %+v, want none", preview.Message)
+	}
+	for _, field := range []string{"name", "severity", "messageDay", "appKey"} {
+		if _, sent := (*got)[0].Body[field]; sent {
+			t.Errorf("%s was sent unset", field)
+		}
 	}
 }
 
@@ -414,7 +510,7 @@ func TestGetCostAlertReadsItsSavedFilter(t *testing.T) {
 func TestGetCostAlertReadsAConditionItsGroupingSeverityAndArchive(t *testing.T) {
 	c, _ := testClient(t, stub{200, `{"id":"cal_1","name":"Any service up","thresholdType":"condition",` +
 		`"condition":{"rollingDays":7,"weekdays":[],"compare":"shiftDays","shiftDays":7,"direction":"rise","by":"percent","measure":"cost"},` +
-		`"groupBy":{"dimension":"ServiceName"},"severity":"critical","archivedAt":"2026-11-20T08:00:00Z"}`})
+		`"groupBy":{"dimension":"ServiceName"},"severity":"critical","archivedAt":"2026-11-20T08:00:00Z","amount":"contracted"}`})
 
 	alert, err := c.GetCostAlert(context.Background(), "ws_1", "cal_1")
 	if err != nil {
@@ -430,6 +526,21 @@ func TestGetCostAlertReadsAConditionItsGroupingSeverityAndArchive(t *testing.T) 
 	}
 	if alert.Severity == nil || *alert.Severity != "critical" || alert.ArchivedAt == nil {
 		t.Fatalf("decoded severity %v and archive %v", alert.Severity, alert.ArchivedAt)
+	}
+	if alert.Amount == nil || *alert.Amount != AmountContracted {
+		t.Fatalf("decoded amount %v, want %s", alert.Amount, AmountContracted)
+	}
+}
+
+func TestGetCostAlertWithoutAnAmountReadsNone(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"id":"cal_1","name":"Spend","thresholdType":"absolute"}`})
+
+	alert, err := c.GetCostAlert(context.Background(), "ws_1", "cal_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if alert.Amount != nil {
+		t.Fatalf("decoded amount %q, want none, which reads effective", *alert.Amount)
 	}
 }
 

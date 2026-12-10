@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/fakeapi"
@@ -340,6 +341,45 @@ func TestTagPolicyKeepsTheWorkspaceItWasCreatedIn(t *testing.T) {
 			}
 			return nil
 		},
+	})
+}
+
+// AWS writes a 128-character tag key behind a prefix of up to 14 characters (userAttribute/), and
+// keys behind iamPrincipal/ already reach cost rows, so a policy requiring one is sent and one
+// character more is refused at plan with nothing sent.
+func TestTagPolicy_KeyBehindAwsLongestPrefix(t *testing.T) {
+	t.Parallel()
+	awsKey := "userAttribute/" + strings.Repeat("k", 128)
+	rule := func(key string) string { return fmt.Sprintf("\n  rule {\n    required_keys = [%q]\n  }\n", key) }
+
+	t.Run("142 characters are sent", func(t *testing.T) {
+		t.Parallel()
+		api := fakeapi.New(t)
+		tagPolicyFake(api)
+		resource.UnitTest(t, resource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps: []resource.TestStep{{
+				Config: tagPolicyConfig(api, rule(awsKey)),
+				Check:  checkSentRules(api, testWorkspace, `[{"accountIds":[],"requiredKeys":["`+awsKey+`"]}]`),
+			}},
+		})
+	})
+
+	t.Run("143 characters are refused at plan", func(t *testing.T) {
+		t.Parallel()
+		api := fakeapi.New(t)
+		tagPolicyFake(api)
+		resource.UnitTest(t, resource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps: []resource.TestStep{{
+				Config:      tagPolicyConfig(api, rule(awsKey+"k")),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`string length must be between 1 and 142`),
+			}},
+		})
+		if sent := api.Requests(http.MethodPut, tagPolicyPath(testWorkspace)); len(sent) != 0 {
+			t.Fatalf("a refused key sent %d saves, want none", len(sent))
+		}
 	})
 }
 

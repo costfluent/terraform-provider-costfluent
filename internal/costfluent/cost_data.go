@@ -13,7 +13,7 @@ import (
 // report names it ("lastMonth"), never "custom" and never with a date: the API resolves it on the
 // day the workspace's time zone shows, UTC's without a workspace, and answers the dates in
 // CostDataMeta and CostSummary. A nil switch keeps the API's default: credits and refunds excluded,
-// tax included, amortized cost.
+// tax included, amortized cost, no estimates.
 type CostFilterOptions struct {
 	StartDate    string
 	EndDate      string
@@ -28,6 +28,15 @@ type CostFilterOptions struct {
 	IncludeRefunds  *bool
 	IncludeTax      *bool
 	Amortize        *bool
+	// IncludeEstimates true adds the unbilled-day estimates of each source billed by the month: its
+	// last billed month's cost per day, carried onto each later day up to yesterday until the next
+	// bill replaces them. They are read apart, as CostDataPoint.EstimatedCost and the
+	// TotalEstimatedCost of CostDataMeta and CostSummary, and every other figure stays billed. These
+	// are not the cost-of-change estimates of SubmitCostEstimate.
+	IncludeEstimates *bool
+	// Amount, one of the Amount constants, is the cost the read sums and wins over Amortize; empty
+	// leaves it to Amortize, effective cost unless that is false.
+	Amount string
 }
 
 func (c *Client) applyCostFilter(q url.Values, o *CostFilterOptions) {
@@ -39,11 +48,13 @@ func (c *Client) applyCostFilter(q url.Values, o *CostFilterOptions) {
 		q.Add("cloudAccountIds", id)
 	}
 	setIf(q, "filter", o.Filter)
+	setIf(q, "amount", o.Amount)
 	for key, v := range map[string]*bool{
-		"includeCredits": o.IncludeCredits,
-		"includeRefunds": o.IncludeRefunds,
-		"includeTax":     o.IncludeTax,
-		"amortize":       o.Amortize,
+		"includeCredits":   o.IncludeCredits,
+		"includeRefunds":   o.IncludeRefunds,
+		"includeTax":       o.IncludeTax,
+		"amortize":         o.Amortize,
+		"includeEstimates": o.IncludeEstimates,
 	} {
 		if v != nil {
 			q.Set(key, strconv.FormatBool(*v))
@@ -155,6 +166,11 @@ type CostDataPoint struct {
 	Dimensions    map[string]string `json:"dimensions,omitempty"`
 	Quantity      *float64          `json:"quantity,omitempty"`
 	Unit          *string           `json:"unit,omitempty"`
+	// EstimatedCost is the row's unbilled-day estimate, nil unless the query set IncludeEstimates. A
+	// row of estimates alone, a day such a source has no bill for yet, reads Cost, ListCost and
+	// AmortizedCost 0; a row with nothing estimated, and every row of a usage, count or hourly read,
+	// reads 0.
+	EstimatedCost *Decimal `json:"estimatedCost,omitempty"`
 }
 
 // CostDataMeta describes the query that was answered
@@ -164,16 +180,25 @@ type CostDataMeta struct {
 	// DateInterval is the range the window was resolved from; nil when the query sent dates.
 	DateInterval *string `json:"dateInterval,omitempty"`
 	// TimeZone is the IANA zone whose day a DateInterval ends on: the workspace's, or UTC.
-	TimeZone     string `json:"timeZone"`
-	Granularity  string `json:"granularity"`
-	Measure      string `json:"measure,omitempty"`
-	TotalRecords int    `json:"totalRecords"`
+	TimeZone    string `json:"timeZone"`
+	Granularity string `json:"granularity"`
+	Measure     string `json:"measure,omitempty"`
+	// Amount is the cost the read sums, one of the Amount constants: the one asked for, else
+	// effective or billed cost as Amortize chose.
+	Amount string `json:"amount,omitempty"`
+	// AmountUnstated, under AmountList or AmountContracted, names each provider whose rows state no
+	// such amount, with those rows' effective cost, which the totals leave out; empty otherwise.
+	AmountUnstated []ProviderUnstatedCost `json:"amountUnstated,omitempty"`
+	TotalRecords   int                    `json:"totalRecords"`
 	// TotalCost and Currency are unset when the window mixes currencies without conversion, and
 	// left out when written rather than written as an empty total; the totals are then read from
 	// Presentation.TotalsByCurrency.
 	TotalCost    Decimal               `json:"totalCost,omitempty"`
 	Currency     string                `json:"currency,omitempty"`
 	Presentation *CurrencyPresentation `json:"presentation,omitempty"`
+	// TotalEstimatedCost is the window's unbilled-day estimates, which TotalCost leaves out; nil
+	// unless the query set IncludeEstimates.
+	TotalEstimatedCost *Decimal `json:"totalEstimatedCost,omitempty"`
 
 	// CommitmentDiscounts is how the amortized figures placed commitment discounts.
 	CommitmentDiscounts CommitmentDiscountPlacement `json:"commitmentDiscounts"`
@@ -185,14 +210,19 @@ type CostDataMeta struct {
 	// limits history.
 	HistoryFloor *string `json:"historyFloor,omitempty"`
 
-	// DataThrough is the latest day every connection the read covers has committed data for, the
-	// earliest of theirs; nil until any of them has. A later day may still change.
+	// DataThrough is the latest day every connection billed by the day that the read covers has
+	// committed data for, the earliest of theirs; nil until any of them has. A later day may still
+	// change. A connection billed by the month is in BilledThrough instead.
 	DataThrough *string `json:"dataThrough,omitempty"`
 
 	// SettledThrough is the last day whose cost has settled: two UTC days before today, or the day
 	// before DataThrough when that lags, but never more than seven days back. A day after it is
 	// still arriving and can still change, so it is no drop in spend.
 	SettledThrough *string `json:"settledThrough,omitempty"`
+
+	// BilledThrough lists each connection billed by the month that the read covers, with the last
+	// day it is billed through; its later days hold no cost yet, which is no drop in spend.
+	BilledThrough []BilledThroughConnection `json:"billedThrough,omitempty"`
 
 	// IncludesSampleData is true when the read covers the sample connection a new organization
 	// starts with, so part or all of its cost is synthetic sample data, not the organization's own.
@@ -207,6 +237,14 @@ type CostDataMeta struct {
 	// them. Pass the first page's as CostDataQuery.DataVersion when reading the next, with the
 	// first page's StartDate and EndDate in place of a DateInterval.
 	DataVersion string `json:"dataVersion"`
+}
+
+// ProviderUnstatedCost is a provider whose rows state no list or contracted amount, by provider key
+// ("aws"), and those rows' effective cost; Cost is nil when the read mixes currencies without
+// conversion.
+type ProviderUnstatedCost struct {
+	Provider string   `json:"provider"`
+	Cost     *Decimal `json:"cost,omitempty"`
 }
 
 // CurrencyPresentation explains how figures in more than one currency were brought to one
@@ -273,12 +311,17 @@ type CostSummary struct {
 	TotalListCost      Decimal `json:"totalListCost"`
 	TotalAmortizedCost Decimal `json:"totalAmortizedCost"`
 	// Currency is nil when the window mixes currencies.
-	Currency   *string `json:"currency"`
-	CostChange Decimal `json:"costChange"`
+	Currency *string `json:"currency"`
+	// Amount and AmountUnstated are as on CostDataMeta; TotalCost sums the amount.
+	Amount         string                 `json:"amount,omitempty"`
+	AmountUnstated []ProviderUnstatedCost `json:"amountUnstated,omitempty"`
+	CostChange     Decimal                `json:"costChange"`
 	// CostChangePercent is nil, like an unset CostChange, when the previous window was not
 	// compared, so it never reads as no change.
 	CostChangePercent *float64              `json:"costChangePercent"`
 	Presentation      *CurrencyPresentation `json:"presentation,omitempty"`
+	// TotalEstimatedCost is as on CostDataMeta.
+	TotalEstimatedCost *Decimal `json:"totalEstimatedCost,omitempty"`
 	// CommitmentDiscounts is as on CostDataMeta.
 	CommitmentDiscounts CommitmentDiscountPlacement `json:"commitmentDiscounts"`
 	// IdleCapacitySpread is as on CostDataMeta.
@@ -290,6 +333,8 @@ type CostSummary struct {
 	DataThrough *string `json:"dataThrough,omitempty"`
 	// SettledThrough is as on CostDataMeta, the same day the window's daily rows name.
 	SettledThrough *string `json:"settledThrough,omitempty"`
+	// BilledThrough is as on CostDataMeta.
+	BilledThrough []BilledThroughConnection `json:"billedThrough,omitempty"`
 	// IncludesSampleData is as on CostDataMeta.
 	IncludesSampleData bool `json:"includesSampleData"`
 	// ComparedThrough is the settled day CostChange and CostChangePercent compare through when the
@@ -304,6 +349,17 @@ type ServiceCostBreakdown struct {
 	ServiceName string  `json:"serviceName"`
 	Cost        Decimal `json:"cost"`
 	Percentage  float64 `json:"percentage"`
+}
+
+// BilledThroughConnection is a connection billed by the month that a cost read covers. Its cost
+// arrives with each invoice or statement, so the read's DataThrough and SettledThrough do not wait
+// for it.
+type BilledThroughConnection struct {
+	ProviderID   string      `json:"providerId"`
+	ProviderName string      `json:"providerName"`
+	ProviderKey  ProviderKey `json:"providerKey"`
+	// BilledThrough is the last day the connection is billed through, nil before its first bill.
+	BilledThrough *string `json:"billedThrough"`
 }
 
 // ProviderCostBreakdown is one connection's cost in the window, one entry per currency when the

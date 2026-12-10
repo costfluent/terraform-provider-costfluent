@@ -15,6 +15,8 @@ func TestQueryCostData(t *testing.T) {
 		"meta":{"startDate":"2026-09-01","endDate":"2026-09-30","granularity":"day","totalRecords":1,
 		"totalCost":"12.50000000","currency":"EUR","presentation":{"totalsByCurrency":[{"currency":"EUR","amount":"12.50000000"}]},
 		"dataThrough":"2026-09-29","settledThrough":"2026-09-28",
+		"billedThrough":[{"providerId":"prv_h","providerName":"Hetzner","providerKey":"custom","billedThrough":"2026-08-31"},
+			{"providerId":"prv_i","providerName":"IONOS","providerKey":"ionos","billedThrough":null}],
 		"dataVersion":"3f2a9c0d1e4b5a68","includesSampleData":true}}`})
 
 	credits, team := true, "team"
@@ -62,6 +64,11 @@ func TestQueryCostData(t *testing.T) {
 	}
 	if resp.Meta.SettledThrough == nil || *resp.Meta.SettledThrough != "2026-09-28" {
 		t.Errorf("meta settledThrough %v, want 2026-09-28", resp.Meta.SettledThrough)
+	}
+	if b := resp.Meta.BilledThrough; len(b) != 2 || b[0].ProviderID != "prv_h" || b[0].ProviderName != "Hetzner" ||
+		b[0].ProviderKey != "custom" || b[0].BilledThrough == nil || *b[0].BilledThrough != "2026-08-31" ||
+		b[1].ProviderKey != "ionos" || b[1].BilledThrough != nil {
+		t.Errorf("meta billedThrough %+v, want Hetzner through 2026-08-31 and IONOS before its first bill", b)
 	}
 }
 
@@ -120,7 +127,8 @@ func TestGetCostSummary(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"totalCost":"100.00000000","currency":"EUR","costChangePercent":-5,
 		"topServices":[{"serviceName":"EC2","cost":"60.00000000","percentage":60}],
 		"byProvider":[{"providerId":"prv_1","providerName":"AWS","providerKey":"aws","cost":"100.00000000"}],
-		"dataThrough":"2026-09-20","settledThrough":"2026-09-19","comparedThrough":"2026-09-19","includesSampleData":true}`})
+		"dataThrough":"2026-09-20","settledThrough":"2026-09-19","comparedThrough":"2026-09-19","includesSampleData":true,
+		"billedThrough":[{"providerId":"prv_h","providerName":"Hetzner","providerKey":"custom","billedThrough":"2026-08-31"}]}`})
 
 	summary, err := c.GetCostSummary(context.Background(), &CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-30"})
 	if err != nil {
@@ -131,7 +139,8 @@ func TestGetCostSummary(t *testing.T) {
 	if !summary.TotalCost.Equal("100") || summary.ByProvider[0].ProviderID != "prv_1" || summary.TopServices[0].Percentage != 60 ||
 		summary.DataThrough == nil || *summary.DataThrough != "2026-09-20" || !summary.IncludesSampleData ||
 		summary.SettledThrough == nil || *summary.SettledThrough != "2026-09-19" ||
-		summary.ComparedThrough == nil || *summary.ComparedThrough != "2026-09-19" {
+		summary.ComparedThrough == nil || *summary.ComparedThrough != "2026-09-19" ||
+		len(summary.BilledThrough) != 1 || summary.BilledThrough[0].BilledThrough == nil || *summary.BilledThrough[0].BilledThrough != "2026-08-31" {
 		t.Fatalf("decoded %+v", summary)
 	}
 }
@@ -539,5 +548,131 @@ func TestQueryCostDataByTheDayHasNoHour(t *testing.T) {
 	}
 	if resp.Data[0].Hour != nil || len(resp.Meta.ConnectionsWithoutHours) != 0 {
 		t.Errorf("decoded %+v %+v, want no hour and no connection named", resp.Data[0], resp.Meta)
+	}
+}
+
+// An amount is sent on both reads as the API names it, and each decodes the amount it summed and
+// the providers that state none, a mixed-currency read's without a cost.
+func TestCostReadsSendTheAmountAndDecodeWhatItLeavesOut(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"links":{"self":"s"},"data":[],"meta":{"startDate":"2026-09-01","endDate":"2026-09-30",
+			"timeZone":"UTC","granularity":"day","totalRecords":0,"dataVersion":"3f2a9c0d1e4b5a68",
+			"amount":"contracted","amountUnstated":[{"provider":"azure","cost":"5.00000000"}]}}`},
+		stub{200, `{"startDate":"2026-09-01","endDate":"2026-09-30","timeZone":"UTC","topServices":[],"byProvider":[],
+			"amount":"list","amountUnstated":[{"provider":"kubernetes","cost":null}]}`})
+
+	data, err := c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-30", Amount: AmountContracted},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := c.GetCostSummary(context.Background(), &CostFilterOptions{
+		StartDate: "2026-09-01", EndDate: "2026-09-30", Amount: AmountList,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantQuery(t, (*got)[0], "amount", "contracted")
+	wantQuery(t, (*got)[1], "amount", "list")
+	if data.Meta.Amount != AmountContracted || len(data.Meta.AmountUnstated) != 1 ||
+		data.Meta.AmountUnstated[0].Provider != "azure" || data.Meta.AmountUnstated[0].Cost == nil ||
+		!data.Meta.AmountUnstated[0].Cost.Equal("5") {
+		t.Fatalf("data meta = %+v", data.Meta)
+	}
+	if summary.Amount != AmountList || len(summary.AmountUnstated) != 1 || summary.AmountUnstated[0].Cost != nil {
+		t.Fatalf("summary = %+v", summary)
+	}
+}
+
+func TestCostReadsAskForEstimatesAndDecodeThemApart(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"links":{"self":"s"},"data":[
+			{"date":"2026-11-30","cost":"10.00000000","listCost":"10.00000000","amortizedCost":"10.00000000","currency":"EUR","dimensions":{},"estimatedCost":"0"},
+			{"date":"2026-12-01","cost":"0","listCost":"0","amortizedCost":"0","currency":"EUR","dimensions":{},"estimatedCost":"3.25000000"}],
+			"meta":{"startDate":"2026-11-30","endDate":"2026-12-01","timeZone":"UTC","granularity":"day","totalRecords":2,
+			"totalCost":"10.00000000","currency":"EUR","totalEstimatedCost":"3.25000000","dataVersion":"3f2a9c0d1e4b5a68"}}`},
+		stub{200, `{"startDate":"2026-11-30","endDate":"2026-12-01","timeZone":"UTC","totalCost":"10.00000000",
+			"currency":"EUR","totalEstimatedCost":"3.25000000","topServices":[],"byProvider":[]}`})
+
+	estimates := true
+	data, err := c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-11-30", EndDate: "2026-12-01", IncludeEstimates: &estimates},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summary, err := c.GetCostSummary(context.Background(), &CostFilterOptions{
+		StartDate: "2026-11-30", EndDate: "2026-12-01", IncludeEstimates: &estimates,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantQuery(t, (*got)[0], "includeEstimates", "true")
+	wantQuery(t, (*got)[1], "includeEstimates", "true")
+	billed, estimated := data.Data[0], data.Data[1]
+	if billed.EstimatedCost == nil || !billed.EstimatedCost.Equal("0") || !billed.Cost.Equal("10") {
+		t.Fatalf("billed row = %+v, want cost 10 and estimate 0", billed)
+	}
+	if estimated.EstimatedCost == nil || !estimated.EstimatedCost.Equal("3.25") || !estimated.Cost.Equal("0") {
+		t.Fatalf("estimated row = %+v, want cost 0 and estimate 3.25", estimated)
+	}
+	if !data.Meta.TotalCost.Equal("10") || data.Meta.TotalEstimatedCost == nil || !data.Meta.TotalEstimatedCost.Equal("3.25") {
+		t.Fatalf("data meta = %+v, want the billed total and the estimate apart", data.Meta)
+	}
+	if !summary.TotalCost.Equal("10") || summary.TotalEstimatedCost == nil || !summary.TotalEstimatedCost.Equal("3.25") {
+		t.Fatalf("summary = %+v, want the billed total and the estimate apart", summary)
+	}
+}
+
+// Estimates are off unless asked: a read leaving the switch nil sends none and decodes no estimate,
+// and one setting it false sends false.
+func TestCostReadsWithoutEstimatesSendNoneAndReadNone(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"links":{"self":"s"},"data":[{"date":"2026-12-01","cost":"10.00000000","listCost":"10.00000000",
+			"amortizedCost":"10.00000000","currency":"EUR","dimensions":{}}],
+			"meta":{"startDate":"2026-12-01","endDate":"2026-12-01","timeZone":"UTC","granularity":"day","totalRecords":1,
+			"totalCost":"10.00000000","currency":"EUR","dataVersion":"3f2a9c0d1e4b5a68"}}`},
+		stub{200, `{"startDate":"2026-12-01","endDate":"2026-12-01","timeZone":"UTC","totalCost":"10.00000000"}`})
+
+	data, err := c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-12-01", EndDate: "2026-12-01"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	off := false
+	summary, err := c.GetCostSummary(context.Background(), &CostFilterOptions{
+		StartDate: "2026-12-01", EndDate: "2026-12-01", IncludeEstimates: &off,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if v, sent := (*got)[0].Query["includeEstimates"]; sent {
+		t.Fatalf("sent includeEstimates %v, want none", v)
+	}
+	wantQuery(t, (*got)[1], "includeEstimates", "false")
+	if data.Data[0].EstimatedCost != nil || data.Meta.TotalEstimatedCost != nil || summary.TotalEstimatedCost != nil {
+		t.Fatalf("decoded an estimate the API did not send: %+v %+v %+v", data.Data[0], data.Meta, summary)
+	}
+}
+
+// A read naming no amount sends none, so Amortize alone decides as before.
+func TestCostReadsWithoutAnAmountSendNone(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"startDate":"2026-09-01","endDate":"2026-09-30","timeZone":"UTC"}`})
+
+	amortize := false
+	if _, err := c.GetCostSummary(context.Background(), &CostFilterOptions{
+		StartDate: "2026-09-01", EndDate: "2026-09-30", Amortize: &amortize,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantQuery(t, (*got)[0], "amortize", "false")
+	if v, sent := (*got)[0].Query["amount"]; sent {
+		t.Fatalf("sent amount %v, want none", v)
 	}
 }

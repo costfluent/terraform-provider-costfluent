@@ -74,6 +74,7 @@ var costReportGroupingAttrTypes = map[string]attr.Type{
 
 type CostReportSettingsModel struct {
 	Amortize            types.Bool   `tfsdk:"amortize"`
+	Amount              types.String `tfsdk:"amount"`
 	IncludeCredits      types.Bool   `tfsdk:"include_credits"`
 	IncludeRefunds      types.Bool   `tfsdk:"include_refunds"`
 	IncludeTax          types.Bool   `tfsdk:"include_tax"`
@@ -85,6 +86,7 @@ type CostReportSettingsModel struct {
 	UnitCostCalculation types.String `tfsdk:"unit_cost_calculation"`
 	UnitCostScale       types.Int64  `tfsdk:"unit_cost_scale"`
 	ComparisonMode      types.String `tfsdk:"comparison_mode"`
+	IncludeEstimates    types.Bool   `tfsdk:"include_estimates"`
 }
 
 type CostReportUnitCostLabelModel struct {
@@ -241,7 +243,7 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"settings": schema.SingleNestedAttribute{
 				Optional: true,
 				Computed: true,
-				Description: "What the report counts and what it charts beside it. `amortize`, `include_credits`, " +
+				Description: "What the report counts and what it charts beside it. `amount` (or `amortize`), `include_credits`, " +
 					"`include_refunds` and `include_tax` decide which money the report counts; `measure` chooses whether it " +
 					"charts that cost, a usage or a count; `show_forecast`, `compare_to_last_period` and `comparison_mode` " +
 					"draw a forecast and a comparison beside it, and the `unit_cost_*` settings a unit cost, none of which " +
@@ -252,13 +254,35 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						Optional: true,
 						Computed: true,
 						Description: "Show amortized rather than actual cost. The two are different " +
-							"measurements and are never mixed in one total.",
+							"measurements and are never mixed in one total. Read back as true exactly when `amount` " +
+							"is `effective`; set `amount` instead to choose list or contracted cost.",
+					},
+					"amount": schema.StringAttribute{
+						Optional: true,
+						Computed: true,
+						Description: "Which cost the report sums: `billed`, `effective`, `list` or `contracted`. List and " +
+							"contracted count only the rows whose source states them, and the report's data names the " +
+							"providers left out. Set it or `amortize`, not both; left out, `amortize` decides, and with " +
+							"neither the report takes the workspace's default on create and keeps its own on update.",
+						Validators: []validator.String{
+							stringvalidator.OneOf(costfluent.Amounts()...),
+							stringvalidator.ConflictsWith(path.MatchRelative().AtParent().AtName("amortize")),
+						},
 					},
 					"include_credits":        schema.BoolAttribute{Optional: true, Computed: true},
 					"include_refunds":        schema.BoolAttribute{Optional: true, Computed: true},
 					"include_tax":            schema.BoolAttribute{Optional: true, Computed: true},
 					"show_forecast":          schema.BoolAttribute{Optional: true, Computed: true},
 					"compare_to_last_period": schema.BoolAttribute{Optional: true, Computed: true},
+					"include_estimates": schema.BoolAttribute{
+						Optional: true,
+						Computed: true,
+						Description: "Whether the report shows the unbilled-day estimates of each source billed by the month " +
+							"beside its billed cost in the app, its shared links and dashboard widgets: the source's last " +
+							"billed month's cost per day, carried onto each later day until the next bill. The report's " +
+							"data read through the API stays billed cost whatever it says. Left out, a new report takes " +
+							"the workspace's default, on unless turned off, and an update keeps the report's own.",
+					},
 					"measure": schema.StringAttribute{
 						Optional: true,
 						Computed: true,
@@ -278,34 +302,7 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 							validators.TokenPrefix("bmt_"),
 						},
 					},
-					"unit_cost_label_filter": schema.ListNestedAttribute{
-						Optional: true,
-						Description: fmt.Sprintf("Which of the unit cost metric's values the report counts: a value counts when "+
-							"its label in every listed column is one of that column's values. Each `key` is a label "+
-							"column of the metric, listed once ignoring case, in at most %d conditions. Needs "+
-							"`unit_cost_metric_id`; unset counts every value.", businessMetricMaxLabelColumns),
-						Validators: []validator.List{
-							listvalidator.SizeBetween(1, businessMetricMaxLabelColumns),
-						},
-						NestedObject: schema.NestedAttributeObject{
-							Attributes: map[string]schema.Attribute{
-								"key": schema.StringAttribute{
-									Required:    true,
-									Description: fmt.Sprintf("A label column of the metric, at most %d characters.", businessMetricMaxLabelLength),
-								},
-								"values": schema.ListAttribute{
-									Required:    true,
-									ElementType: types.StringType,
-									Description: fmt.Sprintf("The labels of that column the unit cost counts, any one of them: "+
-										"at most %d different ones, each at most %d characters.",
-										costReportMaxLabelFilterValues, businessMetricMaxLabelLength),
-									Validators: []validator.List{
-										listvalidator.SizeAtLeast(1),
-									},
-								},
-							},
-						},
-					},
+					"unit_cost_label_filter": unitCostLabelFilterSchema("report", nil),
 					// Computed because the API keeps the calculation and scale an update naming the metric
 					// leaves out: an unset one is not sent, so a margin set in the app is not reset to per unit.
 					"unit_cost_calculation": schema.StringAttribute{
@@ -412,8 +409,9 @@ func (removedDateClearsOnARelativeWindow) PlanModifyString(ctx context.Context, 
 
 // The API's grouping and unit cost label filter limits, which ValidateConfig holds a plan to.
 const (
-	costReportMaxGroupings         = 3
-	costReportMaxGroupingKeyLength = 128
+	costReportMaxGroupings = 3
+	// AWS's 128-character tag key behind userAttribute/, the longest prefix it writes on a cost row.
+	costReportMaxGroupingKeyLength = 142
 	costReportMaxLabelFilterValues = 100
 
 	groupingDimensionTag        = "Tag"
@@ -434,7 +432,7 @@ func (r *CostReportResource) ValidateConfig(ctx context.Context, req resource.Va
 	resp.Diagnostics.Append(config.Settings.As(ctx, &settings, basetypes.ObjectAsOptions{
 		UnhandledNullAsEmpty: true, UnhandledUnknownAsEmpty: true,
 	})...)
-	validateUnitCostLabelFilter(ctx, settings.UnitCostLabelFilter, &resp.Diagnostics)
+	validateUnitCostLabelFilter(ctx, settings.UnitCostLabelFilter, path.Root("settings").AtName("unit_cost_label_filter"), &resp.Diagnostics)
 }
 
 // validateCostReportGrouping holds each slot to the API's rules: Tag and VirtualTag name a key, a
@@ -516,14 +514,47 @@ func canonicalGroupingDimension(dimension string) string {
 	return dimension
 }
 
-// validateUnitCostLabelFilter holds the filter to the API's rules, which it applies after trimming
-// each key and value and counting each value once: a key of 1 to the label length, listed once
-// ignoring case, and 1 to costReportMaxLabelFilterValues values of 1 to the label length each.
-func validateUnitCostLabelFilter(ctx context.Context, list types.List, diags *diag.Diagnostics) {
+// unitCostLabelFilterSchema is a unit cost's label filter as a report and a unit cost alert take
+// it: which of the metric's values the owner, "report" or "alert", counts.
+func unitCostLabelFilterSchema(owner string, modifiers []planmodifier.List) schema.ListNestedAttribute {
+	return schema.ListNestedAttribute{
+		Optional: true,
+		Description: fmt.Sprintf("Which of the unit cost metric's values the %s counts: a value counts when "+
+			"its label in every listed column is one of that column's values. Each `key` is a label "+
+			"column of the metric, listed once ignoring case, in at most %d conditions. Needs "+
+			"`unit_cost_metric_id`; unset counts every value.", owner, businessMetricMaxLabelColumns),
+		Validators: []validator.List{
+			listvalidator.SizeBetween(1, businessMetricMaxLabelColumns),
+		},
+		PlanModifiers: modifiers,
+		NestedObject: schema.NestedAttributeObject{
+			Attributes: map[string]schema.Attribute{
+				"key": schema.StringAttribute{
+					Required:    true,
+					Description: fmt.Sprintf("A label column of the metric, at most %d characters.", businessMetricMaxLabelLength),
+				},
+				"values": schema.ListAttribute{
+					Required:    true,
+					ElementType: types.StringType,
+					Description: fmt.Sprintf("The labels of that column the unit cost counts, any one of them: "+
+						"at most %d different ones, each at most %d characters.",
+						costReportMaxLabelFilterValues, businessMetricMaxLabelLength),
+					Validators: []validator.List{
+						listvalidator.SizeAtLeast(1),
+					},
+				},
+			},
+		},
+	}
+}
+
+// validateUnitCostLabelFilter holds the filter at filter to the API's rules, which it applies after
+// trimming each key and value and counting each value once: a key of 1 to the label length, listed
+// once ignoring case, and 1 to costReportMaxLabelFilterValues values of 1 to the label length each.
+func validateUnitCostLabelFilter(ctx context.Context, list types.List, filter path.Path, diags *diag.Diagnostics) {
 	if list.IsNull() || list.IsUnknown() {
 		return
 	}
-	filter := path.Root("settings").AtName("unit_cost_label_filter")
 	var conditions []types.Object
 	diags.Append(list.ElementsAs(ctx, &conditions, false)...)
 	seen := map[string]int{}
@@ -888,17 +919,19 @@ func upgradeCostReportStateV0(ctx context.Context, req resource.UpgradeStateRequ
 		return
 	}
 
-	// v0 settings predate the measure, the unit cost and the comparison mode, which the next read
-	// fills in.
+	// v0 settings predate the amount, the measure, the unit cost, the comparison mode and the
+	// estimates, which the next read fills in.
 	settings := types.ObjectNull(costReportSettingsAttrTypes)
 	if !prior.Settings.IsNull() && !prior.Settings.IsUnknown() {
 		attrs := prior.Settings.Attributes()
+		attrs["amount"] = types.StringNull()
 		attrs["measure"] = types.StringNull()
 		attrs["unit_cost_metric_id"] = types.StringNull()
 		attrs["unit_cost_label_filter"] = types.ListNull(types.ObjectType{AttrTypes: costReportUnitCostLabelAttrTypes})
 		attrs["unit_cost_calculation"] = types.StringNull()
 		attrs["unit_cost_scale"] = types.Int64Null()
 		attrs["comparison_mode"] = types.StringNull()
+		attrs["include_estimates"] = types.BoolNull()
 		settings, diags = types.ObjectValue(costReportSettingsAttrTypes, attrs)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
@@ -990,6 +1023,7 @@ func applyCostReportOptionals(
 		// default for it and an update keeps the report's own.
 		optionals.Settings = &costfluent.CostReportSettingsInput{
 			Amortize:            knownBoolAttr(settings.Amortize),
+			Amount:              settings.Amount.ValueString(),
 			IncludeCredits:      knownBoolAttr(settings.IncludeCredits),
 			IncludeRefunds:      knownBoolAttr(settings.IncludeRefunds),
 			IncludeTax:          knownBoolAttr(settings.IncludeTax),
@@ -1001,6 +1035,7 @@ func applyCostReportOptionals(
 			UnitCostCalculation: settings.UnitCostCalculation.ValueString(),
 			UnitCostScale:       knownInt(settings.UnitCostScale),
 			ComparisonMode:      settings.ComparisonMode.ValueString(),
+			IncludeEstimates:    knownBoolAttr(settings.IncludeEstimates),
 		}
 	}
 
@@ -1060,6 +1095,7 @@ func mapCostReportToModel(
 	}
 	settings, settingDiags := types.ObjectValueFrom(ctx, costReportSettingsAttrTypes, CostReportSettingsModel{
 		Amortize:            types.BoolValue(report.Settings.Amortize),
+		Amount:              types.StringValue(report.Settings.Amount),
 		IncludeCredits:      types.BoolValue(report.Settings.IncludeCredits),
 		IncludeRefunds:      types.BoolValue(report.Settings.IncludeRefunds),
 		IncludeTax:          types.BoolValue(report.Settings.IncludeTax),
@@ -1071,6 +1107,7 @@ func mapCostReportToModel(
 		UnitCostCalculation: types.StringValue(report.Settings.UnitCostCalculation),
 		UnitCostScale:       types.Int64Value(int64(report.Settings.UnitCostScale)),
 		ComparisonMode:      types.StringValue(report.Settings.ComparisonMode),
+		IncludeEstimates:    types.BoolValue(report.Settings.IncludeEstimates),
 	})
 	diags.Append(settingDiags...)
 	model.Settings = settings
@@ -1217,6 +1254,7 @@ func knownInt(value types.Int64) *int {
 
 var costReportSettingsAttrTypes = map[string]attr.Type{
 	"amortize":               types.BoolType,
+	"amount":                 types.StringType,
 	"include_credits":        types.BoolType,
 	"include_refunds":        types.BoolType,
 	"include_tax":            types.BoolType,
@@ -1228,4 +1266,5 @@ var costReportSettingsAttrTypes = map[string]attr.Type{
 	"unit_cost_calculation":  types.StringType,
 	"unit_cost_scale":        types.Int64Type,
 	"comparison_mode":        types.StringType,
+	"include_estimates":      types.BoolType,
 }

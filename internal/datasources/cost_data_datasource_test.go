@@ -10,6 +10,7 @@ import (
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/fakeapi"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 )
 
 func fakeCostData(api *fakeapi.Server) {
@@ -98,11 +99,79 @@ data "costfluent_cost_data" "c" {
 			Check: resource.ComposeAggregateTestCheckFunc(
 				// An unset limit asks for the API's largest page of cost rows.
 				sentQuery(api, "/v1/costs", url.Values{"workspaceId": {testWorkspace}, "limit": {"5000"}}),
-				notSent(api, "/v1/costs", "groupBy", "granularity", "filter", "page", "measure"),
+				notSent(api, "/v1/costs", "groupBy", "granularity", "filter", "page", "measure", "amount", "includeEstimates"),
 				resource.TestCheckNoResourceAttr("data.costfluent_cost_data.c", "data.0.quantity"),
 				resource.TestCheckNoResourceAttr("data.costfluent_cost_data.c", "data.0.unit"),
+				resource.TestCheckNoResourceAttr("data.costfluent_cost_data.c", "data.0.estimated_cost"),
+				resource.TestCheckNoResourceAttr("data.costfluent_cost_data.c", "total_estimated_cost"),
 			),
 		}},
+	})
+}
+
+// include_estimates asks for the unbilled-day estimates, which reach each row and the total beside
+// the billed cost; a row of estimates alone keeps its billed cost 0.
+func TestCostDataDataSourceReadsTheUnbilledDayEstimates(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	api.Handle("GET /v1/costs", func(fakeapi.Request) fakeapi.Response {
+		return fakeapi.JSON(map[string]any{
+			"links": map[string]any{"self": "/v1/costs"},
+			"data": []map[string]any{
+				{
+					"date": "2026-11-01", "cost": "5.00000000", "listCost": "5.00000000", "amortizedCost": "5.00000000",
+					"estimatedCost": "0.00000000", "currency": "EUR", "dimensions": map[string]any{"ServiceName": "Compute"},
+				},
+				{
+					"date": "2026-11-01", "cost": "0.00000000", "listCost": "0.00000000", "amortizedCost": "0.00000000",
+					"estimatedCost": "12.00000000", "currency": "EUR", "dimensions": map[string]any{"ServiceName": "Cloud Servers"},
+				},
+			},
+			"meta": map[string]any{
+				"startDate": "2026-11-01", "endDate": "2026-11-30", "granularity": "day",
+				"totalRecords": 2, "totalCost": "5.00000000", "totalEstimatedCost": "12.00000000", "currency": "EUR",
+			},
+		})
+	})
+
+	config := func(include bool) string {
+		return api.ProviderBlock() + fmt.Sprintf(`
+data "costfluent_cost_data" "c" {
+  workspace_id      = %q
+  start_date        = "2026-11-01"
+  end_date          = "2026-11-30"
+  include_estimates = %t
+}
+`, testWorkspace, include)
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: config(true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					sentQuery(api, "/v1/costs", url.Values{"workspaceId": {testWorkspace}, "includeEstimates": {"true"}}),
+					resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "data.0.cost", "5.00000000"),
+					resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "data.0.estimated_cost", "0.00000000"),
+					resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "data.1.cost", "0.00000000"),
+					resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "data.1.estimated_cost", "12.00000000"),
+					resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "total_cost", "5.00000000"),
+					resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "total_estimated_cost", "12.00000000"),
+				),
+			},
+			{
+				// false is sent as asked, not dropped, so the request says what the configuration does.
+				Config: config(false),
+				Check: func(*terraform.State) error {
+					requests := api.Requests("GET", "/v1/costs")
+					if got := requests[len(requests)-1].Query.Get("includeEstimates"); got != "false" {
+						return fmt.Errorf("include_estimates = false sent includeEstimates=%q", got)
+					}
+					return nil
+				},
+			},
+		},
 	})
 }
 
@@ -351,6 +420,29 @@ data "costfluent_cost_data" "c" {
 				resource.TestCheckNoResourceAttr("data.costfluent_cost_data.c", "data.0.hour"),
 				resource.TestCheckResourceAttr("data.costfluent_cost_data.c", "connections_without_hours.#", "0"),
 			),
+		}},
+	})
+}
+
+// An amount is sent as the API names it.
+func TestCostDataDataSourceSendsTheAmount(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostData(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: api.ProviderBlock(fmt.Sprintf("workspace = %q", testWorkspace)) + `
+data "costfluent_cost_data" "c" {
+  start_date = "2026-09-01"
+  end_date   = "2026-09-30"
+  amount     = "list"
+}
+`,
+			Check: sentQuery(api, "/v1/costs", url.Values{
+				"workspaceId": {testWorkspace}, "limit": {"5000"}, "amount": {"list"},
+			}),
 		}},
 	})
 }

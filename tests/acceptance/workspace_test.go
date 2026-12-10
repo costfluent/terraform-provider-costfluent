@@ -66,6 +66,9 @@ func TestAccWorkspace_basic(t *testing.T) {
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.show_forecast", "true"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.include_refunds", "false"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.compare_to_last_period", "true"),
+					// New reports show the unbilled-day estimates of a source billed by the month until
+					// someone turns them off.
+					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.include_estimates", "true"),
 
 					// Anomaly detection leaves out marketplace charges and commitment fees and notifies every anomaly.
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "anomalies_exclude_marketplace", "true"),
@@ -96,7 +99,9 @@ func TestAccWorkspace_basic(t *testing.T) {
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "record_day", "3"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.date_interval", "lastMonth"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.amortize", "false"),
+					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.amount", "billed"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.include_tax", "true"),
+					resource.TestCheckResourceAttr("costfluent_workspace.test", "report_defaults.include_estimates", "false"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "anomalies_exclude_marketplace", "false"),
 					resource.TestCheckResourceAttr("costfluent_workspace.test", "anomaly_notification_threshold", "250"),
 				),
@@ -157,8 +162,9 @@ resource "costfluent_workspace" "test" {
   record_day                 = 3
 
   report_defaults = {
-    date_interval = "lastMonth"
-    amortize      = false
+    date_interval     = "lastMonth"
+    amortize          = false
+    include_estimates = false
   }
 
   anomalies_exclude_marketplace  = false

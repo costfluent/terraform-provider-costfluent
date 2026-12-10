@@ -295,3 +295,85 @@ resource "costfluent_cost_alert" "test" {
 		},
 	})
 }
+
+// A unit cost alert divides by a business metric of its workspace: created with a label filter and
+// a scale, imported as stored, its scale changed in place, and switched to a spend alert, which
+// clears the unit cost in place.
+func TestAccCostAlert_unitCost(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	var id string
+	metric := testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_business_metric" "test" {
+  workspace_id  = costfluent_workspace.fixture.id
+  name          = %q
+  unit          = "request"
+  label_columns = ["region"]
+}
+`, rName)
+	unitCost := func(scale int) string {
+		return metric + fmt.Sprintf(`
+resource "costfluent_cost_alert" "test" {
+  workspace_id           = costfluent_workspace.fixture.id
+  name                   = %q
+  threshold_type         = "unitCostAbove"
+  threshold_value        = "0.002"
+  unit_cost_metric_id    = costfluent_business_metric.test.id
+  unit_cost_label_filter = [{ key = "region", values = ["eu"] }]
+  unit_cost_scale        = %d
+}
+`, rName, scale)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_alert", costAlertExists),
+		Steps: []resource.TestStep{
+			{
+				Config: unitCost(1000),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "threshold_type", "unitCostAbove"),
+					resource.TestCheckResourceAttrPair("costfluent_cost_alert.test", "unit_cost_metric_id", "costfluent_business_metric.test", "id"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "unit_cost_label_filter.0.values.0", "eu"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "unit_cost_scale", "1000"),
+					testAccKeepsID("costfluent_cost_alert.test", &id),
+				),
+			},
+			{
+				ResourceName:      "costfluent_cost_alert.test",
+				ImportState:       true,
+				ImportStateIdFunc: workspaceScopedImportID("costfluent_cost_alert.test"),
+				ImportStateVerify: true,
+			},
+			{
+				Config: unitCost(1_000_000),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "unit_cost_scale", "1000000"),
+					testAccKeepsID("costfluent_cost_alert.test", &id),
+				),
+			},
+			{
+				Config: metric + fmt.Sprintf(`
+resource "costfluent_cost_alert" "test" {
+  workspace_id    = costfluent_workspace.fixture.id
+  name            = %q
+  threshold_type  = "absolute"
+  threshold_value = "100"
+}
+`, rName),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "threshold_type", "absolute"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.test", "unit_cost_metric_id"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.test", "unit_cost_scale"),
+					testAccKeepsID("costfluent_cost_alert.test", &id),
+				),
+			},
+		},
+	})
+}
