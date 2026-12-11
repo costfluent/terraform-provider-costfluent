@@ -185,6 +185,7 @@ func (p *CostfluentProvider) Resources(_ context.Context) []func() resource.Reso
 		resources.NewBudgetResource,
 		resources.NewCostAlertResource,
 		resources.NewCostReportResource,
+		resources.NewAllocationLookupResource,
 		resources.NewAllocationRuleResource,
 		resources.NewDashboardResource,
 		resources.NewDashboardWidgetResource,

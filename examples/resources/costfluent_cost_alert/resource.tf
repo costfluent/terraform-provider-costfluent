@@ -38,6 +38,18 @@ resource "costfluent_cost_alert" "any_service_up" {
   }
 }
 
+# Each team's daily cost against its own usual day, telling every team that stands out
+resource "costfluent_cost_alert" "team_stands_out" {
+  name            = "A team standing out"
+  threshold_type  = "anomaly"
+  threshold_value = "0"
+
+  group_by = {
+    dimension = "Tag"
+    key       = "team"
+  }
+}
+
 # Cost per 1,000 requests in the EU over the last seven settled days, above 0.002
 resource "costfluent_cost_alert" "cost_per_request" {
   name                   = "Cost per 1,000 EU requests"

@@ -296,6 +296,61 @@ resource "costfluent_cost_alert" "test" {
 	})
 }
 
+// An anomaly alert over each value of a tag is created at a minimum increase of 0, which the API
+// takes only from an anomaly alert, imports as configured, and changes its minimum increase and
+// grouping in place.
+func TestAccCostAlert_anomalyPerValue(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	var id string
+	config := func(threshold string, grouping string) string {
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_alert" "test" {
+  workspace_id    = costfluent_workspace.fixture.id
+  name            = %q
+  threshold_type  = "anomaly"
+  threshold_value = %s
+  group_by        = %s
+}
+`, rName, threshold, grouping)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_alert", costAlertExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config("0", `{ dimension = "Tag", key = "team" }`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "threshold_type", "anomaly"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "threshold_value", "0"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "group_by.dimension", "Tag"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "group_by.key", "team"),
+					testAccKeepsID("costfluent_cost_alert.test", &id),
+				),
+			},
+			{
+				ResourceName:      "costfluent_cost_alert.test",
+				ImportState:       true,
+				ImportStateIdFunc: workspaceScopedImportID("costfluent_cost_alert.test"),
+				ImportStateVerify: true,
+			},
+			{
+				Config: config("25", `{ dimension = "ServiceName" }`),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "threshold_value", "25"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "group_by.dimension", "ServiceName"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.test", "group_by.key"),
+					testAccKeepsID("costfluent_cost_alert.test", &id),
+				),
+			},
+		},
+	})
+}
+
 // A unit cost alert divides by a business metric of its workspace: created with a label filter and
 // a scale, imported as stored, its scale changed in place, and switched to a spend alert, which
 // clears the unit cost in place.

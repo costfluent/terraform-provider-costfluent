@@ -371,6 +371,11 @@ func sentForCQL(paths ...path.Expression) func(context.Context, resource.ModifyP
 			matched, matchDiags := req.Plan.PathMatches(ctx, expression)
 			diags.Append(matchDiags...)
 			for _, p := range matched {
+				// PathMatches answers a null parent, such as a virtual tag's absent rule list, as its own
+				// path; that path holds no filter, and reading it as one fails the plan.
+				if !expression.Matches(p) {
+					continue
+				}
 				var filter types.String
 				diags.Append(req.Plan.GetAttribute(ctx, p, &filter)...)
 				if filter.IsUnknown() || (!filter.IsNull() && isCQL(filter.ValueString())) {

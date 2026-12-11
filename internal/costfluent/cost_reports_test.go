@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -279,7 +281,8 @@ func TestCostReportReadsWhetherItIsTheDefault(t *testing.T) {
 }
 
 func TestCostGroupDimensionsMatchTheContract(t *testing.T) {
-	wantContractValues(t, "CostGroupDimension", CostGroupDimensions())
+	wantContractValues(t, "CostGroupDimension", CostGroupDimensions(),
+		contractOmission{"lookupColumn", "the API refuses it as a grouping until a release that reads it is on prod"})
 }
 
 func TestGetCostReportDataReadsTheReportsNumbers(t *testing.T) {
@@ -1160,4 +1163,109 @@ func TestGetCostReportDataReadsWhatItsAmountLeavesOut(t *testing.T) {
 		data.AmountUnstated[0].Cost == nil || !data.AmountUnstated[0].Cost.Equal("5") || data.AmountUnstated[1].Cost != nil {
 		t.Fatalf("amountUnstated = %+v", data.AmountUnstated)
 	}
+}
+
+// What a count counts is a settings slot: sent as a grouping is, read back on the report and named
+// in the data it answers with.
+func TestPreviewCostReportCountsADimensionAndNamesIt(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"summary":{"totalCost":"4","measure":"count",
+		"countOf":{"dimension":"SubAccount","key":null}},"series":[],"breakdown":[],
+		"startDate":"2026-10-01","endDate":"2026-10-31"}`})
+
+	data, err := c.PreviewCostReport(context.Background(), &PreviewCostReportInput{
+		GroupBy:  []Grouping{{Dimension: "Tag", Key: ptr("team")}},
+		Settings: &CostReportSettingsInput{Measure: MeasureCount, CountOf: &Grouping{Dimension: "SubAccount"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := (*got)[0].Body["settings"].(map[string]any)
+	wantJSON(t, settings["countOf"], `{"dimension":"SubAccount"}`)
+	if data.Summary.CountOf == nil || data.Summary.CountOf.Dimension != "SubAccount" {
+		t.Fatalf("summary %+v", data.Summary)
+	}
+}
+
+func TestCostReportSettingsCountOf(t *testing.T) {
+	var counting, resources CostReport
+	if err := json.Unmarshal([]byte(`{"id":"rpt_1","settings":{"measure":"count",
+		"countOf":{"dimension":"Tag","key":"team"}}}`), &counting); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"id":"rpt_2","settings":{"measure":"count","countOf":null}}`), &resources); err != nil {
+		t.Fatal(err)
+	}
+	if got := counting.Settings.CountOf; got == nil || got.String() != "Tag:team" {
+		t.Errorf("countOf = %+v, want Tag:team", got)
+	}
+	if resources.Settings.CountOf != nil {
+		t.Errorf("countOf = %+v, want nil for resources", resources.Settings.CountOf)
+	}
+	raw, err := json.Marshal(CostReportSettingsInput{Measure: MeasureCount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "countOf") {
+		t.Errorf("settings %s, want countOf left out when nil", raw)
+	}
+}
+
+func TestChartTypeWaterfallIsAContractChartType(t *testing.T) {
+	chartType := loadSpec(t).Components.Schemas["ChartType"]
+	if chartType == nil || !slices.Contains(chartType.Enum, ChartTypeWaterfall) {
+		t.Fatalf("ChartType enum lacks %q", ChartTypeWaterfall)
+	}
+}
+
+func TestCreateCostReportSendsAWaterfall(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"rpt_1"}`}, stub{200, `{"id":"rpt_1","chartType":"waterfall","groupBy":[]}`})
+	report, err := c.CreateCostReport(context.Background(), &CreateCostReportInput{
+		WorkspaceID: "ws_1", Title: "Change by service", ChartType: ptr(ChartTypeWaterfall),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "chartType", "waterfall")
+	if report.ChartType != ChartTypeWaterfall {
+		t.Errorf("chartType read back as %q", report.ChartType)
+	}
+}
+
+func TestCostReportWritesSendTheSavedFilter(t *testing.T) {
+	ctx := context.Background()
+
+	c, got := testClient(t, stub{201, `{"id":"rpt_1"}`}, stub{200, `{"id":"rpt_1","savedFilterId":"sft_1"}`})
+	report, err := c.CreateCostReport(ctx, &CreateCostReportInput{WorkspaceID: "ws_1", Title: "EC2", SavedFilterID: ptr("sft_1")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "savedFilterId", "sft_1")
+	if report.SavedFilterID == nil || *report.SavedFilterID != "sft_1" {
+		t.Fatalf("SavedFilterID = %v, want sft_1", report.SavedFilterID)
+	}
+
+	c, got = testClient(t, stub{200, `{"id":"rpt_1"}`})
+	if _, err := c.UpdateCostReport(ctx, "ws_1", "rpt_1", &UpdateCostReportInput{ClearSavedFilter: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "clearSavedFilter", true)
+	if _, sent := (*got)[0].Body["savedFilterId"]; sent {
+		t.Fatal("savedFilterId sent beside clearSavedFilter, want it omitted")
+	}
+
+	c, got = testClient(t, stub{200, `{"id":"rpt_1"}`})
+	if _, err := c.UpdateCostReport(ctx, "ws_1", "rpt_1", &UpdateCostReportInput{Title: ptr("Renamed")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"savedFilterId", "clearSavedFilter"} {
+		if _, sent := (*got)[0].Body[key]; sent {
+			t.Errorf("%s sent by an edit that leaves the saved filter alone", key)
+		}
+	}
+
+	c, got = testClient(t, stub{200, `{"series":[]}`})
+	if _, err := c.PreviewCostReport(ctx, &PreviewCostReportInput{WorkspaceID: "ws_1", SavedFilterID: ptr("sft_1")}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "savedFilterId", "sft_1")
 }

@@ -76,6 +76,12 @@ func (c *Client) ListAllocationRules(ctx context.Context, workspaceID string) ([
 	return listWorkspace[AllocationRule](c, ctx, "/v1/allocation/rules", workspaceID)
 }
 
+// ListAllocationRulesPage returns one page of the rule set in compiled precedence order, with the
+// links naming the next.
+func (c *Client) ListAllocationRulesPage(ctx context.Context, workspaceID string, page *PageOptions) (*ListResponse[AllocationRule], error) {
+	return listWorkspacePage[AllocationRule](c, ctx, "/v1/allocation/rules", workspaceID, page)
+}
+
 // CreateAllocationRule creates one rule.
 func (c *Client) CreateAllocationRule(
 	ctx context.Context, input *CreateAllocationRuleInput,
@@ -340,4 +346,118 @@ func (c *Client) PreviewAllocationRule(ctx context.Context, input *PreviewAlloca
 		return nil, err
 	}
 	return preview, nil
+}
+
+// TraceCostLineInput is one cost line typed by hand and what to trace it against. Row holds the
+// line's dimensions, each optional. DraftVirtualTagID adds what that tag's saved draft would give,
+// and CandidateRule asks whether an unsaved rule would claim the line. WorkspaceID falls back to
+// the client's default.
+type TraceCostLineInput struct {
+	WorkspaceID       string              `json:"workspaceId"`
+	Row               TraceCostLineRow    `json:"row"`
+	DraftVirtualTagID string              `json:"draftVirtualTagId,omitempty"`
+	CandidateRule     *TraceCandidateRule `json:"candidateRule,omitempty"`
+}
+
+// TraceCostLineRow is a typed cost line. ChargeDate is a calendar day in YYYY-MM-DD form; Tags is
+// at most 50, each key once, and a Kubernetes cluster or namespace is typed in Cluster or
+// Namespace, not as a tag.
+type TraceCostLineRow struct {
+	Provider        ProviderKey        `json:"provider,omitempty"`
+	BillingAccount  string             `json:"billingAccount,omitempty"`
+	SubAccount      string             `json:"subAccount,omitempty"`
+	ServiceName     string             `json:"serviceName,omitempty"`
+	ServiceCategory string             `json:"serviceCategory,omitempty"`
+	Region          string             `json:"region,omitempty"`
+	ResourceGroup   string             `json:"resourceGroup,omitempty"`
+	Cluster         string             `json:"cluster,omitempty"`
+	Namespace       string             `json:"namespace,omitempty"`
+	ChargeCategory  string             `json:"chargeCategory,omitempty"`
+	ChargeDate      string             `json:"chargeDate,omitempty"`
+	Tags            []TraceCostLineTag `json:"tags,omitempty"`
+}
+
+// TraceCostLineTag is one tag on a typed cost line.
+type TraceCostLineTag struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// TraceCandidateRule is an unsaved allocation rule: its filter, the segment it gives a line to
+// and its priority among the saved rules (lower wins).
+type TraceCandidateRule struct {
+	Filter    string `json:"filter"`
+	SegmentID string `json:"segmentId"`
+	Priority  int    `json:"priority"`
+}
+
+// CostLineTrace is what the workspace's virtual tags, allocation rules and lookup tables make of a
+// typed line. Draft is set when a draft was named, and CandidateClaims when a candidate rule was.
+type CostLineTrace struct {
+	VirtualTags     []TracedVirtualTag   `json:"virtualTags"`
+	Draft           *TracedVirtualTag    `json:"draft,omitempty"`
+	Allocation      TracedAllocation     `json:"allocation"`
+	CandidateClaims *bool                `json:"candidateClaims,omitempty"`
+	Lookups         []TracedLookupColumn `json:"lookups"`
+}
+
+// TracedLookupColumn is one lookup table column's value for the line, the value a report grouped by
+// that column reads, and what gave it: Source is tag (the line's own value of the column's preferred
+// tag), entry or default. EntryKey, ValidFrom and ValidUntil name the table's entry in force for the
+// line, which a preferred tag still overrides; each is empty when none applies, and a day is empty
+// when the entry is open on that side.
+type TracedLookupColumn struct {
+	LookupID   string `json:"lookupId"`
+	LookupName string `json:"lookupName"`
+	Column     string `json:"column"`
+	Value      string `json:"value"`
+	Source     string `json:"source"`
+	EntryKey   string `json:"entryKey,omitempty"`
+	ValidFrom  string `json:"validFrom,omitempty"`
+	ValidUntil string `json:"validUntil,omitempty"`
+}
+
+// TracedVirtualTag is one virtual tag's value for the line and the branch that gave it: Source is
+// collapsedKey (TagKey names the key read), rule (RuleIndex names the rule, from 0) or default.
+// ValueMapped says the value map rewrote the value.
+type TracedVirtualTag struct {
+	VirtualTagID string `json:"virtualTagId"`
+	Key          string `json:"key"`
+	Value        string `json:"value"`
+	Source       string `json:"source"`
+	TagKey       string `json:"tagKey,omitempty"`
+	RuleIndex    *int   `json:"ruleIndex,omitempty"`
+	ValueMapped  bool   `json:"valueMapped"`
+}
+
+// TracedAllocation is the saved rule that claims the line and its segment; every field is empty
+// when no rule claims it.
+type TracedAllocation struct {
+	RuleID        string `json:"ruleId,omitempty"`
+	RuleName      string `json:"ruleName,omitempty"`
+	SegmentID     string `json:"segmentId,omitempty"`
+	SegmentName   string `json:"segmentName,omitempty"`
+	SegmentShared *bool  `json:"segmentShared,omitempty"`
+}
+
+// TraceCostLine answers which virtual tag values, allocation rule and lookup column values a typed
+// cost line gets, reading no cost and saving nothing. It needs viewCostAllocation, and manageTags too to trace a
+// draft, viewCosts too to try a candidate rule. Naming a tag without a saved draft is a 409. Like a preview it is a POST without an Idempotency-Key, so the client resends it
+// after a rate limit only.
+func (c *Client) TraceCostLine(ctx context.Context, input *TraceCostLineInput) (*CostLineTrace, error) {
+	body := *input
+	var err error
+	if body.WorkspaceID, err = c.requireWorkspace(body.WorkspaceID); err != nil {
+		return nil, err
+	}
+	req, err := c.newRequest(ctx, http.MethodPost, "/v1/allocation/trace", &body)
+	if err != nil {
+		return nil, err
+	}
+
+	var trace CostLineTrace
+	if err := c.do(req, &trace); err != nil {
+		return nil, err
+	}
+	return &trace, nil
 }

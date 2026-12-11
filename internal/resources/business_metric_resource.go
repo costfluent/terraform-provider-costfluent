@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -15,20 +16,35 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 var (
-	_ resource.Resource                = &BusinessMetricResource{}
-	_ resource.ResourceWithConfigure   = &BusinessMetricResource{}
-	_ resource.ResourceWithModifyPlan  = &BusinessMetricResource{}
-	_ resource.ResourceWithImportState = &BusinessMetricResource{}
+	_ resource.Resource                   = &BusinessMetricResource{}
+	_ resource.ResourceWithConfigure      = &BusinessMetricResource{}
+	_ resource.ResourceWithModifyPlan     = &BusinessMetricResource{}
+	_ resource.ResourceWithImportState    = &BusinessMetricResource{}
+	_ resource.ResourceWithValidateConfig = &BusinessMetricResource{}
+)
+
+// The API's roll-ups and gap fills, and the defaults it stores when a create names neither.
+const (
+	businessMetricRollUpSum           = "sum"
+	businessMetricGapFillNone         = "none"
+	businessMetricGapFillCarryForward = "carryForward"
+)
+
+var (
+	businessMetricRollUps  = []string{businessMetricRollUpSum, "average", "maximum", "minimum", "last"}
+	businessMetricGapFills = []string{businessMetricGapFillNone, "zero", businessMetricGapFillCarryForward}
 )
 
 type BusinessMetricResource struct {
@@ -41,6 +57,8 @@ type BusinessMetricResourceModel struct {
 	Name         types.String `tfsdk:"name"`
 	Unit         types.String `tfsdk:"unit"`
 	LabelColumns types.List   `tfsdk:"label_columns"`
+	RollUp       types.String `tfsdk:"roll_up"`
+	GapFill      types.String `tfsdk:"gap_fill"`
 	CreatedAt    types.String `tfsdk:"created_at"`
 }
 
@@ -112,6 +130,27 @@ func (r *BusinessMetricResource) Schema(_ context.Context, _ resource.SchemaRequ
 					listplanmodifier.RequiresReplace(),
 				},
 			},
+			"roll_up": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Default:  stringdefault.StaticString(businessMetricRollUpSum),
+				Description: "How the metric's days add up to a report's week, month or quarter: sum for a volume such " +
+					"as transactions, average or last for a count such as active users, or maximum or minimum. " +
+					"Defaults to sum.",
+				Validators: []validator.String{
+					stringvalidator.OneOf(businessMetricRollUps...),
+				},
+			},
+			"gap_fill": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Default:  stringdefault.StaticString(businessMetricGapFillNone),
+				Description: "What the metric reads on a day it has no value for: none, zero, or carryForward, the " +
+					"latest earlier value up to 92 days back, which needs a roll_up other than sum. Defaults to none.",
+				Validators: []validator.String{
+					stringvalidator.OneOf(businessMetricGapFills...),
+				},
+			},
 			"created_at": schema.StringAttribute{
 				Computed:    true,
 				Description: "Creation timestamp.",
@@ -144,6 +183,8 @@ func (r *BusinessMetricResource) Create(ctx context.Context, req resource.Create
 		Name:         plan.Name.ValueString(),
 		Unit:         plan.Unit.ValueString(),
 		LabelColumns: columns,
+		RollUp:       plan.RollUp.ValueString(),
+		GapFill:      plan.GapFill.ValueString(),
 	})
 	if err != nil {
 		createFailed(ctx, resp, "Failed to create business metric", err, plan.WorkspaceID)
@@ -193,6 +234,12 @@ func (r *BusinessMetricResource) Update(ctx context.Context, req resource.Update
 	if !plan.Unit.Equal(state.Unit) {
 		input.Unit = plan.Unit.ValueStringPointer()
 	}
+	if !plan.RollUp.Equal(state.RollUp) {
+		input.RollUp = plan.RollUp.ValueStringPointer()
+	}
+	if !plan.GapFill.Equal(state.GapFill) {
+		input.GapFill = plan.GapFill.ValueStringPointer()
+	}
 
 	metric, err := r.client.UpdateBusinessMetric(ctx, state.WorkspaceID.ValueString(), state.ID.ValueString(), input, ifMatch(ctx, req.Private, &resp.Diagnostics))
 	if changedOutsideTerraform(err, &resp.Diagnostics, "Business metric", false) {
@@ -224,6 +271,21 @@ func (r *BusinessMetricResource) Delete(ctx context.Context, req resource.Delete
 	}
 }
 
+// ValidateConfig refuses carrying a value forward into a sum at plan, as the API refuses it at apply:
+// a value carried onto each missing day and then summed counts it once a day.
+func (r *BusinessMetricResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var config BusinessMetricResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	if resp.Diagnostics.HasError() || config.RollUp.IsUnknown() || config.GapFill.ValueString() != businessMetricGapFillCarryForward {
+		return
+	}
+	if config.RollUp.IsNull() || config.RollUp.ValueString() == businessMetricRollUpSum {
+		resp.Diagnostics.AddAttributeError(path.Root("gap_fill"), "Invalid gap_fill",
+			"Carrying a value forward with sum counts it once a day; set roll_up to average, maximum, minimum or last, "+
+				"or fill with zero.")
+	}
+}
+
 // ImportState takes "<workspace ID>:<ID>", or a bare ID in the provider's workspace.
 func (r *BusinessMetricResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	importOptionallyWorkspaceScoped(ctx, req, resp)
@@ -236,6 +298,8 @@ func mapBusinessMetricToModel(ctx context.Context, m *costfluent.BusinessMetric,
 	model.Name = types.StringValue(m.Name)
 	model.Unit = types.StringValue(m.Unit)
 	model.CreatedAt = types.StringValue(m.CreatedAt.Format(time.RFC3339))
+	model.RollUp = types.StringValue(cmp.Or(m.RollUp, businessMetricRollUpSum))
+	model.GapFill = types.StringValue(cmp.Or(m.GapFill, businessMetricGapFillNone))
 	if len(m.LabelColumns) == 0 && model.LabelColumns.IsNull() {
 		model.LabelColumns = types.ListNull(types.StringType)
 		return nil

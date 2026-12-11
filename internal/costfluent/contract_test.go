@@ -26,13 +26,22 @@ import (
 // contractOps is the operation each exported client method starts with. A method that creates and
 // then reads, or walks pages, may send more requests; each of those must be a spec operation too.
 var contractOps = map[string]struct{ Method, Path string }{
-	"ListAllocationRules":    {"GET", "/v1/allocation/rules"},
-	"CreateAllocationRule":   {"POST", "/v1/allocation/rules"},
-	"PreviewAllocationRule":  {"POST", "/v1/allocation/rules/preview"},
-	"UpdateAllocationRule":   {"PUT", "/v1/allocation/rules/{ruleId}"},
-	"ReorderAllocationRules": {"POST", "/v1/allocation/rules/order"},
-	"DeleteAllocationRule":   {"DELETE", "/v1/allocation/rules/{ruleId}"},
-	"GetAllocationCoverage":  {"GET", "/v1/allocation/coverage"},
+	"ListAllocationLookups":          {"GET", "/v1/allocation/lookups"},
+	"ListAllocationLookupsPage":      {"GET", "/v1/allocation/lookups"},
+	"GetAllocationLookup":            {"GET", "/v1/allocation/lookups/{lookupId}"},
+	"CreateAllocationLookup":         {"POST", "/v1/allocation/lookups"},
+	"UpdateAllocationLookup":         {"PUT", "/v1/allocation/lookups/{lookupId}"},
+	"ReplaceAllocationLookupEntries": {"PUT", "/v1/allocation/lookups/{lookupId}/entries"},
+	"DeleteAllocationLookup":         {"DELETE", "/v1/allocation/lookups/{lookupId}"},
+	"ListAllocationRules":            {"GET", "/v1/allocation/rules"},
+	"ListAllocationRulesPage":        {"GET", "/v1/allocation/rules"},
+	"CreateAllocationRule":           {"POST", "/v1/allocation/rules"},
+	"PreviewAllocationRule":          {"POST", "/v1/allocation/rules/preview"},
+	"TraceCostLine":                  {"POST", "/v1/allocation/trace"},
+	"UpdateAllocationRule":           {"PUT", "/v1/allocation/rules/{ruleId}"},
+	"ReorderAllocationRules":         {"POST", "/v1/allocation/rules/order"},
+	"DeleteAllocationRule":           {"DELETE", "/v1/allocation/rules/{ruleId}"},
+	"GetAllocationCoverage":          {"GET", "/v1/allocation/coverage"},
 
 	"ListAnnotations":    {"GET", "/v1/annotations"},
 	"ListAllAnnotations": {"GET", "/v1/annotations"},
@@ -153,6 +162,7 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"ListDashboardVersions":   {"GET", "/v1/dashboards/{dashboardId}/versions"},
 	"RestoreDashboardVersion": {"POST", "/v1/dashboards/{dashboardId}/versions/{versionId}/restore"},
 	"GetDashboardWidget":      {"GET", "/v1/dashboards/{dashboardId}/widgets/{widgetId}"},
+	"GetDashboardWidgetData":  {"GET", "/v1/dashboards/{dashboardId}/widgets/{widgetId}/data"},
 	"CreateDashboardWidget":   {"POST", "/v1/dashboards/{dashboardId}/widgets"},
 	"UpdateDashboardWidget":   {"PUT", "/v1/dashboards/{dashboardId}/widgets/{widgetId}"},
 	"DeleteDashboardWidget":   {"DELETE", "/v1/dashboards/{dashboardId}/widgets/{widgetId}"},
@@ -189,10 +199,11 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"UpdateSavedFilter":   {"PUT", "/v1/saved-filters/{filterId}"},
 	"DeleteSavedFilter":   {"DELETE", "/v1/saved-filters/{filterId}"},
 
-	"ListSegments":  {"GET", "/v1/segments"},
-	"CreateSegment": {"POST", "/v1/segments"},
-	"UpdateSegment": {"PUT", "/v1/segments/{segmentId}"},
-	"DeleteSegment": {"DELETE", "/v1/segments/{segmentId}"},
+	"ListSegments":     {"GET", "/v1/segments"},
+	"ListSegmentsPage": {"GET", "/v1/segments"},
+	"CreateSegment":    {"POST", "/v1/segments"},
+	"UpdateSegment":    {"PUT", "/v1/segments/{segmentId}"},
+	"DeleteSegment":    {"DELETE", "/v1/segments/{segmentId}"},
 
 	"ListVirtualTags":    {"GET", "/v1/virtual-tags"},
 	"ListAllVirtualTags": {"GET", "/v1/virtual-tags"},
@@ -354,15 +365,26 @@ func TestContractSHA256IsTheContractsDigest(t *testing.T) {
 	}
 }
 
+// loadSpec returns the Public API spec with its own checkFields memory. The document is decoded
+// once per test binary and shared read-only: decoding it per call cost each subtest of a loop over
+// every method a fraction of a second under -race, minutes in all on a loaded runner.
 func loadSpec(t *testing.T) *spec {
 	t.Helper()
+	parsed, err := parsedSpec()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &spec{Paths: parsed.Paths, Components: parsed.Components, routes: parsed.routes, checked: map[checkedPair]bool{}}
+}
+
+var parsedSpec = sync.OnceValues(func() (*spec, error) {
 	raw, err := os.ReadFile(filepath.Join("testdata", "public.v1.json"))
 	if err != nil {
-		t.Fatalf("reading the Public API spec: %v", err)
+		return nil, fmt.Errorf("reading the Public API spec: %w", err)
 	}
-	s := spec{checked: map[checkedPair]bool{}}
+	var s spec
 	if err := json.Unmarshal(raw, &s); err != nil {
-		t.Fatalf("decoding the Public API spec: %v", err)
+		return nil, fmt.Errorf("decoding the Public API spec: %w", err)
 	}
 	for template, ops := range s.Paths {
 		parts := templateParam.Split(template, -1)
@@ -374,8 +396,8 @@ func loadSpec(t *testing.T) *spec {
 			s.routes = append(s.routes, route{strings.ToUpper(method), template, pattern, op})
 		}
 	}
-	return &s
-}
+	return &s, nil
+})
 
 // match finds the operation a request reaches. A literal segment wins over a parameter, as the
 // API's router decides, so /v1/providers/collection-status is not read as /v1/providers/{providerId};
@@ -1159,51 +1181,47 @@ func TestContractCoversEveryMethod(t *testing.T) {
 const (
 	notYetWrapped = "not yet wrapped"
 	readsOnlyID   = "a create reads only the id, then returns the object it reads back"
-	countOfUnread = "no request writes what a count counts until the release that does, which wraps it"
 )
 
 // unwrapped is what the Public API declares and the client does not expose, each with its reason: an
 // operation as "METHOD path", a query parameter as "METHOD path?name", a response property as
 // "METHOD path response.a[].b". An entry is a known gap, not a promise to keep it.
 var unwrapped = map[string]string{
-	"GET /v1/cost-reports response.data[].settings.countOf":         countOfUnread,
-	"GET /v1/cost-reports/{costReportId} response.settings.countOf": countOfUnread,
-	"PUT /v1/cost-reports/{costReportId} response.settings.countOf": countOfUnread,
-	"POST /v1/business-metrics response.createdAt":                  readsOnlyID,
-	"POST /v1/business-metrics response.gapFill":                    readsOnlyID,
-	"POST /v1/business-metrics response.labelColumns":               readsOnlyID,
-	"POST /v1/business-metrics response.name":                       readsOnlyID,
-	"POST /v1/business-metrics response.rollUp":                     readsOnlyID,
-	"POST /v1/business-metrics response.unit":                       readsOnlyID,
-	"POST /v1/business-metrics response.updatedAt":                  readsOnlyID,
-	"POST /v1/cost-alerts response.name":                            readsOnlyID,
-	"POST /v1/cost-alerts/{alertId}/duplicate response.name":        readsOnlyID,
-	"POST /v1/cost-report-subscriptions response.name":              readsOnlyID,
-	"POST /v1/cost-reports response.title":                          readsOnlyID,
-	"POST /v1/dashboards response.title":                            readsOnlyID,
-	"POST /v1/dashboards/{dashboardId}/widgets response.title":      readsOnlyID,
-	"POST /v1/folders response.title":                               readsOnlyID,
-	"POST /v1/saved-filters response.title":                         readsOnlyID,
-	"POST /v1/users response.email":                                 readsOnlyID,
-	"POST /v1/virtual-tags response.key":                            readsOnlyID,
-	"POST /v1/workspaces response.name":                             readsOnlyID,
-	"DELETE /v1/custom-providers/{providerId}/uploads/{uploadId}":   notYetWrapped,
-	"DELETE /v1/tag-keys/{tagKeyId}":                                notYetWrapped,
-	"GET /v1/contracting/data-processing-agreement":                 notYetWrapped,
-	"GET /v1/custom-providers/{providerId}/uploads":                 notYetWrapped,
-	"GET /v1/custom-providers/{providerId}/uploads/{uploadId}":      notYetWrapped,
-	"GET /v1/entitlement response.ladder[].selfServeAvailable":      notYetWrapped,
-	"GET /v1/exchange-rates/currencies":                             notYetWrapped,
-	"GET /v1/exchange-rates/rate":                                   notYetWrapped,
-	"GET /v1/me response.clusterId":                                 notYetWrapped,
-	"GET /v1/ping":                                                  notYetWrapped,
-	"GET /v1/providers/available":                                   notYetWrapped,
-	"GET /v1/providers/{providerId}/sync-history":                   notYetWrapped,
-	"GET /v1/providers?type":                                        notYetWrapped,
-	"GET /v1/tag-keys/{tagKeyId}":                                   notYetWrapped,
-	"GET /v1/workspaces/{workspaceId}/exchange-rates/policy":        notYetWrapped,
-	"POST /v1/custom-providers/{providerId}/uploads":                notYetWrapped,
-	"POST /v1/kubernetes/reports":                                   "the Kubernetes agent sends it through its own reporter, which imports no SDK",
+	"POST /v1/business-metrics response.createdAt":                readsOnlyID,
+	"POST /v1/business-metrics response.gapFill":                  readsOnlyID,
+	"POST /v1/business-metrics response.labelColumns":             readsOnlyID,
+	"POST /v1/business-metrics response.name":                     readsOnlyID,
+	"POST /v1/business-metrics response.rollUp":                   readsOnlyID,
+	"POST /v1/business-metrics response.unit":                     readsOnlyID,
+	"POST /v1/business-metrics response.updatedAt":                readsOnlyID,
+	"POST /v1/cost-alerts response.name":                          readsOnlyID,
+	"POST /v1/cost-alerts/{alertId}/duplicate response.name":      readsOnlyID,
+	"POST /v1/cost-report-subscriptions response.name":            readsOnlyID,
+	"POST /v1/cost-reports response.title":                        readsOnlyID,
+	"POST /v1/dashboards response.title":                          readsOnlyID,
+	"POST /v1/dashboards/{dashboardId}/widgets response.title":    readsOnlyID,
+	"POST /v1/folders response.title":                             readsOnlyID,
+	"POST /v1/saved-filters response.title":                       readsOnlyID,
+	"POST /v1/users response.email":                               readsOnlyID,
+	"POST /v1/virtual-tags response.key":                          readsOnlyID,
+	"POST /v1/workspaces response.name":                           readsOnlyID,
+	"DELETE /v1/custom-providers/{providerId}/uploads/{uploadId}": notYetWrapped,
+	"DELETE /v1/tag-keys/{tagKeyId}":                              notYetWrapped,
+	"GET /v1/contracting/data-processing-agreement":               notYetWrapped,
+	"GET /v1/custom-providers/{providerId}/uploads":               notYetWrapped,
+	"GET /v1/custom-providers/{providerId}/uploads/{uploadId}":    notYetWrapped,
+	"GET /v1/entitlement response.ladder[].selfServeAvailable":    notYetWrapped,
+	"GET /v1/exchange-rates/currencies":                           notYetWrapped,
+	"GET /v1/exchange-rates/rate":                                 notYetWrapped,
+	"GET /v1/me response.clusterId":                               notYetWrapped,
+	"GET /v1/ping":                                                notYetWrapped,
+	"GET /v1/providers/available":                                 notYetWrapped,
+	"GET /v1/providers/{providerId}/sync-history":                 notYetWrapped,
+	"GET /v1/providers?type":                                      notYetWrapped,
+	"GET /v1/tag-keys/{tagKeyId}":                                 notYetWrapped,
+	"GET /v1/workspaces/{workspaceId}/exchange-rates/policy":      notYetWrapped,
+	"POST /v1/custom-providers/{providerId}/uploads":              notYetWrapped,
+	"POST /v1/kubernetes/reports":                                 "the Kubernetes agent sends it through its own reporter, which imports no SDK",
 }
 
 // TestContractItemsAreWrappedOrListed runs the contract check the other way: an operation no method

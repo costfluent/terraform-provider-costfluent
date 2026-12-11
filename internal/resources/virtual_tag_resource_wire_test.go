@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,7 +28,8 @@ func virtualTagStoredFilter(filter any) any {
 	return filter
 }
 
-// virtualTagStoredValueMap is how the API stores a value map: each spelling lowercased.
+// virtualTagStoredValueMap is how the API stores a value map (VirtualTagValueMapping.TryCreate): each
+// spelling lowercased, and one of two that then match within an entry dropped.
 func virtualTagStoredValueMap(valueMap any) []any {
 	out := []any{}
 	list, _ := valueMap.([]any)
@@ -37,7 +39,9 @@ func virtualTagStoredValueMap(valueMap any) []any {
 		raw, _ := entry["spellings"].([]any)
 		for _, s := range raw {
 			spelling, _ := s.(string)
-			spellings = append(spellings, strings.ToLower(spelling))
+			if lowered := strings.ToLower(spelling); !slices.Contains(spellings, any(lowered)) {
+				spellings = append(spellings, lowered)
+			}
 		}
 		out = append(out, map[string]any{"spellings": spellings, "value": entry["value"]})
 	}
@@ -294,6 +298,122 @@ func TestVirtualTagValueMapIsSentKeptAsConfiguredAndCleared(t *testing.T) {
 			},
 		},
 	})
+}
+
+// A virtual tag may read provider tag keys alone, with no rule block. The plan looks for a CQL
+// filter among the rules, and a null rule list must read as none rather than as a filter.
+func TestVirtualTagWithoutRulesApplies(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	virtualTagFake(api)
+	config := api.ProviderBlock() + fmt.Sprintf(`
+resource "costfluent_virtual_tag" "t" {
+  workspace_id       = %q
+  key                = "environment"
+  collapsed_tag_keys = ["env", "Env"]
+}
+`, testWorkspace)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.t", "rule.#", "0"),
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.t", "collapsed_tag_keys.#", "2"),
+				),
+			},
+			{Config: config, PlanOnly: true},
+		},
+	})
+}
+
+// A rule may read another virtual tag one level deep: the filter names the read tag's id as its
+// tagKey, is sent as configured, and reads back with nothing to plan.
+func TestVirtualTagRuleReadingAnotherTagIsSentAndPlansNothing(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	virtualTagFake(api)
+	config := api.ProviderBlock() + fmt.Sprintf(`
+resource "costfluent_virtual_tag" "environment" {
+  workspace_id       = %[1]q
+  key                = "environment"
+  collapsed_tag_keys = ["env"]
+}
+
+resource "costfluent_virtual_tag" "tier" {
+  workspace_id = %[1]q
+  key          = "tier"
+
+  rule {
+    value = "critical"
+    filter = jsonencode([{
+      field = "VirtualTag", operator = "In", values = ["production"], tagKey = costfluent_virtual_tag.environment.id
+    }])
+  }
+}
+`, testWorkspace)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: func(st *terraform.State) error {
+					environment := st.RootModule().Resources["costfluent_virtual_tag.environment"].Primary.ID
+					create := api.LastRequest(http.MethodPost, "/v1/virtual-tags")
+					rules, _ := create.Body["rules"].([]any)
+					want := fmt.Sprintf(`[{"field":"VirtualTag","operator":"In","tagKey":%q,"values":["production"]}]`, environment)
+					if len(rules) != 1 || rules[0].(map[string]any)["filter"] != want {
+						return fmt.Errorf("tier's create = %s, want its rule's filter %s", create.Raw, want)
+					}
+					return nil
+				},
+			},
+			{Config: config, PlanOnly: true},
+		},
+	})
+}
+
+// The API keeps one of two spellings that match without case, so a value map listing both could only
+// fail its apply as an inconsistent result, or be refused there; the plan refuses it instead.
+func TestVirtualTagRefusesASpellingTwiceAtPlan(t *testing.T) {
+	t.Parallel()
+	for name, valueMap := range map[string]string{
+		"case only, one entry": `  value_map {
+    spellings = ["Prod", "prod"]
+    value     = "production"
+  }`,
+		"case only, two entries": `  value_map {
+    spellings = ["prd", "PROD"]
+    value     = "production"
+  }
+  value_map {
+    spellings = ["Prod"]
+    value     = "prod"
+  }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			api := fakeapi.New(t)
+			virtualTagFake(api)
+
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: factories,
+				Steps: []resource.TestStep{
+					{
+						Config:      virtualTagConfig(api, valueMap),
+						PlanOnly:    true,
+						ExpectError: regexp.MustCompile(`Duplicate spelling(.|\n)*are\s+one\s+spelling`),
+					},
+				},
+			})
+			if sent := api.Requests("", ""); len(sent) != 0 {
+				t.Fatalf("plan sent %s %s, want no request", sent[0].Method, sent[0].Path)
+			}
+		})
+	}
 }
 
 func TestVirtualTagDeletedOutsideTerraformIsRecreated(t *testing.T) {

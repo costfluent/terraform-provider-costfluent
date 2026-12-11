@@ -96,24 +96,48 @@ func segmentFake(api *fakeapi.Server) {
 }
 
 // storedSplit is a split as the API answers it: proportional when none was sent, every target with
-// its percent, null unless the split is a percent split.
+// its percent, null unless the split is a percent split, and its match values, an empty list unless
+// the split is a metric split, and pattern; the split's metric and label column are null unless it
+// is a metric split.
 func storedSplit(sent any) map[string]any {
 	split, _ := sent.(map[string]any)
 	method, _ := split["method"].(string)
 	if method == "" {
 		method = "proportional"
 	}
+	metric := method == "metric"
 	targets := []any{}
 	sentTargets, _ := split["targets"].([]any)
 	for _, t := range sentTargets {
 		target, _ := t.(map[string]any)
-		var percent any
+		var percent, pattern any
+		values := []any{}
 		if method == "percent" {
 			percent = target["percent"]
 		}
-		targets = append(targets, map[string]any{"segmentId": target["segmentId"], "percent": percent})
+		if metric {
+			// As the API stores them: each trimmed, and one of two that match without case kept.
+			sent, _ := target["matchValues"].([]any)
+			seen := map[string]bool{}
+			for _, v := range sent {
+				value := strings.TrimSpace(v.(string))
+				if !seen[strings.ToLower(value)] {
+					seen[strings.ToLower(value)] = true
+					values = append(values, value)
+				}
+			}
+			pattern = target["matchPattern"]
+		}
+		targets = append(targets, map[string]any{
+			"segmentId": target["segmentId"], "percent": percent, "matchValues": values, "matchPattern": pattern,
+		})
 	}
-	return map[string]any{"method": method, "targets": targets}
+	stored := map[string]any{"method": method, "targets": targets, "metricId": nil, "labelColumn": nil}
+	if metric {
+		column, _ := split["labelColumn"].(string)
+		stored["metricId"], stored["labelColumn"] = split["metricId"], strings.TrimSpace(column)
+	}
+	return stored
 }
 
 func segmentConfig(api *fakeapi.Server, label, product, extra string) string {
@@ -761,6 +785,137 @@ func TestSegmentSharedLabelAndSplit(t *testing.T) {
 	})
 }
 
+// A metric split whose label column and match values the API trims, and whose repeated spelling it
+// keeps once, applies and plans nothing after, keeping the configured spellings in state.
+func TestSegmentMetricSplitKeepsSpellingsTheAPINormalizes(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	segmentFake(api)
+
+	config := `  label        = "Cluster"
+  split = {
+    method       = "metric"
+    metric_id    = "bmt_0000000000000000000001"
+    label_column = " team"
+    targets = [
+      { segment_id = costfluent_segment.b.id, match_values = [" web", "Web", "api "] },
+      { segment_id = costfluent_segment.a.id, match_pattern = "^data-" },
+    ]
+  }
+`
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: sharedSplitConfig(api, config),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.label_column", " team"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.targets.0.match_values.#", "3"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.targets.0.match_values.1", "Web"),
+				),
+			},
+			{
+				Config:   sharedSplitConfig(api, config),
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
+// A metric split sends its metric, label column and each target's match values and pattern, reads
+// back with nothing to plan, imports as configured, and a later even split sends none of them and
+// reads back with them unset.
+func TestSegmentMetricSplit(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	segmentFake(api)
+
+	const metric = "bmt_0000000000000000000001"
+	metricSplit := fmt.Sprintf(`  label        = "Cluster"
+  split = {
+    method       = "metric"
+    metric_id    = %q
+    label_column = "team"
+    targets = [
+      { segment_id = costfluent_segment.b.id, match_values = ["payments", "billing"] },
+      { segment_id = costfluent_segment.a.id, match_pattern = "^checkout-" },
+    ]
+  }
+`, metric)
+	even := `  label        = "Cluster"
+  split = {
+    method  = "even"
+    targets = [{ segment_id = costfluent_segment.b.id }, { segment_id = costfluent_segment.a.id }]
+  }
+`
+	var sharedID string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: sharedSplitConfig(api, metricSplit),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.method", "metric"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.metric_id", metric),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.label_column", "team"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.targets.0.match_values.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.targets.0.match_values.1", "billing"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.targets.0.match_pattern"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.targets.0.percent"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.targets.1.match_values.#"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.targets.1.match_pattern", "^checkout-"),
+					func(st *terraform.State) error {
+						sharedID = st.RootModule().Resources["costfluent_segment.s"].Primary.ID
+						create, _, err := sharedSegmentRequests(api, st)
+						if err != nil {
+							return err
+						}
+						a, b := segmentIDs(st)
+						want := fmt.Sprintf(`{"labelColumn":"team","method":"metric","metricId":%q,"targets":[`+
+							`{"matchValues":["payments","billing"],"segmentId":%q},{"matchPattern":"^checkout-","segmentId":%q}]}`,
+							metric, b, a)
+						if got := sentSplit(create); got != want {
+							return fmt.Errorf("create split = %s, want %s", got, want)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:      "costfluent_segment.s",
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + sharedID, nil
+				},
+			},
+			{
+				Config: sharedSplitConfig(api, even),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.method", "even"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.metric_id"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.label_column"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.targets.0.match_values.#"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.targets.1.match_pattern"),
+					func(st *terraform.State) error {
+						_, updates, err := sharedSegmentRequests(api, st)
+						if err != nil {
+							return err
+						}
+						a, b := segmentIDs(st)
+						want := fmt.Sprintf(`{"method":"even","targets":[{"segmentId":%q},{"segmentId":%q}]}`, b, a)
+						if len(updates) != 1 || sentSplit(updates[0]) != want {
+							return fmt.Errorf("updates = %d, want one sending %s", len(updates), want)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
 // A split changed outside Terraform reads back as it is stored, so the next plan puts the
 // configured one back in place.
 func TestSegmentSplitChangedOutsideTerraformIsRestored(t *testing.T) {
@@ -843,6 +998,10 @@ resource "costfluent_segment" "s" {
 		}
 		return fmt.Sprintf("{ segment_id = %q, percent = %s }, ", id, percent)
 	}
+	const metricNamed = `metric_id = "bmt_0000000000000000000001", label_column = "team"`
+	metricSplit := func(metric, targets string) string {
+		return shared(fmt.Sprintf("  split = { method = \"metric\", %s, targets = [%s] }\n", metric, targets))
+	}
 
 	cases := []struct {
 		config string
@@ -869,6 +1028,18 @@ resource "costfluent_segment" "s" {
 		{split("percent", target(first, "0")+target(second, "100")), `Invalid split percent`},
 		{split("percent", target(first, "-10")+target(second, "110")), `Invalid split percent`},
 		{split("percent", target(first, "33.33")+target(second, "66.66")), `sum to exactly 100; these sum to 99.99`},
+		{metricSplit(`label_column = "team"`, target(first, "")), `Metric split needs a metric`},
+		{metricSplit(`metric_id = "bmt_0000000000000000000001"`, target(first, "")), `Metric split needs a label column`},
+		{metricSplit(metricNamed, ""), `Metric split needs targets`},
+		{metricSplit(metricNamed, target(first, "100")), `Metric split takes no percent`},
+		{metricSplit(metricNamed, target(first, "")+target(first, "")), `Split names a target twice`},
+		{metricSplit(`metric_id = "seg_0000000000000000000001", label_column = "team"`, target(first, "")), `Expected token starting with "bmt_"`},
+		{metricSplit(`metric_id = "bmt_0000000000000000000001", label_column = ""`, target(first, "")), `length must be at least 1`},
+		{shared("  split = {\n    method    = \"even\"\n    metric_id = \"bmt_0000000000000000000001\"\n    targets   = [" +
+			target(first, "") + target(second, "") + "]\n  }\n"), `Only a metric split names a metric`},
+		{shared("  split = {\n    method  = \"percent\"\n    targets = [{ segment_id = \"" + first +
+			"\", percent = 100, match_pattern = \"^web\" }]\n  }\n"), `Only a metric split matches labels`},
+		{shared("  split = {\n    method  = \"proportional\"\n    label_column = \"team\"\n  }\n"), `Only a metric split names a metric`},
 	}
 	steps := make([]resource.TestStep, len(cases))
 	for i, c := range cases {
@@ -877,6 +1048,15 @@ resource "costfluent_segment" "s" {
 	// Three percents with two decimals summing to 100 in hundredths pass, though not in float64.
 	steps = append(steps, resource.TestStep{
 		Config:   split("percent", target(first, "0.01")+target(second, "64.04")+target("seg_0000000000000000000003", "35.95")),
+		PlanOnly: true, ExpectNonEmptyPlan: true,
+	}, resource.TestStep{
+		// A metric split naming its metric, column and one target passes; an even split may list
+		// an empty match_values.
+		Config:   metricSplit(metricNamed, target(first, "")),
+		PlanOnly: true, ExpectNonEmptyPlan: true,
+	}, resource.TestStep{
+		Config: shared("  split = {\n    method  = \"even\"\n    targets = [{ segment_id = \"" + first +
+			"\", match_values = [] }, " + target(second, "") + "]\n  }\n"),
 		PlanOnly: true, ExpectNonEmptyPlan: true,
 	})
 

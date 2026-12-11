@@ -40,6 +40,9 @@ for example in "$PROVIDER_ROOT"/examples/*/*/*.tf "$PROVIDER_ROOT"/examples/prov
   dir="$work/$name"
   mkdir -p "$dir"
   cp "$example" "$dir/"
+  # An example may read a data file kept beside it (file(), csvdecode()); without it validate fails
+  # on a path the published example does ship.
+  find "$(dirname "$example")" -maxdepth 1 -type f ! -name '*.tf' -exec cp {} "$dir/" \;
 
   # The provider example declares its own terraform block; every other one needs one, plus a key,
   # because a provider that cannot configure itself fails validation before reaching the example.

@@ -25,6 +25,12 @@ var resourceOperations = map[string]struct {
 	new                                       func() fwresource.Resource
 	create, read, update, delete, conditional []string
 }{
+	"costfluent_allocation_lookup": {resources.NewAllocationLookupResource,
+		[]string{"POST /v1/allocation/lookups"},
+		[]string{"GET /v1/allocation/lookups/{lookupId}"},
+		[]string{"PUT /v1/allocation/lookups/{lookupId}"},
+		[]string{"DELETE /v1/allocation/lookups/{lookupId}"},
+		[]string{"GET /v1/cost-filters/translate"}},
 	"costfluent_allocation_rule": {resources.NewAllocationRuleResource,
 		[]string{"POST /v1/allocation/rules"},
 		[]string{"GET /v1/allocation/rules"},

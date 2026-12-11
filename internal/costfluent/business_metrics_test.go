@@ -42,6 +42,48 @@ func TestUpdateBusinessMetricIsPutWithOnlyWhatChanges(t *testing.T) {
 	}
 }
 
+func TestCreateBusinessMetricSendsItsRollUpAndGapFillOnlyWhenSet(t *testing.T) {
+	c, got := testClient(t,
+		stub{201, `{"id":"bmt_1"}`}, stub{200, `{"id":"bmt_1","rollUp":"average","gapFill":"zero"}`},
+		stub{201, `{"id":"bmt_2"}`}, stub{200, `{"id":"bmt_2","rollUp":"sum","gapFill":"none"}`},
+	)
+
+	if _, err := c.CreateBusinessMetric(context.Background(), &CreateBusinessMetricInput{
+		Name: "Users", Unit: "user", RollUp: "average", GapFill: "zero",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "rollUp", "average")
+	wantBody(t, (*got)[0], "gapFill", "zero")
+
+	if _, err := c.CreateBusinessMetric(context.Background(), &CreateBusinessMetricInput{Name: "Orders", Unit: "order"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"rollUp", "gapFill"} {
+		if _, sent := (*got)[2].Body[field]; sent {
+			t.Fatalf("an unset %s was sent: %v", field, (*got)[2].Body)
+		}
+	}
+}
+
+func TestUpdateBusinessMetricSendsItsRollUpAndGapFill(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"bmt_1","rollUp":"last","gapFill":"carryForward"}`})
+
+	rollUp, gapFill := "last", "carryForward"
+	m, err := c.UpdateBusinessMetric(context.Background(), "ws_1", "bmt_1", &UpdateBusinessMetricInput{RollUp: &rollUp, GapFill: &gapFill})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "rollUp", "last")
+	wantBody(t, (*got)[0], "gapFill", "carryForward")
+	if _, sent := (*got)[0].Body["name"]; sent {
+		t.Fatalf("an unset name was sent: %v", (*got)[0].Body)
+	}
+	if m.RollUp != "last" || m.GapFill != "carryForward" {
+		t.Fatalf("decoded %+v", m)
+	}
+}
+
 func TestImportBusinessMetricValuesSendsExactAmounts(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"created":1,"updated":0,"unchanged":0}`})
 

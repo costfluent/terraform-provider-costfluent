@@ -676,3 +676,58 @@ func TestCostReadsWithoutAnAmountSendNone(t *testing.T) {
 		t.Fatalf("sent amount %v, want none", v)
 	}
 }
+
+// A count of a dimension sends it as a grouping slot is spelled, and the answer names it back.
+func TestQueryCostDataCountsTheDistinctValuesOfADimension(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"s"},"data":[{"date":"2026-09-01","cost":"0","listCost":"0",
+		"amortizedCost":"0","currency":"EUR","dimensions":{"Tag:team":"platform"},"quantity":3}],
+		"meta":{"startDate":"2026-09-01","endDate":"2026-09-30","granularity":"day","measure":"count",
+		"countOf":{"dimension":"SubAccount","key":null},"totalRecords":1,"dataVersion":"v"}}`},
+		stub{200, `{"links":{"self":"s"},"data":[],"meta":{"startDate":"2026-09-01","endDate":"2026-09-30",
+		"granularity":"day","measure":"count","totalRecords":0,"dataVersion":"v"}}`})
+
+	resp, err := c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-30"},
+		GroupBy:           []Grouping{{Dimension: "Tag", Key: ptr("team")}},
+		Measure:           MeasureCount,
+		CountOf:           &Grouping{Dimension: "SubAccount"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, (*got)[0], "countOf", "SubAccount")
+	if resp.Meta.CountOf == nil || resp.Meta.CountOf.Dimension != "SubAccount" || resp.Meta.CountOf.Key != nil ||
+		resp.Data[0].Quantity == nil || *resp.Data[0].Quantity != 3 {
+		t.Fatalf("decoded %+v", resp)
+	}
+
+	// Resources are counted without one, and the query sends none.
+	resp, err = c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-30"},
+		Measure:           MeasureCount,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, sent := (*got)[1].Query["countOf"]; sent {
+		t.Errorf("countOf sent %v, want none", v)
+	}
+	if resp.Meta.CountOf != nil {
+		t.Errorf("meta.countOf = %+v, want nil", resp.Meta.CountOf)
+	}
+}
+
+// A tag's key travels with it, as in a grouping slot.
+func TestQueryCostDataCountsATagsValues(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"s"},"data":[],"meta":{"startDate":"2026-09-01",
+		"endDate":"2026-09-30","granularity":"day","measure":"count","totalRecords":0,"dataVersion":"v"}}`})
+
+	if _, err := c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-30"},
+		Measure:           MeasureCount,
+		CountOf:           &Grouping{Dimension: "Tag", Key: ptr("team")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, (*got)[0], "countOf", "Tag:team")
+}

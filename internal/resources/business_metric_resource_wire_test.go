@@ -130,6 +130,105 @@ func TestBusinessMetricLifecycleSendsTheContractShape(t *testing.T) {
 	})
 }
 
+// roll_up and gap_fill default to the API's sum and none, are sent on create, are sent on update only
+// when they change, and survive an import.
+func TestBusinessMetricRollUpAndGapFillAreSentAndKept(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	businessMetricFake(api)
+	var first string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: businessMetricConfig(api, "Users", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_business_metric.m", "roll_up", "sum"),
+					resource.TestCheckResourceAttr("costfluent_business_metric.m", "gap_fill", "none"),
+					func(*terraform.State) error {
+						first = businessMetricOnlyID(t, api)
+						create := api.LastRequest(http.MethodPost, "/v1/business-metrics")
+						if create.Body["rollUp"] != "sum" || create.Body["gapFill"] != "none" {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: businessMetricConfig(api, "Users", `  roll_up  = "average"`+"\n"+`  gap_fill = "carryForward"`+"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_business_metric.m", "roll_up", "average"),
+					resource.TestCheckResourceAttr("costfluent_business_metric.m", "gap_fill", "carryForward"),
+					func(*terraform.State) error {
+						if id := businessMetricOnlyID(t, api); id != first {
+							return fmt.Errorf("changing the roll-up replaced metric %s with %s", first, id)
+						}
+						update := api.LastRequest(http.MethodPut, "/v1/business-metrics/"+first)
+						if update.Body["rollUp"] != "average" || update.Body["gapFill"] != "carryForward" {
+							return fmt.Errorf("update body = %s", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: businessMetricConfig(api, "Active users", `  roll_up  = "average"`+"\n"+`  gap_fill = "carryForward"`+"\n"),
+				Check: func(*terraform.State) error {
+					update := api.LastRequest(http.MethodPut, "/v1/business-metrics/"+first)
+					for _, unchanged := range []string{"rollUp", "gapFill"} {
+						if _, sent := update.Body[unchanged]; sent {
+							return fmt.Errorf("update sent unchanged %s: %s", unchanged, update.Raw)
+						}
+					}
+					return nil
+				},
+			},
+			{
+				ResourceName:      "costfluent_business_metric.m",
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + businessMetricOnlyID(t, api), nil
+				},
+			},
+		},
+	})
+}
+
+// Carrying a value forward into a sum, named or by default, fails at plan before any request, and a
+// roll-up the API does not know fails its validator.
+func TestBusinessMetricCarryForwardIntoASumIsRefusedAtPlan(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	businessMetricFake(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config:      businessMetricConfig(api, "Users", `  gap_fill = "carryForward"`+"\n"),
+				ExpectError: regexp.MustCompile(`Carrying a value forward with sum`),
+			},
+			{
+				Config:      businessMetricConfig(api, "Users", `  roll_up  = "sum"`+"\n"+`  gap_fill = "carryForward"`+"\n"),
+				ExpectError: regexp.MustCompile(`Carrying a value forward with sum`),
+			},
+			{
+				Config:      businessMetricConfig(api, "Users", `  roll_up = "median"`+"\n"),
+				ExpectError: regexp.MustCompile(`value must be one of`),
+			},
+		},
+		CheckDestroy: func(*terraform.State) error {
+			if ids := api.IDs("/v1/business-metrics"); len(ids) != 0 {
+				return fmt.Errorf("a refused config created %v", ids)
+			}
+			return nil
+		},
+	})
+}
+
 // A metric configured without label columns keeps the attribute null rather than planning an
 // empty list against the API's [].
 func TestBusinessMetricWithoutLabelColumnsPlansNothingAfterApply(t *testing.T) {

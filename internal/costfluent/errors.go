@@ -189,6 +189,17 @@ func IsForbidden(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.StatusCode == 403
 }
 
+// CodePlanUpgradeRequired is the code of the 422 the API refuses a read with when the organization's
+// plan does not include the feature it belongs to, such as change investigation.
+const CodePlanUpgradeRequired = "plan_upgrade_required"
+
+// IsPlanUpgradeRequired returns true if err is the API's 422 refusing a feature the organization's
+// plan does not include: no retry or other argument changes it, only another plan.
+func IsPlanUpgradeRequired(err error) bool {
+	var apiErr *APIError
+	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusUnprocessableEntity && apiErr.Code == CodePlanUpgradeRequired
+}
+
 // CodeMissingCapability is the code of the first error of a 403 that refuses an API token for a
 // capability it lacks; that error's Reason is the capability.
 const CodeMissingCapability = "missing_capability"

@@ -126,10 +126,12 @@ func CommitmentDiscountPlacements() []CommitmentDiscountPlacement {
 
 // CostDataQuery reads cost over time. Granularity is one of the Granularity constants
 // (GranularityDay when empty), and the answer's Meta.Granularity names it the same way. GroupBy
-// is up to three slots, outermost first, such as ServiceName then Tag:team; Segment and
+// is up to four slots, outermost first, such as ServiceName then Tag:team; Segment and
 // VirtualTag need a workspace. Limit defaults to CostDataPageSize. Measure is
 // MeasureUsage to give each row its consumed quantity and unit, one row per unit, or MeasureCount
-// for its distinct resources; empty reads cost alone. DataVersion is the Meta.DataVersion of an
+// for its distinct resources, or for the distinct values of CountOf, any dimension but Segment, such
+// as SubAccount for the accounts each group runs; CountOf is sent only beside MeasureCount, and
+// empty reads cost alone. DataVersion is the Meta.DataVersion of an
 // earlier page of the same read: with it, a page whose data a sync changed since that page is
 // refused with a conflict (IsConflict) rather than read from the changed data, and the read
 // starts again from page 1. Empty sends none. A DateInterval is resolved again on every page, so
@@ -140,6 +142,7 @@ type CostDataQuery struct {
 	Granularity string
 	GroupBy     []Grouping
 	Measure     string
+	CountOf     *Grouping
 	DataVersion string
 	PageOptions
 }
@@ -183,6 +186,8 @@ type CostDataMeta struct {
 	TimeZone    string `json:"timeZone"`
 	Granularity string `json:"granularity"`
 	Measure     string `json:"measure,omitempty"`
+	// CountOf is what a MeasureCount read counted the distinct values of; nil for resources.
+	CountOf *Grouping `json:"countOf,omitempty"`
 	// Amount is the cost the read sums, one of the Amount constants: the one asked for, else
 	// effective or billed cost as Amortize chose.
 	Amount string `json:"amount,omitempty"`
@@ -281,6 +286,9 @@ func (c *Client) QueryCostData(ctx context.Context, query *CostDataQuery) (*Cost
 	c.applyCostFilter(q, &query.CostFilterOptions)
 	setIf(q, "granularity", query.Granularity)
 	setIf(q, "measure", query.Measure)
+	if query.CountOf != nil {
+		q.Set("countOf", query.CountOf.String())
+	}
 	setIf(q, "dataVersion", query.DataVersion)
 	for _, g := range query.GroupBy {
 		q.Add("groupBy", g.String())

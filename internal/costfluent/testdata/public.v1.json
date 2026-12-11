@@ -14312,6 +14312,163 @@
         ]
       }
     },
+    "/v1/dashboards/{dashboardId}/widgets/{widgetId}/data": {
+      "get": {
+        "tags": [
+          "Dashboards"
+        ],
+        "summary": "Get dashboard widget data",
+        "description": "Returns a report widget\u0027s computed cost data as its dashboard shows it: the widget\u0027s report read through the dashboard\u0027s saved filter and over the dashboard\u0027s date range, unless the widget sets its own. A widget of another type has no cost data and is refused.\n\nNeeds a token with \u0060viewDashboards\u0060 on the workspace to read the dashboard, \u0060viewCosts\u0060 to read the widget\u0027s cost, and \u0060viewCostReports\u0060 too for a widget whose report charts a business metric.",
+        "operationId": "GetDashboardWidgetData",
+        "parameters": [
+          {
+            "name": "dashboardId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DashboardPublicId"
+            }
+          },
+          {
+            "name": "widgetId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DashboardWidgetPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "responses": {
+          "422": {
+            "description": "The read needs more time or memory than one request may use; narrow the date range, filters or grouping",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CostReportDataResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "viewDashboards",
+          "viewCosts",
+          "viewCostReports"
+        ]
+      }
+    },
     "/v1/dashboards/{dashboardId}/default": {
       "put": {
         "tags": [
@@ -20355,7 +20512,7 @@
           "Cost Data"
         ],
         "summary": "Get cost change tree",
-        "description": "A report\u0027s change as risers and fallers over one to three grouping slots, any a report takes (tags, virtual tags and segments included): the window against its comparison window, through the settled day as the report\u0027s change compares them, so level one sums to the report\u0027s change. Per direction, the \u0060limit\u0060 largest level-one nodes past both thresholds and the three largest children of each that moved the same way; or, as a table, the \u0060limit\u0060 largest rows of the deepest level. Name a saved report with \u0060costReportId\u0060, or give \u0060startDate\u0060 and \u0060endDate\u0060. Part of change investigation: a plan without it is refused with 422 plan_upgrade_required.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every read, and \u0060viewCostReports\u0060 too for a saved report named by costReportId.",
+        "description": "A report\u0027s change as risers and fallers over one to four grouping slots, any a report takes (tags, virtual tags and segments included): the window against its comparison window, through the settled day as the report\u0027s change compares them, so level one sums to the report\u0027s change. Per direction, the \u0060limit\u0060 largest level-one nodes past both thresholds and the three largest children of each that moved the same way; or, as a table, the \u0060limit\u0060 largest rows of the deepest level. Name a saved report with \u0060costReportId\u0060, or give \u0060startDate\u0060 and \u0060endDate\u0060. Part of change investigation: a plan without it is refused with 422 plan_upgrade_required.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every read, and \u0060viewCostReports\u0060 too for a saved report named by costReportId.",
         "operationId": "GetCostChangeTree",
         "parameters": [
           {
@@ -20535,7 +20692,7 @@
         ],
         "responses": {
           "400": {
-            "description": "neither costReportId nor both dates, or a definition beside costReportId; groupBy holds none or more than three slots; limit is outside 5 to 50; a negative threshold; or the saved report does not compare",
+            "description": "neither costReportId nor both dates, or a definition beside costReportId; groupBy holds none or more than four slots; limit is outside 5 to 50; a negative threshold; or the saved report does not compare",
             "content": {
               "application/problem\u002Bjson": {
                 "schema": {
@@ -20661,7 +20818,7 @@
           "Cost Data"
         ],
         "summary": "Get cost data",
-        "description": "Returns cost data grouped by up to three ordered dimensions, filtered by the supplied cost filter. A page holds up to 5,000 rows, and paging reaches 100,000 rows (page \u00D7 limit): a larger read splits its date window into shorter ranges. Each row\u0027s \u0060dimensions\u0060 object holds one value per \u0060groupBy\u0060 slot, keyed by the slot: the dimension\u0027s name with a capital first letter (\u0060ServiceName\u0060 for \u0060groupBy=serviceName\u0060), followed by a colon and the key for a tag or virtual tag (\u0060Tag:team\u0060, \u0060VirtualTag:vtag_...\u0060). An ungrouped read has an empty \u0060dimensions\u0060. The window is \u0060startDate\u0060 and \u0060endDate\u0060, or a \u0060dateInterval\u0060 such as \u0060lastMonth\u0060, resolved on the day the workspace\u0027s time zone shows now, UTC\u0027s without \u0060workspaceId\u0060; \u0060meta.startDate\u0060, \u0060meta.endDate\u0060, \u0060meta.dateInterval\u0060 and \u0060meta.timeZone\u0060 answer it. A named range ends on that day, so its last days can run past \u0060meta.settledThrough\u0060, whose cost is still arriving and can still change. A named range\u0027s \u0060links\u0060 send the dates it resolved to in place of \u0060dateInterval\u0060, so every page reads the first page\u0027s window.\n\nNeeds a token with \u0060viewCosts\u0060; a workspace token lists its own workspace only.",
+        "description": "Returns cost data grouped by up to four ordered dimensions, filtered by the supplied cost filter. A page holds up to 5,000 rows, and paging reaches 100,000 rows (page \u00D7 limit): a larger read splits its date window into shorter ranges. Each row\u0027s \u0060dimensions\u0060 object holds one value per \u0060groupBy\u0060 slot, keyed by the slot: the dimension\u0027s name with a capital first letter (\u0060ServiceName\u0060 for \u0060groupBy=serviceName\u0060), followed by a colon and the key for a tag or virtual tag (\u0060Tag:team\u0060, \u0060VirtualTag:vtag_...\u0060). An ungrouped read has an empty \u0060dimensions\u0060. The window is \u0060startDate\u0060 and \u0060endDate\u0060, or a \u0060dateInterval\u0060 such as \u0060lastMonth\u0060, resolved on the day the workspace\u0027s time zone shows now, UTC\u0027s without \u0060workspaceId\u0060; \u0060meta.startDate\u0060, \u0060meta.endDate\u0060, \u0060meta.dateInterval\u0060 and \u0060meta.timeZone\u0060 answer it. A named range ends on that day, so its last days can run past \u0060meta.settledThrough\u0060, whose cost is still arriving and can still change. A named range\u0027s \u0060links\u0060 send the dates it resolved to in place of \u0060dateInterval\u0060, so every page reads the first page\u0027s window.\n\nNeeds a token with \u0060viewCosts\u0060; a workspace token lists its own workspace only.",
         "operationId": "GetCostData",
         "parameters": [
           {
@@ -20726,7 +20883,7 @@
             "in": "query",
             "style": "form",
             "explode": true,
-            "description": "Up to three grouping slots, repeated in order: \u0060groupBy=serviceName\u0026groupBy=tag:team\u0060. A slot is one of \u0060provider\u0060, \u0060providerName\u0060, \u0060subAccount\u0060, \u0060serviceName\u0060, \u0060region\u0060, \u0060resourceName\u0060, \u0060chargeCategory\u0060, \u0060segment\u0060, \u0060cluster\u0060, \u0060namespace\u0060, \u0060billingAccount\u0060, \u0060serviceCategory\u0060, \u0060serviceSubcategory\u0060, \u0060usageUnit\u0060, \u0060chargeClass\u0060, \u0060tagged\u0060, \u0060resourceId\u0060, \u0060commitmentStatus\u0060, \u0060commitmentType\u0060, \u0060pricingCategory\u0060, \u0060sku\u0060, \u0060commitmentId\u0060, \u0060operation\u0060, \u0060chargeDescription\u0060, \u0060resourceType\u0060, \u0060productFamily\u0060, \u0060skuId\u0060, \u0060invoiceId\u0060, \u0060invoiceIssuer\u0060, \u0060billingPeriod\u0060, \u0060resourceGroup\u0060, \u0060availabilityZone\u0060, \u0060chargeFrequency\u0060, \u0060marketplace\u0060, \u0060regionCountry\u0060, \u0060workload\u0060, \u0060nodePool\u0060, \u0060machineType\u0060, \u0060machineFamily\u0060, or \u0060tag:\u003Ckey\u003E\u0060 for a tag key and \u0060virtualTag:\u003Cid\u003E\u0060 for a virtual tag\u0027s id. Names match in any case. A \u0060segment\u0060 or \u0060virtualTag\u0060 slot needs \u0060workspaceId\u0060. The operation\u0027s description says how each row\u0027s \u0060dimensions\u0060 is keyed.",
+            "description": "Up to four grouping slots, repeated in order: \u0060groupBy=serviceName\u0026groupBy=tag:team\u0060. A slot is one of \u0060provider\u0060, \u0060providerName\u0060, \u0060subAccount\u0060, \u0060serviceName\u0060, \u0060region\u0060, \u0060resourceName\u0060, \u0060chargeCategory\u0060, \u0060segment\u0060, \u0060cluster\u0060, \u0060namespace\u0060, \u0060billingAccount\u0060, \u0060serviceCategory\u0060, \u0060serviceSubcategory\u0060, \u0060usageUnit\u0060, \u0060chargeClass\u0060, \u0060tagged\u0060, \u0060resourceId\u0060, \u0060commitmentStatus\u0060, \u0060commitmentType\u0060, \u0060pricingCategory\u0060, \u0060sku\u0060, \u0060commitmentId\u0060, \u0060operation\u0060, \u0060chargeDescription\u0060, \u0060resourceType\u0060, \u0060productFamily\u0060, \u0060skuId\u0060, \u0060invoiceId\u0060, \u0060invoiceIssuer\u0060, \u0060billingPeriod\u0060, \u0060resourceGroup\u0060, \u0060availabilityZone\u0060, \u0060chargeFrequency\u0060, \u0060marketplace\u0060, \u0060regionCountry\u0060, \u0060workload\u0060, \u0060nodePool\u0060, \u0060machineType\u0060, \u0060machineFamily\u0060, or \u0060tag:\u003Ckey\u003E\u0060 for a tag key and \u0060virtualTag:\u003Cid\u003E\u0060 for a virtual tag\u0027s id. Names match in any case. A \u0060segment\u0060 or \u0060virtualTag\u0060 slot needs \u0060workspaceId\u0060. The operation\u0027s description says how each row\u0027s \u0060dimensions\u0060 is keyed.",
             "schema": {
               "type": "array",
               "nullable": true,
@@ -20810,6 +20967,14 @@
                   "$ref": "#/components/schemas/CostMeasure"
                 }
               ]
+            }
+          },
+          {
+            "name": "countOf",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "nullable": true
             }
           },
           {
@@ -22092,7 +22257,7 @@
           "Cost Alerts"
         ],
         "summary": "Create cost alert",
-        "description": "Creates a new cost alert. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "description": "Creates a new cost alert. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060; \u0060anomaly\u0060, each value of \u0060groupBy\u0060, which it requires, scored on the last settled day against its own daily pattern as anomaly detection scores spend, firing once its cost is above its usual daily cost by at least \u0060thresholdValue\u0060 in the alert\u0027s currency, where 0 tells every value that stands out. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
         "operationId": "CreateCostAlert",
         "parameters": [
           {
@@ -22728,7 +22893,7 @@
           "Cost Alerts"
         ],
         "summary": "Update cost alert",
-        "description": "Updates a cost alert and returns it as stored. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "description": "Updates a cost alert and returns it as stored. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060; \u0060anomaly\u0060, each value of \u0060groupBy\u0060, which it requires, scored on the last settled day against its own daily pattern as anomaly detection scores spend, firing once its cost is above its usual daily cost by at least \u0060thresholdValue\u0060 in the alert\u0027s currency, where 0 tells every value that stands out. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
         "operationId": "UpdateCostAlert",
         "parameters": [
           {
@@ -23619,7 +23784,7 @@
           "Cost Alerts"
         ],
         "summary": "Preview cost alert",
-        "description": "Replays an unsaved alert over the last settled days, 45 unless \u0060days\u0060 says otherwise and at most 90, and returns the days it would have fired, the days it stayed silent while already triggered, and the notifications it would have sent, one per crossing. It reads today\u0027s cost, so cost that arrives late can change a past day, and a day it cannot state in the workspace\u0027s currency is unmeasured, never zero. Nothing is saved. A tagCoverageBelow alert is refused, and so is a condition on anything but cost. A unitCostAbove alert replays each day\u0027s seven-day cost per unit of \u0060unitCostMetricId\u0060, which it needs. A grouped condition is replayed per group over its eight largest groups, listed in \u0060groups\u0060; \u0060groupsLeftOut\u0060 says whether more groups exist, which a created alert evaluates too. \u0060message\u0060 is the message the latest notifying day, or \u0060messageDay\u0060, would have sent through the channel kind \u0060appKey\u0060 names (email unless set), in English, from that day\u0027s figures; null when no day notifies. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace.",
+        "description": "Replays an unsaved alert over the last settled days, 45 unless \u0060days\u0060 says otherwise and at most 90, and returns the days it would have fired, the days it stayed silent while already triggered, and the notifications it would have sent, one per crossing. It reads today\u0027s cost, so cost that arrives late can change a past day, and a day it cannot state in the workspace\u0027s currency is unmeasured, never zero. Nothing is saved. A tagCoverageBelow alert is refused, and so is a condition on anything but cost. A unitCostAbove alert replays each day\u0027s seven-day cost per unit of \u0060unitCostMetricId\u0060, which it needs. A grouped condition is replayed per group over its eight largest groups, listed in \u0060groups\u0060; \u0060groupsLeftOut\u0060 says whether more groups exist, which a created alert evaluates too. \u0060message\u0060 is the message the latest notifying day, or \u0060messageDay\u0060, would have sent through the channel kind \u0060appKey\u0060 names (email unless set), in English, from that day\u0027s figures; null when no day notifies. \u0060thresholdType\u0060 sets what \u0060thresholdValue\u0060 measures: \u0060absolute\u0060, the increase in cost against \u0060comparisonPeriod\u0060, in the alert\u0027s currency; \u0060percentageIncrease\u0060, that increase as a percentage; \u0060budgetPercentage\u0060, the month-to-date spend, from the 1st of the month through the last settled day, reaching \u0060thresholdValue\u0060 in the alert\u0027s currency; \u0060tagCoverageBelow\u0060, the workspace\u0027s tag coverage falling below \u0060thresholdValue\u0060 percent; \u0060unitCostAbove\u0060, the cost per unit of \u0060unitCostMetricId\u0060 over the trailing seven settled days, as a report\u0027s unit cost line states it, rising above \u0060thresholdValue\u0060; \u0060anomaly\u0060, each value of \u0060groupBy\u0060, which it requires, scored on the last settled day against its own daily pattern as anomaly detection scores spend, firing once its cost is above its usual daily cost by at least \u0060thresholdValue\u0060 in the alert\u0027s currency, where 0 tells every value that stands out. \u0060budgetPercentage\u0060 references no budget; its name is kept for compatibility.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace.",
         "operationId": "PreviewCostAlert",
         "requestBody": {
           "x-name": "PreviewCostAlertRequest",
@@ -25376,7 +25541,7 @@
           "Business Metrics"
         ],
         "summary": "Update business metric",
-        "description": "Renames a business metric or its unit; its label columns stay.\n\nNeeds a token with \u0060manageBusinessMetrics\u0060 on the workspace.",
+        "description": "Renames a business metric or its unit, or changes how its days roll up and fill; its label columns stay.\n\nNeeds a token with \u0060manageBusinessMetrics\u0060 on the workspace.",
         "operationId": "UpdateBusinessMetric",
         "parameters": [
           {
@@ -28872,7 +29037,7 @@
         },
         "responses": {
           "400": {
-            "description": "text is missing or longer than 1,000 characters; costReportIds names no report or more than ten, or any with wholeWorkspace; neither date nor occurredAt is given, or date is not occurredAt\u0027s day; a tag, the url, a context entry or appliesTo is not one a note may carry",
+            "description": "text is missing or longer than 1,000 characters; costReportIds names no report or more than ten, or any with wholeWorkspace; neither date nor occurredAt is given, or date is not occurredAt\u0027s day; a tag, the url, a context entry or appliesTo is not one a note may carry, or the category is not business, technical or provider",
             "content": {
               "application/problem\u002Bjson": {
                 "schema": {
@@ -29599,7 +29764,7 @@
         },
         "responses": {
           "400": {
-            "description": "text is missing or longer than 1,000 characters; costReportIds names no report or more than ten, or any on a whole-workspace note; date is not occurredAt\u0027s day; a tag, the url, a context entry or appliesTo is not one a note may carry",
+            "description": "text is missing or longer than 1,000 characters; costReportIds names no report or more than ten, or any on a whole-workspace note; date is not occurredAt\u0027s day; a tag, the url, a context entry or appliesTo is not one a note may carry, or the category is not business, technical or provider",
             "content": {
               "application/problem\u002Bjson": {
                 "schema": {
@@ -30246,6 +30411,1026 @@
         "x-costfluent-scope": "workspace",
         "x-costfluent-capability": [
           "updateCostReport"
+        ]
+      }
+    },
+    "/v1/allocation/lookups": {
+      "get": {
+        "tags": [
+          "Allocation"
+        ],
+        "summary": "List allocation lookup tables",
+        "description": "Returns the workspace\u0027s lookup tables by name, paged, each without its entries.\n\nNeeds a token with \u0060viewCostAllocation\u0060 on the workspace.",
+        "operationId": "ListAllocationLookups",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "description": "The page to return, counted from 1. A page below 1 reads page 1; one past the last returns no items.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Items per page, from 1 to 100. A larger value is clamped to 100, a smaller one to 1.",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponseOfAllocationLookupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "viewCostAllocation"
+        ]
+      },
+      "post": {
+        "tags": [
+          "Allocation"
+        ],
+        "summary": "Create an allocation lookup table",
+        "description": "Needs a token with \u0060manageCostAllocation\u0060 on the workspace.",
+        "operationId": "CreateAllocationLookup",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "A unique value, at most 255 printable ASCII characters, such as a UUID, that makes retrying this create safe. A retry with the same key and the same request within 24 hours answers the first response again, marked Idempotent-Replayed: true, and creates nothing; the same key with another request answers 422 idempotency_key_reused. A key is kept only for a create that succeeded. Without it, every request creates.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255,
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "CreateAllocationLookupRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAllocationLookupRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "ETag": {
+                "description": "The stored version of the resource, to send back as If-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationLookupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The Idempotency-Key was already used with another request to this operation; send this one under a new key",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A request with this Idempotency-Key is still running; retry it shortly",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageCostAllocation"
+        ]
+      }
+    },
+    "/v1/allocation/lookups/{lookupId}": {
+      "get": {
+        "tags": [
+          "Allocation"
+        ],
+        "summary": "Get an allocation lookup table with its entries",
+        "description": "Needs a token with \u0060viewCostAllocation\u0060 on the workspace.",
+        "operationId": "GetAllocationLookup",
+        "parameters": [
+          {
+            "name": "lookupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AllocationLookupPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "The stored version of the resource, to send back as If-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationLookupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "viewCostAllocation"
+        ]
+      },
+      "put": {
+        "tags": [
+          "Allocation"
+        ],
+        "summary": "Update an allocation lookup table",
+        "description": "Replaces the table\u0027s definition, and its entries when the body carries them. Lookups are read at query time, so a change restates every past month that reads the table.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
+        "operationId": "UpdateAllocationLookup",
+        "parameters": [
+          {
+            "name": "lookupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AllocationLookupPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Applies the write only while the resource still has this ETag, and answers 412 precondition_failed otherwise. Without it, the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "UpdateAllocationLookupRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAllocationLookupRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "The stored version of the resource, to send back as If-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationLookupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The If-Match header names a version the resource no longer has; read it again and retry",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageCostAllocation"
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Allocation"
+        ],
+        "summary": "Delete an allocation lookup table",
+        "description": "Removes the table and its entries. Lookups are read at query time, so the deletion restates every past month immediately.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
+        "operationId": "DeleteAllocationLookup",
+        "parameters": [
+          {
+            "name": "lookupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AllocationLookupPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Applies the write only while the resource still has this ETag, and answers 412 precondition_failed otherwise. Without it, the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The If-Match header names a version the resource no longer has; read it again and retry",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageCostAllocation"
+        ]
+      }
+    },
+    "/v1/allocation/lookups/{lookupId}/entries": {
+      "put": {
+        "tags": [
+          "Allocation"
+        ],
+        "summary": "Replace an allocation lookup table\u0027s entries",
+        "description": "Replaces every entry and keeps the definition; a refused entry stores none of them.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
+        "operationId": "ReplaceAllocationLookupEntries",
+        "parameters": [
+          {
+            "name": "lookupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AllocationLookupPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Applies the write only while the resource still has this ETag, and answers 412 precondition_failed otherwise. Without it, the last write wins.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "ReplaceAllocationLookupEntriesRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceAllocationLookupEntriesRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "headers": {
+              "ETag": {
+                "description": "The stored version of the resource, to send back as If-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationLookupResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The If-Match header names a version the resource no longer has; read it again and retry",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageCostAllocation"
         ]
       }
     },
@@ -32116,6 +33301,170 @@
         "x-costfluent-capability": [
           "viewCosts",
           "viewCostAllocation"
+        ]
+      }
+    },
+    "/v1/allocation/trace": {
+      "post": {
+        "tags": [
+          "Allocation"
+        ],
+        "summary": "Trace a cost line",
+        "description": "What the workspace\u0027s virtual tags and allocation rules make of one cost line you type: each enabled virtual tag\u0027s value and the branch that gave it, the enabled rule and segment that claim the line, and each lookup table column\u0027s value with the tag, entry or default that gave it. With \u0060draftVirtualTagId\u0060 it also traces that tag\u0027s saved draft, which needs \u0060manageTags\u0060; with \u0060candidateRule\u0060 it says whether an unsaved rule would claim the line at its priority, which needs what the rule preview needs of its filter. It reads no cost and writes nothing. 409 when \u0060draftVirtualTagId\u0060 names a tag with no saved draft.\n\nNeeds a token with \u0060viewCostAllocation\u0060 on the workspace for every line, \u0060manageTags\u0060 too to trace a tag\u0027s draft (draftVirtualTagId), and \u0060viewCosts\u0060 too to try an unsaved rule (candidateRule).",
+        "operationId": "TraceCostLine",
+        "requestBody": {
+          "x-name": "TraceCostLineRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TraceCostLineRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "409": {
+            "description": "The virtual tag named has no saved draft (conflict)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TraceCostLineResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "viewCostAllocation",
+          "manageTags",
+          "viewCosts"
         ]
       }
     }
@@ -37294,7 +38643,8 @@
           "Workload",
           "NodePool",
           "MachineType",
-          "MachineFamily"
+          "MachineFamily",
+          "LookupColumn"
         ],
         "enum": [
           "provider",
@@ -37337,7 +38687,8 @@
           "workload",
           "nodePool",
           "machineType",
-          "machineFamily"
+          "machineFamily",
+          "lookupColumn"
         ]
       },
       "DashboardWidgetCreatedResponse": {
@@ -37966,6 +39317,629 @@
         "additionalProperties": false
       },
       "GetDashboardRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "CostReportDataResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "summary",
+          "series",
+          "breakdown",
+          "startDate",
+          "endDate",
+          "connectionsWithoutHours",
+          "amountUnstated",
+          "billedThrough",
+          "includesSampleData"
+        ],
+        "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/ReportSummaryResponse"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTimeSeriesResponse"
+            }
+          },
+          "breakdown": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportBreakdownResponse"
+            }
+          },
+          "startDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "historyFloor": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "comparison": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportComparisonResponse"
+              }
+            ]
+          },
+          "comparisonHistoryFloor": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "connectionsWithoutHours": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderPublicId"
+            }
+          },
+          "amountUnstated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderUnstatedCost"
+            }
+          },
+          "forecast": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportForecastResponse"
+              }
+            ]
+          },
+          "dataThrough": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "billedThrough": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BilledThroughConnection"
+            }
+          },
+          "settledThrough": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "includesSampleData": {
+            "type": "boolean"
+          },
+          "unitCost": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportUnitCostResponse"
+              }
+            ]
+          },
+          "resourceNames": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "accountNames": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "clusterNames": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ReportSummaryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "presentation",
+          "measure",
+          "totalsByUnit"
+        ],
+        "properties": {
+          "totalCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "totalEstimatedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "previousPeriodCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "changePercent": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "comparedThrough": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "comparedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "previousComparedThrough": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "nullable": true
+          },
+          "presentation": {
+            "$ref": "#/components/schemas/CurrencyPresentation"
+          },
+          "measure": {
+            "$ref": "#/components/schemas/CostMeasure"
+          },
+          "countOf": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportGroupingResponse"
+              }
+            ]
+          },
+          "totalsByUnit": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnitQuantity"
+            }
+          }
+        }
+      },
+      "CostMeasure": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Cost",
+          "Usage",
+          "Count",
+          "NormalizedUsage"
+        ],
+        "x-extensible-enum": [
+          "cost",
+          "usage",
+          "count",
+          "normalizedUsage"
+        ]
+      },
+      "UnitQuantity": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "unit",
+          "quantity"
+        ],
+        "properties": {
+          "unit": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "ReportTimeSeriesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "groups",
+          "date"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "hour": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportGroupResponse"
+            }
+          }
+        }
+      },
+      "ReportGroupResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "keys",
+          "isOther",
+          "cost"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "nullable": true
+          },
+          "isOther": {
+            "type": "boolean"
+          },
+          "cost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "estimatedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ReportBreakdownResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "keys",
+          "isOther",
+          "cost",
+          "percent"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "nullable": true
+          },
+          "isOther": {
+            "type": "boolean"
+          },
+          "cost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "estimatedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "percent": {
+            "type": "number",
+            "format": "double"
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "previousCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "comparedCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "changePercent": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "unitPrice": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          }
+        }
+      },
+      "ReportComparisonResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "series",
+          "startDate",
+          "endDate",
+          "samePeriodLastYear"
+        ],
+        "properties": {
+          "startDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "endDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportComparisonPointResponse"
+            }
+          },
+          "samePeriodLastYear": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReportComparisonPointResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "previousDate",
+          "cost"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "previousDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "hour": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "previousHour": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "cost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          }
+        }
+      },
+      "ProviderUnstatedCost": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "provider"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "cost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          }
+        }
+      },
+      "ReportForecastResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "series"
+        ],
+        "properties": {
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportForecastPointResponse"
+            }
+          }
+        }
+      },
+      "ReportForecastPointResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "amount",
+          "lowerBound",
+          "upperBound"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "amount": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "lowerBound": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "upperBound": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          }
+        }
+      },
+      "BilledThroughConnection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "providerId",
+          "providerKey",
+          "providerName"
+        ],
+        "properties": {
+          "providerId": {
+            "$ref": "#/components/schemas/ProviderPublicId"
+          },
+          "providerName": {
+            "type": "string"
+          },
+          "providerKey": {
+            "$ref": "#/components/schemas/ProviderKey"
+          },
+          "billedThrough": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "ReportUnitCostResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "metricId",
+          "name",
+          "unit",
+          "series",
+          "calculation",
+          "scale"
+        ],
+        "properties": {
+          "metricId": {
+            "$ref": "#/components/schemas/BusinessMetricPublicId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "calculation": {
+            "$ref": "#/components/schemas/UnitCostCalculation"
+          },
+          "scale": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "nullable": true
+          },
+          "average": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "metricChangePercent": {
+            "type": "number",
+            "format": "double",
+            "nullable": true
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportUnitCostPointResponse"
+            }
+          }
+        }
+      },
+      "BusinessMetricPublicId": {
+        "type": "string",
+        "pattern": "^bmt_[A-Za-z0-9_-]{22}$"
+      },
+      "UnitCostCalculation": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "PerUnit",
+          "GrossMargin",
+          "MetricValue"
+        ],
+        "x-extensible-enum": [
+          "perUnit",
+          "grossMargin",
+          "metricValue"
+        ]
+      },
+      "ReportUnitCostPointResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "metricAmount": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "unitCost": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "value": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          }
+        }
+      },
+      "GetDashboardWidgetDataRequest": {
         "type": "object",
         "additionalProperties": false
       },
@@ -39929,6 +41903,14 @@
                 "$ref": "#/components/schemas/CostReportSettingsRequest"
               }
             ]
+          },
+          "savedFilterId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedFilterPublicId"
+              }
+            ]
           }
         }
       },
@@ -40020,6 +42002,14 @@
               }
             ]
           },
+          "countOf": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportGroupingRequest"
+              }
+            ]
+          },
           "unitCostMetricId": {
             "nullable": true,
             "oneOf": [
@@ -40062,26 +42052,6 @@
           }
         }
       },
-      "CostMeasure": {
-        "type": "string",
-        "description": "",
-        "x-enumNames": [
-          "Cost",
-          "Usage",
-          "Count",
-          "NormalizedUsage"
-        ],
-        "x-extensible-enum": [
-          "cost",
-          "usage",
-          "count",
-          "normalizedUsage"
-        ]
-      },
-      "BusinessMetricPublicId": {
-        "type": "string",
-        "pattern": "^bmt_[A-Za-z0-9_-]{22}$"
-      },
       "UnitCostLabelConditionRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -40101,600 +42071,9 @@
           }
         }
       },
-      "UnitCostCalculation": {
-        "type": "string",
-        "description": "",
-        "x-enumNames": [
-          "PerUnit",
-          "GrossMargin",
-          "MetricValue"
-        ],
-        "x-extensible-enum": [
-          "perUnit",
-          "grossMargin",
-          "metricValue"
-        ]
-      },
       "DeleteCostReportRequest": {
         "type": "object",
         "additionalProperties": false
-      },
-      "CostReportDataResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "summary",
-          "series",
-          "breakdown",
-          "startDate",
-          "endDate",
-          "connectionsWithoutHours",
-          "amountUnstated",
-          "billedThrough",
-          "includesSampleData"
-        ],
-        "properties": {
-          "summary": {
-            "$ref": "#/components/schemas/ReportSummaryResponse"
-          },
-          "series": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReportTimeSeriesResponse"
-            }
-          },
-          "breakdown": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReportBreakdownResponse"
-            }
-          },
-          "startDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "endDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "historyFloor": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          },
-          "comparison": {
-            "nullable": true,
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ReportComparisonResponse"
-              }
-            ]
-          },
-          "comparisonHistoryFloor": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          },
-          "connectionsWithoutHours": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProviderPublicId"
-            }
-          },
-          "amountUnstated": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProviderUnstatedCost"
-            }
-          },
-          "forecast": {
-            "nullable": true,
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ReportForecastResponse"
-              }
-            ]
-          },
-          "dataThrough": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          },
-          "billedThrough": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BilledThroughConnection"
-            }
-          },
-          "settledThrough": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          },
-          "includesSampleData": {
-            "type": "boolean"
-          },
-          "unitCost": {
-            "nullable": true,
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/ReportUnitCostResponse"
-              }
-            ]
-          },
-          "resourceNames": {
-            "type": "object",
-            "nullable": true,
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "accountNames": {
-            "type": "object",
-            "nullable": true,
-            "additionalProperties": {
-              "type": "string"
-            }
-          },
-          "clusterNames": {
-            "type": "object",
-            "nullable": true,
-            "additionalProperties": {
-              "type": "string"
-            }
-          }
-        }
-      },
-      "ReportSummaryResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "presentation",
-          "measure",
-          "totalsByUnit"
-        ],
-        "properties": {
-          "totalCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "totalEstimatedCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "previousPeriodCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "changePercent": {
-            "type": "number",
-            "format": "double",
-            "nullable": true
-          },
-          "comparedThrough": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          },
-          "comparedCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "previousComparedThrough": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          },
-          "currency": {
-            "type": "string",
-            "pattern": "^[A-Z]{3}$",
-            "nullable": true
-          },
-          "presentation": {
-            "$ref": "#/components/schemas/CurrencyPresentation"
-          },
-          "measure": {
-            "$ref": "#/components/schemas/CostMeasure"
-          },
-          "totalsByUnit": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UnitQuantity"
-            }
-          }
-        }
-      },
-      "UnitQuantity": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "unit",
-          "quantity"
-        ],
-        "properties": {
-          "unit": {
-            "type": "string"
-          },
-          "quantity": {
-            "type": "number",
-            "format": "double"
-          }
-        }
-      },
-      "ReportTimeSeriesResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "groups",
-          "date"
-        ],
-        "properties": {
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "hour": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "groups": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReportGroupResponse"
-            }
-          }
-        }
-      },
-      "ReportGroupResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "keys",
-          "isOther",
-          "cost"
-        ],
-        "properties": {
-          "keys": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "currency": {
-            "type": "string",
-            "pattern": "^[A-Z]{3}$",
-            "nullable": true
-          },
-          "isOther": {
-            "type": "boolean"
-          },
-          "cost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
-          },
-          "estimatedCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "unit": {
-            "type": "string",
-            "nullable": true
-          }
-        }
-      },
-      "ReportBreakdownResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "keys",
-          "isOther",
-          "cost",
-          "percent"
-        ],
-        "properties": {
-          "keys": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "currency": {
-            "type": "string",
-            "pattern": "^[A-Z]{3}$",
-            "nullable": true
-          },
-          "isOther": {
-            "type": "boolean"
-          },
-          "cost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
-          },
-          "estimatedCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "percent": {
-            "type": "number",
-            "format": "double"
-          },
-          "unit": {
-            "type": "string",
-            "nullable": true
-          },
-          "previousCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "comparedCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "changePercent": {
-            "type": "number",
-            "format": "double",
-            "nullable": true
-          },
-          "unitPrice": {
-            "type": "number",
-            "format": "double",
-            "nullable": true
-          }
-        }
-      },
-      "ReportComparisonResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "series",
-          "startDate",
-          "endDate",
-          "samePeriodLastYear"
-        ],
-        "properties": {
-          "startDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "endDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "series": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReportComparisonPointResponse"
-            }
-          },
-          "samePeriodLastYear": {
-            "type": "boolean"
-          }
-        }
-      },
-      "ReportComparisonPointResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "date",
-          "previousDate",
-          "cost"
-        ],
-        "properties": {
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "previousDate": {
-            "type": "string",
-            "format": "date"
-          },
-          "hour": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "previousHour": {
-            "type": "string",
-            "format": "date-time",
-            "nullable": true
-          },
-          "cost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
-          }
-        }
-      },
-      "ProviderUnstatedCost": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "provider"
-        ],
-        "properties": {
-          "provider": {
-            "type": "string"
-          },
-          "cost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          }
-        }
-      },
-      "ReportForecastResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "series"
-        ],
-        "properties": {
-          "series": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReportForecastPointResponse"
-            }
-          }
-        }
-      },
-      "ReportForecastPointResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "date",
-          "amount",
-          "lowerBound",
-          "upperBound"
-        ],
-        "properties": {
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "amount": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
-          },
-          "lowerBound": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
-          },
-          "upperBound": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
-          }
-        }
-      },
-      "BilledThroughConnection": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "providerId",
-          "providerKey",
-          "providerName"
-        ],
-        "properties": {
-          "providerId": {
-            "$ref": "#/components/schemas/ProviderPublicId"
-          },
-          "providerName": {
-            "type": "string"
-          },
-          "providerKey": {
-            "$ref": "#/components/schemas/ProviderKey"
-          },
-          "billedThrough": {
-            "type": "string",
-            "format": "date",
-            "nullable": true
-          }
-        }
-      },
-      "ReportUnitCostResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "metricId",
-          "name",
-          "unit",
-          "series",
-          "calculation",
-          "scale"
-        ],
-        "properties": {
-          "metricId": {
-            "$ref": "#/components/schemas/BusinessMetricPublicId"
-          },
-          "name": {
-            "type": "string"
-          },
-          "unit": {
-            "type": "string"
-          },
-          "calculation": {
-            "$ref": "#/components/schemas/UnitCostCalculation"
-          },
-          "scale": {
-            "type": "integer",
-            "format": "int32"
-          },
-          "currency": {
-            "type": "string",
-            "pattern": "^[A-Z]{3}$",
-            "nullable": true
-          },
-          "average": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "metricChangePercent": {
-            "type": "number",
-            "format": "double",
-            "nullable": true
-          },
-          "series": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReportUnitCostPointResponse"
-            }
-          }
-        }
-      },
-      "ReportUnitCostPointResponse": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": [
-          "date"
-        ],
-        "properties": {
-          "date": {
-            "type": "string",
-            "format": "date"
-          },
-          "metricAmount": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "unitCost": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          },
-          "value": {
-            "type": "string",
-            "format": "decimal",
-            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true
-          }
-        }
       },
       "GetCostReportDataRequest": {
         "type": "object",
@@ -41037,6 +42416,14 @@
                 "$ref": "#/components/schemas/CostReportSettingsRequest"
               }
             ]
+          },
+          "savedFilterId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedFilterPublicId"
+              }
+            ]
           }
         }
       },
@@ -41128,6 +42515,18 @@
                 "$ref": "#/components/schemas/CostReportSettingsRequest"
               }
             ]
+          },
+          "savedFilterId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedFilterPublicId"
+              }
+            ]
+          },
+          "clearSavedFilter": {
+            "type": "boolean",
+            "nullable": true
           }
         }
       },
@@ -42238,6 +43637,14 @@
           "measure": {
             "$ref": "#/components/schemas/CostMeasure"
           },
+          "countOf": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportGroupingResponse"
+              }
+            ]
+          },
           "totalRecords": {
             "type": "integer",
             "format": "int32"
@@ -42906,6 +44313,13 @@
                 "$ref": "#/components/schemas/CostAmount"
               }
             ]
+          },
+          "blocks": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionBlockResponse"
+            }
           }
         }
       },
@@ -43260,6 +44674,21 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionBlockRequest"
+            }
+          },
+          "savedFilterId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedFilterPublicId"
               }
             ]
           }
@@ -43847,6 +45276,14 @@
                 "$ref": "#/components/schemas/AppKey"
               }
             ]
+          },
+          "savedFilterId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedFilterPublicId"
+              }
+            ]
           }
         }
       },
@@ -43885,8 +45322,7 @@
             "format": "decimal",
             "minimum": 0.0,
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
-            "nullable": true,
-            "exclusiveMinimum": true
+            "nullable": true
           },
           "comparisonPeriod": {
             "nullable": true,
@@ -43988,6 +45424,25 @@
                 "$ref": "#/components/schemas/CostAmount"
               }
             ]
+          },
+          "blocks": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionBlockRequest"
+            }
+          },
+          "savedFilterId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedFilterPublicId"
+              }
+            ]
+          },
+          "clearSavedFilter": {
+            "type": "boolean",
+            "nullable": true
           }
         }
       },
@@ -44453,6 +45908,22 @@
             "items": {
               "type": "string"
             }
+          },
+          "rollUp": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MetricRollUp"
+              }
+            ]
+          },
+          "gapFill": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MetricGapFill"
+              }
+            ]
           }
         }
       },
@@ -44615,6 +46086,22 @@
           "unit": {
             "type": "string",
             "nullable": true
+          },
+          "rollUp": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MetricRollUp"
+              }
+            ]
+          },
+          "gapFill": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MetricGapFill"
+              }
+            ]
           }
         }
       },
@@ -46625,6 +48112,14 @@
           "appliesTo": {
             "type": "string",
             "nullable": true
+          },
+          "category": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationCategory"
+              }
+            ]
           }
         }
       },
@@ -46792,8 +48287,313 @@
           "appliesTo": {
             "type": "string",
             "nullable": true
+          },
+          "category": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AnnotationCategory"
+              }
+            ]
           }
         }
+      },
+      "PaginatedResponseOfAllocationLookupResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "links",
+          "data"
+        ],
+        "properties": {
+          "links": {
+            "$ref": "#/components/schemas/PaginationLinks"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupResponse"
+            }
+          }
+        }
+      },
+      "AllocationLookupResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "keyField",
+          "columns",
+          "createdAt"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/AllocationLookupPublicId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "keyField": {
+            "type": "string"
+          },
+          "keyTagKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupColumnResponse"
+            }
+          },
+          "filter": {
+            "type": "string",
+            "nullable": true
+          },
+          "entryCount": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "entries": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupEntryResponse"
+            }
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      },
+      "AllocationLookupPublicId": {
+        "type": "string",
+        "pattern": "^alk_[A-Za-z0-9_-]{22}$"
+      },
+      "AllocationLookupColumnResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "defaultValue"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "defaultValue": {
+            "type": "string"
+          },
+          "preferTagKey": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AllocationLookupEntryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "values"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "ListAllocationLookupsRequest": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PaginatedRequest"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "GetAllocationLookupRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "CreateAllocationLookupRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "name",
+          "keyField",
+          "columns"
+        ],
+        "properties": {
+          "workspaceId": {
+            "minLength": 1,
+            "nullable": false,
+            "$ref": "#/components/schemas/WorkspacePublicId"
+          },
+          "name": {
+            "type": "string"
+          },
+          "keyField": {
+            "type": "string"
+          },
+          "keyTagKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "columns": {
+            "type": "array",
+            "nullable": false,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupColumnRequest"
+            }
+          },
+          "filter": {
+            "type": "string",
+            "nullable": true
+          },
+          "entries": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupEntryRequest"
+            }
+          }
+        }
+      },
+      "AllocationLookupColumnRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "defaultValue"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "defaultValue": {
+            "type": "string"
+          },
+          "preferTagKey": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "AllocationLookupEntryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "values"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "UpdateAllocationLookupRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "keyField",
+          "columns"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "keyField": {
+            "type": "string"
+          },
+          "keyTagKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "columns": {
+            "type": "array",
+            "nullable": false,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupColumnRequest"
+            }
+          },
+          "filter": {
+            "type": "string",
+            "nullable": true
+          },
+          "entries": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupEntryRequest"
+            }
+          }
+        }
+      },
+      "ReplaceAllocationLookupEntriesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "nullable": false,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupEntryRequest"
+            }
+          }
+        }
+      },
+      "DeleteAllocationLookupRequest": {
+        "type": "object",
+        "additionalProperties": false
       },
       "PaginatedResponseOfAllocationRuleResponse": {
         "type": "object",
@@ -47379,6 +49179,18 @@
             "items": {
               "$ref": "#/components/schemas/SegmentSplitTargetResponse"
             }
+          },
+          "metricId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BusinessMetricPublicId"
+              }
+            ]
+          },
+          "labelColumn": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -47386,7 +49198,8 @@
         "type": "object",
         "additionalProperties": false,
         "required": [
-          "segmentId"
+          "segmentId",
+          "matchValues"
         ],
         "properties": {
           "segmentId": {
@@ -47395,6 +49208,16 @@
           "percent": {
             "type": "number",
             "format": "double",
+            "nullable": true
+          },
+          "matchValues": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "matchPattern": {
+            "type": "string",
             "nullable": true
           }
         }
@@ -47469,6 +49292,18 @@
             "items": {
               "$ref": "#/components/schemas/SegmentSplitTargetRequest"
             }
+          },
+          "metricId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BusinessMetricPublicId"
+              }
+            ]
+          },
+          "labelColumn": {
+            "type": "string",
+            "nullable": true
           }
         }
       },
@@ -47478,12 +49313,14 @@
         "x-enumNames": [
           "Proportional",
           "Even",
-          "Percent"
+          "Percent",
+          "Metric"
         ],
         "enum": [
           "proportional",
           "even",
-          "percent"
+          "percent",
+          "metric"
         ]
       },
       "SegmentSplitTargetRequest": {
@@ -47499,6 +49336,17 @@
           "percent": {
             "type": "number",
             "format": "double",
+            "nullable": true
+          },
+          "matchValues": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "type": "string"
+            }
+          },
+          "matchPattern": {
+            "type": "string",
             "nullable": true
           }
         }
@@ -47685,6 +49533,309 @@
           "segmentId": {
             "minLength": 1,
             "nullable": false,
+            "$ref": "#/components/schemas/SegmentPublicId"
+          },
+          "priority": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "TraceCostLineResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "virtualTags",
+          "allocation",
+          "lookups"
+        ],
+        "properties": {
+          "virtualTags": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TracedVirtualTagResponse"
+            }
+          },
+          "draft": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TracedVirtualTagResponse"
+              }
+            ]
+          },
+          "allocation": {
+            "$ref": "#/components/schemas/TracedAllocationResponse"
+          },
+          "candidateClaims": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "lookups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TracedLookupColumnResponse"
+            }
+          }
+        }
+      },
+      "TracedVirtualTagResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "virtualTagId",
+          "key",
+          "value",
+          "source",
+          "valueMapped"
+        ],
+        "properties": {
+          "virtualTagId": {
+            "$ref": "#/components/schemas/VirtualTagPublicId"
+          },
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/VirtualTagValueSource"
+          },
+          "tagKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "ruleIndex": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "valueMapped": {
+            "type": "boolean"
+          }
+        }
+      },
+      "VirtualTagValueSource": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "CollapsedKey",
+          "Rule",
+          "Default"
+        ],
+        "x-extensible-enum": [
+          "collapsedKey",
+          "rule",
+          "default"
+        ]
+      },
+      "TracedAllocationResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ruleId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AllocationRulePublicId"
+              }
+            ]
+          },
+          "ruleName": {
+            "type": "string",
+            "nullable": true
+          },
+          "segmentId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SegmentPublicId"
+              }
+            ]
+          },
+          "segmentName": {
+            "type": "string",
+            "nullable": true
+          },
+          "segmentShared": {
+            "type": "boolean",
+            "nullable": true
+          }
+        }
+      },
+      "TracedLookupColumnResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lookupId",
+          "lookupName",
+          "column",
+          "value",
+          "source"
+        ],
+        "properties": {
+          "lookupId": {
+            "$ref": "#/components/schemas/AllocationLookupPublicId"
+          },
+          "lookupName": {
+            "type": "string"
+          },
+          "column": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "source": {
+            "$ref": "#/components/schemas/AllocationLookupValueSource"
+          },
+          "entryKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "AllocationLookupValueSource": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Default",
+          "Entry",
+          "Tag"
+        ],
+        "x-extensible-enum": [
+          "default",
+          "entry",
+          "tag"
+        ]
+      },
+      "TraceCostLineRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "workspaceId",
+          "row"
+        ],
+        "properties": {
+          "workspaceId": {
+            "minLength": 1,
+            "nullable": false,
+            "$ref": "#/components/schemas/WorkspacePublicId"
+          },
+          "row": {
+            "$ref": "#/components/schemas/TraceCostLineRow"
+          },
+          "draftVirtualTagId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VirtualTagPublicId"
+              }
+            ]
+          },
+          "candidateRule": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TraceCandidateRule"
+              }
+            ]
+          }
+        }
+      },
+      "TraceCostLineRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProviderKey"
+              }
+            ]
+          },
+          "billingAccount": {
+            "type": "string",
+            "nullable": true
+          },
+          "subAccount": {
+            "type": "string",
+            "nullable": true
+          },
+          "serviceName": {
+            "type": "string",
+            "nullable": true
+          },
+          "serviceCategory": {
+            "type": "string",
+            "nullable": true
+          },
+          "region": {
+            "type": "string",
+            "nullable": true
+          },
+          "resourceGroup": {
+            "type": "string",
+            "nullable": true
+          },
+          "cluster": {
+            "type": "string",
+            "nullable": true
+          },
+          "namespace": {
+            "type": "string",
+            "nullable": true
+          },
+          "chargeCategory": {
+            "type": "string",
+            "nullable": true
+          },
+          "chargeDate": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "tags": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/TraceCostLineTag"
+            }
+          }
+        }
+      },
+      "TraceCostLineTag": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "TraceCandidateRule": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "filter": {
+            "type": "string"
+          },
+          "segmentId": {
             "$ref": "#/components/schemas/SegmentPublicId"
           },
           "priority": {

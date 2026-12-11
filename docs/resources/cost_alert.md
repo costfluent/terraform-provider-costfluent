@@ -53,6 +53,18 @@ resource "costfluent_cost_alert" "any_service_up" {
   }
 }
 
+# Each team's daily cost against its own usual day, telling every team that stands out
+resource "costfluent_cost_alert" "team_stands_out" {
+  name            = "A team standing out"
+  threshold_type  = "anomaly"
+  threshold_value = "0"
+
+  group_by = {
+    dimension = "Tag"
+    key       = "team"
+  }
+}
+
 # Cost per 1,000 requests in the EU over the last seven settled days, above 0.002
 resource "costfluent_cost_alert" "cost_per_request" {
   name                   = "Cost per 1,000 EU requests"
@@ -70,8 +82,8 @@ resource "costfluent_cost_alert" "cost_per_request" {
 ### Required
 
 - `name` (String) Alert name.
-- `threshold_type` (String) What the threshold measures: absolute (the increase in cost against comparison_period, in the alert's currency), percentageIncrease (that increase as a percentage), budgetPercentage (the month-to-date spend, from the 1st of the month through the last settled day, reaching threshold_value in the alert's currency; it references no budget), tagCoverageBelow (the workspace's tag coverage falling below threshold_value percent), unitCostAbove (the cost per unit of unit_cost_metric_id over the trailing seven settled days, as a report's unit cost line states it, rising above threshold_value in the alert's currency) or condition (the condition attribute's window, comparison, direction and measure, optionally per group of group_by).
-- `threshold_value` (String) Threshold, in the unit threshold_type names, as a decimal string ("250", "12.5"). Must be greater than zero. The same number at another scale is not a change.
+- `threshold_type` (String) What the threshold measures: absolute (the increase in cost against comparison_period, in the alert's currency), percentageIncrease (that increase as a percentage), budgetPercentage (the month-to-date spend, from the 1st of the month through the last settled day, reaching threshold_value in the alert's currency; it references no budget), tagCoverageBelow (the workspace's tag coverage falling below threshold_value percent), unitCostAbove (the cost per unit of unit_cost_metric_id over the trailing seven settled days, as a report's unit cost line states it, rising above threshold_value in the alert's currency), condition (the condition attribute's window, comparison, direction and measure, optionally per group of group_by) or anomaly (each value of group_by, which it needs, held against its own usual daily cost as anomaly detection scores spend, firing for a value that stands out by at least threshold_value in the alert's currency).
+- `threshold_value` (String) Threshold, in the unit threshold_type names, as a decimal string ("250", "12.5"). Must be greater than zero, or 0 or more for anomaly, where 0 tells every value that stands out. The same number at another scale is not a change.
 
 ### Optional
 
@@ -80,10 +92,11 @@ resource "costfluent_cost_alert" "cost_per_request" {
 - `condition` (Attributes) A condition alert's condition, required with threshold_type condition and refused on any other: a window (rolling_days or to_date), what it is held against (compare), the way it fires (direction), whether threshold_value is an amount or a percent (by), and what it measures (measure). (see [below for nested schema](#nestedatt--condition))
 - `evaluation_frequency_minutes` (Number) How often the alert is evaluated, 15 to 1440 minutes. Defaults to 60.
 - `filter` (String) Cost filter narrowing what the alert watches, as CQL text, such as `costs.service = 'Amazon EC2'`, or as its JSON document (build it with jsonencode). The API stores and returns the JSON document; the configured text is kept while it means the filter the API stores. Removing it clears it in place.
-- `group_by` (Attributes) The grouping a condition on cost, without weekdays or compare filter, is evaluated per group of: each group is held against threshold_value alone and fires once per crossing. Removing it clears it in place. (see [below for nested schema](#nestedatt--group_by))
+- `group_by` (Attributes) The grouping a condition on cost, without weekdays or compare filter, is evaluated per group of: each group is held against threshold_value alone and fires once per crossing. An anomaly alert needs one, and scores each of its values against its own usual daily cost. Removing it clears it in place. (see [below for nested schema](#nestedatt--group_by))
 - `is_paused` (Boolean) Whether evaluation is paused.
 - `minimum_amount` (String) Increase in the workspace currency a percentageIncrease alert's cost must also reach before it fires, as a decimal string ("50"), so a large percentage of a small cost stays quiet. Zero or none is no floor; only a percentageIncrease alert takes one.
 - `provider_ids` (List of String) Providers whose cost the alert watches. Omit or empty for every provider.
+- `saved_filter_id` (String) Saved filter token of the alert's workspace, measured on top of `filter`. It stays a live reference: editing the saved filter changes what the alert measures. Removing it measures through none.
 - `severity` (String) info, warning or critical, which messages and webhooks carry. Defaults to warning.
 - `unit_cost_label_filter` (Attributes List) Which of the unit cost metric's values the alert counts: a value counts when its label in every listed column is one of that column's values. Each `key` is a label column of the metric, listed once ignoring case, in at most 5 conditions. Needs `unit_cost_metric_id`; unset counts every value. (see [below for nested schema](#nestedatt--unit_cost_label_filter))
 - `unit_cost_metric_id` (String) The `costfluent_business_metric` of the alert's workspace a unitCostAbove alert divides its cost by. Required for unitCostAbove and refused on any other threshold type.

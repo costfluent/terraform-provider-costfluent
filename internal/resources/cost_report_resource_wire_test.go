@@ -37,7 +37,7 @@ const (
 // camelCase, defaults the chart, range, grouping and settings a create leaves out (amortize
 // standing for a workspace default that differs from false), leaves out of an update what was
 // omitted, settings flags included, removes the filter only on clearFilter, the folder only on
-// clearFolder and a date only on its clear flag, refusing that flag beside its date or on a custom
+// clearFolder, the saved filter only on clearSavedFilter and a date only on its clear flag, refusing that flag beside its date or on a custom
 // interval, and draws by date a report whose chart can no longer draw the group axis an update left
 // out. It keeps the unit cost calculation and scale beside a metric the settings name and returns
 // them to per unit, per 1, without one, and stores a label filter with every key and value trimmed
@@ -115,7 +115,7 @@ func costReportApply(obj, body map[string]any) {
 		obj["settings"] = settings
 	}
 	for _, k := range []string{"title", "folderId", "chartType", "chartAxis", "dateBin", "dateInterval", "startDate", "endDate",
-		"groupBy"} {
+		"groupBy", "savedFilterId"} {
 		if v, ok := body[k]; ok && v != nil {
 			obj[k] = v
 		}
@@ -146,6 +146,9 @@ func costReportApply(obj, body map[string]any) {
 	}
 	if body["clearFolder"] == true {
 		delete(obj, "folderId")
+	}
+	if body["clearSavedFilter"] == true {
+		delete(obj, "savedFilterId")
 	}
 	if body["clearStartDate"] == true {
 		delete(obj, "startDate")
@@ -394,6 +397,38 @@ func TestCostReportChartAxisIsSentAndKept(t *testing.T) {
 					},
 				),
 			},
+		},
+	})
+}
+
+// A waterfall is a chart type like any other: sent as written on create and update, and read back
+// with no drift.
+func TestCostReportWaterfallIsSentAndKept(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	waterfall := costReportConfig(api, "  title      = \"Change by service\"\n  chart_type = \"waterfall\"\n")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: costReportConfig(api, "  title      = \"Change by service\"\n  chart_type = \"line\"\n"),
+			},
+			{
+				Config: waterfall,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "chart_type", "waterfall"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-reports/"+costReportOnlyID(t, api))
+						if update.Body["chartType"] != "waterfall" {
+							return fmt.Errorf("update body = %s", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: waterfall, PlanOnly: true},
 		},
 	})
 }
@@ -2453,6 +2488,59 @@ func TestCostReportAmountIsSentAndReadBack(t *testing.T) {
 					resource.TestCheckResourceAttr("costfluent_cost_report.r", "settings.amount", "list"),
 				),
 			},
+		},
+	})
+}
+
+// A saved filter is sent on create, kept by an edit that leaves it alone, and removed in place with
+// clearSavedFilter, so a report scoped in the app plans no drift once its configuration names it.
+func TestCostReportSavedFilterIsSentKeptAndCleared(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	scoped := costReportConfig(api, "  title           = \"EC2\"\n  saved_filter_id = \"flt_ec2\"\n")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: scoped,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_report.r", "saved_filter_id", "flt_ec2"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/cost-reports")
+						if create.Body["savedFilterId"] != "flt_ec2" {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: scoped, PlanOnly: true},
+			{
+				Config: costReportConfig(api, "  title           = \"EC2, renamed\"\n  saved_filter_id = \"flt_ec2\"\n"),
+				Check: func(*terraform.State) error {
+					update := api.LastRequest(http.MethodPut, "/v1/cost-reports/"+costReportOnlyID(t, api))
+					if _, sent := update.Body["clearSavedFilter"]; sent {
+						return fmt.Errorf("a rename sent clearSavedFilter: %s", update.Raw)
+					}
+					return nil
+				},
+			},
+			{
+				Config: costReportConfig(api, "  title = \"EC2, renamed\"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_cost_report.r", "saved_filter_id"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-reports/"+costReportOnlyID(t, api))
+						if update.Body["clearSavedFilter"] != true {
+							return fmt.Errorf("removing saved_filter_id sent %s, want clearSavedFilter", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: costReportConfig(api, "  title = \"EC2, renamed\"\n"), PlanOnly: true},
 		},
 	})
 }

@@ -87,5 +87,21 @@ func listWorkspace[T any](c *Client, ctx context.Context, path, workspaceID stri
 	})
 }
 
+// listWorkspacePage reads one page of a workspace listing at path; nil page is the API's first page
+// at its default size.
+func listWorkspacePage[T any](c *Client, ctx context.Context, path, workspaceID string, page *PageOptions) (*ListResponse[T], error) {
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, path, workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+	page.apply(req)
+
+	var resp ListResponse[T]
+	if err := c.do(req, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
 // maxPageSize is the largest page the API serves.
 const maxPageSize = 100

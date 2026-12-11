@@ -157,3 +157,39 @@ func TestListExchangeRatesQuery(t *testing.T) {
 		t.Errorf("unset options leaked into query %v", q)
 	}
 }
+
+func TestWorkspaceListPagesReadOnePageAndItsLinks(t *testing.T) {
+	for name, read := range map[string]func(*Client) (Links, int, error){
+		"segments": func(c *Client) (Links, int, error) {
+			resp, err := c.ListSegmentsPage(context.Background(), "ws_1", &PageOptions{Page: 2, Limit: 100})
+			if err != nil {
+				return Links{}, 0, err
+			}
+			return resp.Links, len(resp.Data), nil
+		},
+		"allocation rules": func(c *Client) (Links, int, error) {
+			resp, err := c.ListAllocationRulesPage(context.Background(), "ws_1", &PageOptions{Page: 2, Limit: 100})
+			if err != nil {
+				return Links{}, 0, err
+			}
+			return resp.Links, len(resp.Data), nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, got := testClient(t, stub{200, `{"links":{"self":"s","next":"https://api.test/next?page=3"},"data":[{"id":"x_1"}]}`})
+			links, n, err := read(c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(*got) != 1 {
+				t.Fatalf("sent %d requests, want one page's", len(*got))
+			}
+			wantQuery(t, (*got)[0], "workspaceId", "ws_1")
+			wantQuery(t, (*got)[0], "page", "2")
+			wantQuery(t, (*got)[0], "limit", "100")
+			if n != 1 || !links.HasNextPage() {
+				t.Errorf("decoded %d items, links %+v", n, links)
+			}
+		})
+	}
+}

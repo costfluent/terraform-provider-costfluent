@@ -58,8 +58,8 @@ const (
 	SegmentSplitEven = "even"
 	// SegmentSplitPercent gives each target its percentage; the percentages sum to exactly 100.
 	SegmentSplitPercent = "percent"
-	// SegmentSplitMetric spreads each day's pool by a business metric's shares of that day. A
-	// segment reads it once the console has set it; an update does not take it yet.
+	// SegmentSplitMetric spreads each day's pool by a business metric's usage that day: each label
+	// of LabelColumn goes to the first target whose name, MatchValues or MatchPattern takes it.
 	SegmentSplitMetric = "metric"
 )
 
@@ -71,9 +71,16 @@ type SegmentSplit struct {
 	// SegmentSplitProportional.
 	Method string `json:"method,omitempty"`
 
-	// Targets are the distinct direct segments of the shared segment's workspace an even or
-	// percent split names, at most 100, in order. A proportional split names none.
+	// Targets are the distinct direct segments of the shared segment's workspace an even,
+	// percent or metric split names, at most 100, in order. A proportional split names none.
 	Targets []SegmentSplitTarget `json:"targets,omitempty"`
+
+	// MetricID is the business metric of the workspace a metric split weighs by. Empty for any
+	// other method.
+	MetricID string `json:"metricId,omitempty"`
+	// LabelColumn is the metric's label column whose values name the targets. Empty for any other
+	// method.
+	LabelColumn string `json:"labelColumn,omitempty"`
 }
 
 // SegmentSplitTarget is one direct segment a split gives a share to.
@@ -83,6 +90,13 @@ type SegmentSplitTarget struct {
 	// Percent is a percent split's share for this target, above 0 and at most 100 with at most two
 	// decimals. Nil for an even split.
 	Percent *float64 `json:"percent,omitempty"`
+
+	// MatchValues are the labels a metric split's target takes besides its own name, compared
+	// without case, at most 100. Empty for any other method.
+	MatchValues []string `json:"matchValues,omitempty"`
+	// MatchPattern is a .NET regular expression for the labels a metric split's target takes.
+	// Empty for none and for any other method.
+	MatchPattern string `json:"matchPattern,omitempty"`
 }
 
 // CreateSegmentInput creates an allocation segment. Set IsShared for a shared-cost bucket, in
@@ -124,6 +138,12 @@ type UpdateSegmentInput struct {
 // ListSegments returns a workspace's allocation segments.
 func (c *Client) ListSegments(ctx context.Context, workspaceID string) ([]Segment, error) {
 	return listWorkspace[Segment](c, ctx, "/v1/segments", workspaceID)
+}
+
+// ListSegmentsPage returns one page of a workspace's allocation segments, with the links naming the
+// next.
+func (c *Client) ListSegmentsPage(ctx context.Context, workspaceID string, page *PageOptions) (*ListResponse[Segment], error) {
+	return listWorkspacePage[Segment](c, ctx, "/v1/segments", workspaceID, page)
 }
 
 // CreateSegment creates an allocation segment.

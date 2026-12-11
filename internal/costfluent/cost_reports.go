@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// CostReport is a saved cost analysis: one window, up to three grouping slots, one filter and the
+// CostReport is a saved cost analysis: one window, up to four grouping slots, one filter and the
 // money settings the numbers are computed with.
 //
 // A CostReportSubscription delivers one of these on a schedule; the report itself is the saved
@@ -58,7 +58,8 @@ type Grouping struct {
 }
 
 // CostGroupDimensions returns every dimension cost can be grouped by, as the Public API names
-// them, in the contract's order. The API reads them case-insensitively.
+// them, in the contract's order. The API reads them case-insensitively. LookupColumn, which the
+// contract declares, is left out while the API refuses it as a grouping.
 func CostGroupDimensions() []string {
 	return []string{
 		"Provider", "ProviderName", "SubAccount", "ServiceName", "Region", "ResourceName", "ChargeCategory",
@@ -96,7 +97,8 @@ func (g Grouping) String() string {
 // report is compared against, when one is set. ComparisonMode (one of the ComparisonMode constants)
 // is what the report compares with otherwise: the window before its own, or the same days a year
 // earlier; the fixed window wins over it on the report's own range, and the mode still decides the
-// comparison under a dashboard's range.
+// comparison under a dashboard's range. CountOf is what a MeasureCount report counts the distinct
+// values of in each group, such as SubAccount for the accounts each team runs; nil counts resources.
 type CostReportSettings struct {
 	Amortize            bool                     `json:"amortize"`
 	Amount              string                   `json:"amount,omitempty"`
@@ -106,6 +108,7 @@ type CostReportSettings struct {
 	ShowForecast        bool                     `json:"showForecast"`
 	CompareToLastPeriod bool                     `json:"compareToLastPeriod"`
 	Measure             string                   `json:"measure,omitempty"`
+	CountOf             *Grouping                `json:"countOf,omitempty"`
 	UnitCostMetricID    *string                  `json:"unitCostMetricId,omitempty"`
 	UnitCostLabelFilter []UnitCostLabelCondition `json:"unitCostLabelFilter,omitempty"`
 	UnitCostCalculation string                   `json:"unitCostCalculation,omitempty"`
@@ -147,6 +150,11 @@ const (
 	ComparisonModeSamePeriodLastYear = "samePeriodLastYear"
 )
 
+// ChartTypeWaterfall draws a grouped report's comparison as steps: the comparison window's total,
+// each group rising or falling by its change, and the window's total. The API refuses it on a report
+// that compares with nothing, neither an earlier period nor a fixed comparison window.
+const ChartTypeWaterfall = "waterfall"
+
 // UnitCostLabelCondition is one label column of the unit cost metric and the values of it the unit
 // cost counts. A metric value counts when its label in every condition's column is one of that
 // condition's values.
@@ -167,7 +175,9 @@ type UnitCostLabelCondition struct {
 // a flag: a new report compares with the previous period and an update keeps the report's own.
 // Amount, one of the Amount constants, wins over Amortize; empty is left out like a flag, and then
 // Amortize, when set, chooses effective or billed cost, except that an update keeps the report's
-// amount for the Amortize that amount reads.
+// amount for the Amortize that amount reads. CountOf, sent only beside MeasureCount, is what the
+// count counts, any dimension but Segment, a Tag or VirtualTag with its key; it is taken as sent like
+// the unit cost metric, so settings without it count resources.
 type CostReportSettingsInput struct {
 	Amortize            *bool                    `json:"amortize,omitempty"`
 	Amount              string                   `json:"amount,omitempty"`
@@ -177,6 +187,7 @@ type CostReportSettingsInput struct {
 	ShowForecast        *bool                    `json:"showForecast,omitempty"`
 	CompareToLastPeriod *bool                    `json:"compareToLastPeriod,omitempty"`
 	Measure             string                   `json:"measure,omitempty"`
+	CountOf             *Grouping                `json:"countOf,omitempty"`
 	UnitCostMetricID    *string                  `json:"unitCostMetricId,omitempty"`
 	UnitCostLabelFilter []UnitCostLabelCondition `json:"unitCostLabelFilter,omitempty"`
 	UnitCostCalculation string                   `json:"unitCostCalculation,omitempty"`
@@ -201,6 +212,9 @@ type CreateCostReportInput struct {
 	EndDate      *string                  `json:"endDate,omitempty"`
 	Filter       *string                  `json:"filter,omitempty"`
 	Settings     *CostReportSettingsInput `json:"settings,omitempty"`
+	// SavedFilterID reads the report through one of its workspace's saved filters on top of Filter;
+	// the API answers 404 for another workspace's.
+	SavedFilterID *string `json:"savedFilterId,omitempty"`
 
 	// GroupBy nil leaves the API's default grouping, ServiceName; an empty, non-nil slice asks for
 	// one total.
@@ -212,7 +226,8 @@ type CreateCostReportInput struct {
 // ClearFilter exists because nil is a value here: omitting Filter leaves the saved filter alone,
 // while ClearFilter removes it. Without the distinction a filter could be added but never taken
 // away. ClearFolder does the same for the folder: a nil FolderID leaves the report where it is,
-// ClearFolder takes it out of its folder, and the API refuses both together. GroupBy draws the
+// ClearFolder takes it out of its folder, and the API refuses both together; SavedFilterID and
+// ClearSavedFilter draw the same line for the saved filter the report is read through. GroupBy draws the
 // same line with the slice itself: nil leaves the saved grouping alone, and an empty, non-nil
 // slice clears it.
 type UpdateCostReportInput struct {
@@ -233,6 +248,9 @@ type UpdateCostReportInput struct {
 	ClearFilter    bool                     `json:"clearFilter,omitempty"`
 	GroupBy        []Grouping               `json:"groupBy,omitzero"`
 	Settings       *CostReportSettingsInput `json:"settings,omitempty"`
+
+	SavedFilterID    *string `json:"savedFilterId,omitempty"`
+	ClearSavedFilter bool    `json:"clearSavedFilter,omitempty"`
 }
 
 // ListCostReportsOptions narrows a cost report listing. An empty FolderID sends no filter.
@@ -401,7 +419,9 @@ type CostReportSummary struct {
 	Currency           *string               `json:"currency,omitempty"`
 	Presentation       *CurrencyPresentation `json:"presentation,omitempty"`
 	Measure            string                `json:"measure,omitempty"`
-	TotalsByUnit       []UnitQuantity        `json:"totalsByUnit,omitempty"`
+	// CountOf is what a MeasureCount read counted the distinct values of; nil for resources.
+	CountOf      *Grouping      `json:"countOf,omitempty"`
+	TotalsByUnit []UnitQuantity `json:"totalsByUnit,omitempty"`
 	// ComparedThrough is the settled day PreviousPeriodCost and ChangePercent compare through when
 	// the window runs past it, as on CostSummary; nil when both are compared whole.
 	ComparedThrough *string `json:"comparedThrough,omitempty"`
@@ -597,6 +617,9 @@ type PreviewCostReportInput struct {
 	Filter       *string                  `json:"filter,omitempty"`
 	Settings     *CostReportSettingsInput `json:"settings,omitempty"`
 	GroupBy      []Grouping               `json:"groupBy,omitzero"`
+	// SavedFilterID reads the definition through one of the workspace's saved filters, as a report
+	// saved with it is read.
+	SavedFilterID *string `json:"savedFilterId,omitempty"`
 	// IncludeEstimates is CostReportDataOptions.IncludeEstimates, sent as a query parameter rather
 	// than in the definition; Settings.IncludeEstimates does not decide it.
 	IncludeEstimates *bool `json:"-"`

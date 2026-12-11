@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/apidiag"
@@ -58,24 +60,32 @@ type SegmentResourceModel struct {
 
 // SegmentSplitModel is how a shared segment's pool is spread.
 type SegmentSplitModel struct {
-	Method  types.String `tfsdk:"method"`
-	Targets types.List   `tfsdk:"targets"`
+	Method      types.String `tfsdk:"method"`
+	Targets     types.List   `tfsdk:"targets"`
+	MetricID    types.String `tfsdk:"metric_id"`
+	LabelColumn types.String `tfsdk:"label_column"`
 }
 
 // SegmentSplitTargetModel is one direct segment a split gives a share to.
 type SegmentSplitTargetModel struct {
-	SegmentID types.String  `tfsdk:"segment_id"`
-	Percent   types.Float64 `tfsdk:"percent"`
+	SegmentID    types.String  `tfsdk:"segment_id"`
+	Percent      types.Float64 `tfsdk:"percent"`
+	MatchValues  types.List    `tfsdk:"match_values"`
+	MatchPattern types.String  `tfsdk:"match_pattern"`
 }
 
 var segmentSplitTargetAttrTypes = map[string]attr.Type{
-	"segment_id": types.StringType,
-	"percent":    types.Float64Type,
+	"segment_id":    types.StringType,
+	"percent":       types.Float64Type,
+	"match_values":  types.ListType{ElemType: types.StringType},
+	"match_pattern": types.StringType,
 }
 
 var segmentSplitAttrTypes = map[string]attr.Type{
-	"method":  types.StringType,
-	"targets": types.ListType{ElemType: types.ObjectType{AttrTypes: segmentSplitTargetAttrTypes}},
+	"method":       types.StringType,
+	"targets":      types.ListType{ElemType: types.ObjectType{AttrTypes: segmentSplitTargetAttrTypes}},
+	"metric_id":    types.StringType,
+	"label_column": types.StringType,
 }
 
 // segmentLabel matches a label the API stores as written: it trims surrounding spaces, so a label
@@ -87,6 +97,14 @@ const segmentSplitMaxTargets = 100
 
 // segmentMaxTextLength is the API's limit on a segment's team label, product, cost centre and label.
 const segmentMaxTextLength = 200
+
+// The API's limits on a metric split: a label column's length, the labels one target lists and the
+// length of its pattern.
+const (
+	segmentSplitMaxLabelColumnLength = 100
+	segmentSplitMaxMatchValues       = 100
+	segmentSplitMaxPatternLength     = 500
+)
 
 func NewSegmentResource() resource.Resource {
 	return &SegmentResource{managed{name: "segment", needs: Needs{
@@ -188,15 +206,34 @@ func (r *SegmentResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 						Required: true,
 						Description: "proportional spreads the pool by each direct segment's positive direct cost " +
 							"and names no targets; even gives two or more targets the same share; percent gives " +
-							"each target its percent, the percents summing to exactly 100.",
+							"each target its percent, the percents summing to exactly 100; metric spreads each " +
+							"day's pool by a business metric's usage that day, each label of label_column going " +
+							"to the first target whose name, match_values or match_pattern takes it.",
 						Validators: []validator.String{
 							stringvalidator.OneOf(
-								costfluent.SegmentSplitProportional, costfluent.SegmentSplitEven, costfluent.SegmentSplitPercent),
+								costfluent.SegmentSplitProportional, costfluent.SegmentSplitEven, costfluent.SegmentSplitPercent,
+								costfluent.SegmentSplitMetric),
+						},
+					},
+					"metric_id": schema.StringAttribute{
+						Optional:    true,
+						Description: "Token of the business metric of the workspace a metric split weighs by. Unset for any other method.",
+						Validators: []validator.String{
+							validators.TokenPrefix("bmt_"),
+						},
+					},
+					"label_column": schema.StringAttribute{
+						Optional: true,
+						Description: "The metric's label column whose values name a metric split's targets. Unset for " +
+							"any other method.",
+						Validators: []validator.String{
+							stringvalidator.LengthAtLeast(1),
+							validators.UTF16LengthAtMost(segmentSplitMaxLabelColumnLength),
 						},
 					},
 					"targets": schema.ListNestedAttribute{
 						Optional: true,
-						Description: "The distinct direct segments of the workspace an even or percent split names, " +
+						Description: "The distinct direct segments of the workspace an even, percent or metric split names, " +
 							"at most 100, in order. Per currency each share but the last is rounded to eight " +
 							"decimal places and the last target takes the rest.",
 						Validators: []validator.List{
@@ -215,6 +252,24 @@ func (r *SegmentResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 									Optional: true,
 									Description: "A percent split's share for this target: above 0 and at most 100, " +
 										"with at most two decimals. Unset for an even split.",
+								},
+								"match_values": schema.ListAttribute{
+									Optional:    true,
+									ElementType: types.StringType,
+									Description: "The labels a metric split's target takes besides its own name, compared " +
+										"without case, at most 100. Unset for any other method.",
+									Validators: []validator.List{
+										listvalidator.SizeAtMost(segmentSplitMaxMatchValues),
+									},
+								},
+								"match_pattern": schema.StringAttribute{
+									Optional: true,
+									Description: "A .NET regular expression for the labels a metric split's target takes. " +
+										"Unset for none and for any other method.",
+									Validators: []validator.String{
+										stringvalidator.LengthAtLeast(1),
+										validators.UTF16LengthAtMost(segmentSplitMaxPatternLength),
+									},
 								},
 							},
 						},
@@ -274,8 +329,10 @@ func (r *SegmentResource) ValidateConfig(ctx context.Context, req resource.Valid
 }
 
 // validateSegmentSplit refuses at plan the splits the API refuses on apply: proportional names no
-// targets, even names at least two and no percents, and percent gives every target a percent above
-// 0 and at most 100 with at most two decimals, summing to exactly 100. Targets are distinct.
+// targets, even names at least two and no percents, percent gives every target a percent above 0
+// and at most 100 with at most two decimals, summing to exactly 100, and metric names its metric,
+// its label column and at least one target, with no percents. Only a metric split names a metric,
+// a label column, match values or a pattern. Targets are distinct.
 func validateSegmentSplit(ctx context.Context, value types.Object, diags *diag.Diagnostics) {
 	if value.IsNull() || value.IsUnknown() {
 		return
@@ -295,6 +352,22 @@ func validateSegmentSplit(ctx context.Context, value types.Object, diags *diag.D
 
 	at := path.Root("split").AtName("targets")
 	method := split.Method.ValueString()
+	isMetric := method == costfluent.SegmentSplitMetric
+	if !isMetric {
+		for name, value := range map[string]types.String{"metric_id": split.MetricID, "label_column": split.LabelColumn} {
+			if !value.IsNull() {
+				diags.AddAttributeError(path.Root("split").AtName(name), "Only a metric split names a metric",
+					"A metric and its label column belong to a metric split; remove "+name+" or use method = \"metric\".")
+			}
+		}
+		for i, target := range targets {
+			hasValues := !target.MatchValues.IsNull() && (target.MatchValues.IsUnknown() || len(target.MatchValues.Elements()) > 0)
+			if hasValues || !target.MatchPattern.IsNull() {
+				diags.AddAttributeError(at.AtListIndex(i), "Only a metric split matches labels",
+					"match_values and match_pattern name a metric split's labels; remove them or use method = \"metric\".")
+			}
+		}
+	}
 	switch method {
 	case costfluent.SegmentSplitProportional:
 		if len(targets) > 0 {
@@ -310,6 +383,19 @@ func validateSegmentSplit(ctx context.Context, value types.Object, diags *diag.D
 		if len(targets) == 0 {
 			diags.AddAttributeError(at, "Percent split needs targets",
 				"A percent split names its targets, each with a percent, summing to exactly 100.")
+		}
+	case costfluent.SegmentSplitMetric:
+		if split.MetricID.IsNull() {
+			diags.AddAttributeError(path.Root("split").AtName("metric_id"), "Metric split needs a metric",
+				"A metric split names the business metric whose usage weighs the shares.")
+		}
+		if split.LabelColumn.IsNull() {
+			diags.AddAttributeError(path.Root("split").AtName("label_column"), "Metric split needs a label column",
+				"A metric split names the metric's label column whose values go to the targets.")
+		}
+		if len(targets) == 0 {
+			diags.AddAttributeError(at, "Metric split needs targets",
+				"A metric split names at least one target to take the labels of its metric.")
 		}
 	default:
 		return
@@ -334,6 +420,13 @@ func validateSegmentSplit(ctx context.Context, value types.Object, diags *diag.D
 		if method == costfluent.SegmentSplitEven {
 			if !percent.IsNull() {
 				diags.AddAttributeError(where, "Even split takes no percent", "An even split gives every target the same share.")
+			}
+			continue
+		}
+		if isMetric {
+			if !percent.IsNull() {
+				diags.AddAttributeError(where, "Metric split takes no percent",
+					"A metric split gives each target the share its labels' usage weighs.")
 			}
 			continue
 		}
@@ -618,11 +711,21 @@ func segmentSplitInput(ctx context.Context, value types.Object, diags *diag.Diag
 	if !split.Targets.IsNull() && !split.Targets.IsUnknown() {
 		diags.Append(split.Targets.ElementsAs(ctx, &targets, false)...)
 	}
-	input := &costfluent.SegmentSplit{Method: split.Method.ValueString()}
+	input := &costfluent.SegmentSplit{
+		Method:      split.Method.ValueString(),
+		MetricID:    split.MetricID.ValueString(),
+		LabelColumn: split.LabelColumn.ValueString(),
+	}
 	for _, target := range targets {
+		var values []string
+		if !target.MatchValues.IsNull() && !target.MatchValues.IsUnknown() {
+			diags.Append(target.MatchValues.ElementsAs(ctx, &values, false)...)
+		}
 		input.Targets = append(input.Targets, costfluent.SegmentSplitTarget{
-			SegmentID: target.SegmentID.ValueString(),
-			Percent:   target.Percent.ValueFloat64Pointer(),
+			SegmentID:    target.SegmentID.ValueString(),
+			Percent:      target.Percent.ValueFloat64Pointer(),
+			MatchValues:  values,
+			MatchPattern: target.MatchPattern.ValueString(),
 		})
 	}
 	return input
@@ -630,7 +733,8 @@ func segmentSplitInput(ctx context.Context, value types.Object, diags *diag.Diag
 
 // segmentSplitObject is the API's split as the split attribute. An unset split is proportional, so a
 // proportional split without targets reads as null while the prior value is null, as after an
-// import, and an empty target list reads as the null or empty list the prior value holds.
+// import, and an empty target list or match value list reads as the null or empty list the prior
+// value holds. The API names no metric, label column or pattern as null, which reads as unset.
 func segmentSplitObject(split *costfluent.SegmentSplit, prior types.Object) types.Object {
 	if split == nil {
 		return types.ObjectNull(segmentSplitAttrTypes)
@@ -642,9 +746,13 @@ func segmentSplitObject(split *costfluent.SegmentSplit, prior types.Object) type
 
 	var priorTargets []attr.Value
 	priorHasTargets := false
+	priorLabelColumn := types.StringNull()
 	if !prior.IsNull() && !prior.IsUnknown() {
 		if list, ok := prior.Attributes()["targets"].(types.List); ok && !list.IsNull() && !list.IsUnknown() {
 			priorTargets, priorHasTargets = list.Elements(), true
+		}
+		if column, ok := prior.Attributes()["label_column"].(types.String); ok {
+			priorLabelColumn = column
 		}
 	}
 
@@ -657,17 +765,85 @@ func segmentSplitObject(split *costfluent.SegmentSplit, prior types.Object) type
 			if i < len(priorTargets) {
 				percent = samePercent(priorTargets[i], target, percent)
 			}
+			var priorTarget attr.Value
+			if i < len(priorTargets) {
+				priorTarget = priorTargets[i]
+			}
 			elements[i] = types.ObjectValueMust(segmentSplitTargetAttrTypes, map[string]attr.Value{
-				"segment_id": types.StringValue(target.SegmentID),
-				"percent":    percent,
+				"segment_id":    types.StringValue(target.SegmentID),
+				"percent":       percent,
+				"match_values":  matchValuesList(target.MatchValues, priorTarget),
+				"match_pattern": nullIfEmpty(target.MatchPattern),
 			})
 		}
 		targets = types.ListValueMust(elementType, elements)
 	}
 	return types.ObjectValueMust(segmentSplitAttrTypes, map[string]attr.Value{
-		"method":  types.StringValue(split.Method),
-		"targets": targets,
+		"method":       types.StringValue(split.Method),
+		"targets":      targets,
+		"metric_id":    nullIfEmpty(split.MetricID),
+		"label_column": labelColumnOf(split.LabelColumn, priorLabelColumn),
 	})
+}
+
+// labelColumnOf is the split's label column as the attribute holds it: the configured spelling
+// when the API stored it trimmed, null when the API names none.
+func labelColumnOf(returned string, prior types.String) types.String {
+	if returned == "" {
+		return types.StringNull()
+	}
+	return sameTrimmed(prior, returned)
+}
+
+// matchValuesList is a target's match values as the attribute holds them. The API answers none as
+// an empty list, which reads as the null or empty list the prior target holds, so a configuration
+// that leaves match_values unset plans nothing after a refresh. The API trims each value and keeps
+// one of two that match without case, so the prior list is kept when it stores as the answer;
+// otherwise an apply would fail as an inconsistent result.
+func matchValuesList(values []string, prior attr.Value) types.List {
+	var priorList types.List
+	if object, ok := prior.(types.Object); ok {
+		priorList, _ = object.Attributes()["match_values"].(types.List)
+	}
+	hasPrior := !priorList.IsNull() && !priorList.IsUnknown()
+	if stored, known := storedMatchValues(priorList); hasPrior && known && slices.Equal(stored, values) {
+		return priorList
+	}
+	if len(values) == 0 {
+		return types.ListNull(types.StringType)
+	}
+	elements := make([]attr.Value, len(values))
+	for i, value := range values {
+		elements[i] = types.StringValue(value)
+	}
+	return types.ListValueMust(types.StringType, elements)
+}
+
+// storedMatchValues is a configured match values list as the API stores it: each value trimmed,
+// and of two that match without case the first kept; false when an element is not yet known.
+func storedMatchValues(list types.List) ([]string, bool) {
+	stored := []string{}
+	seen := map[string]bool{}
+	for _, element := range list.Elements() {
+		value, ok := element.(types.String)
+		if !ok || value.IsNull() || value.IsUnknown() {
+			return nil, false
+		}
+		trimmed := strings.TrimSpace(value.ValueString())
+		if key := strings.ToLower(trimmed); !seen[key] {
+			seen[key] = true
+			stored = append(stored, trimmed)
+		}
+	}
+	return stored, true
+}
+
+// nullIfEmpty is an API string the API leaves empty or null when unset, as the attribute holds it.
+func nullIfEmpty(value string) types.String {
+	if value == "" {
+		return types.StringNull()
+	}
+	return types.StringValue(value)
 }
 
 // samePercent keeps the prior value of a target's percent when the API answers the same number.

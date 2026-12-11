@@ -520,3 +520,39 @@ func TestAPIErrorRetryAfterIsTheWaitA429AskedFor(t *testing.T) {
 		})
 	}
 }
+
+func TestIsPlanUpgradeRequiredReadsTheStatusAndCode(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"the plan refusal", http.StatusUnprocessableEntity, `{"status":422,"title":"Plan upgrade required","code":"plan_upgrade_required"}`, true},
+		{"another 422", http.StatusUnprocessableEntity, `{"status":422,"title":"Validation Error","code":"validation_failed"}`, false},
+		{"the code on another status", http.StatusForbidden, `{"status":403,"title":"Forbidden","code":"plan_upgrade_required"}`, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/problem+json")
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			t.Cleanup(srv.Close)
+			c := NewClient(WithBaseURL(srv.URL), WithAPIKey("key"))
+			recordSleeps(c)
+
+			_, err := c.GetCostChange(context.Background(), "ws_1", "2026-11", nil)
+			if err == nil {
+				t.Fatal("the refusal answered no error")
+			}
+			if IsPlanUpgradeRequired(err) != tc.want {
+				t.Errorf("IsPlanUpgradeRequired = %v, want %v for %v", IsPlanUpgradeRequired(err), tc.want, err)
+			}
+		})
+	}
+	if IsPlanUpgradeRequired(errors.New("plan_upgrade_required")) {
+		t.Error("a plain error read as the plan refusal")
+	}
+}

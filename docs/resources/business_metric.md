@@ -18,12 +18,16 @@ resource "costfluent_workspace" "production" {
   currency = "USD"
 }
 
-# A business metric; its daily values are imported by CSV in the console or through the API
+# A business metric; its daily values are imported by CSV in the console or through the API.
+# A count of customers is averaged over a month rather than summed, and a weekly count is carried
+# forward onto the days between.
 resource "costfluent_business_metric" "customers" {
   workspace_id  = costfluent_workspace.production.id
   name          = "Active customers"
   unit          = "customer"
   label_columns = ["region"]
+  roll_up       = "average"
+  gap_fill      = "carryForward"
 }
 
 # A report charting cost per customer beside its cost
@@ -44,7 +48,9 @@ resource "costfluent_cost_report" "cost_per_customer" {
 
 ### Optional
 
+- `gap_fill` (String) What the metric reads on a day it has no value for: none, zero, or carryForward, the latest earlier value up to 92 days back, which needs a roll_up other than sum. Defaults to none.
 - `label_columns` (List of String) Up to 5 columns each value is labeled by, such as customer or region. Each is named, at most 100 characters, does not start like a spreadsheet formula (=, +, - or @, unless it is a number), is not date or amount in any case, and differs from the others ignoring case. Every stored value is keyed by them, so changing them replaces the metric and its values.
+- `roll_up` (String) How the metric's days add up to a report's week, month or quarter: sum for a volume such as transactions, average or last for a count such as active users, or maximum or minimum. Defaults to sum.
 - `workspace_id` (String) Workspace ID. When omitted, the provider's default workspace at creation is recorded and kept, so a later change to the provider's default does not move it.
 
 ### Read-Only

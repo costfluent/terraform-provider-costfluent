@@ -121,6 +121,66 @@ func TestAccSegment_sharedSplit(t *testing.T) {
 	})
 }
 
+// A shared segment splits its pool by a business metric's team labels, each direct segment taking
+// its listed labels or a pattern, changes to an even split in place, which drops the metric, and
+// imports with both, planning nothing. The label column and match values are sent padded and with a
+// repeated spelling, which the API trims and keeps once, so the apply holds the configured ones.
+func TestAccSegment_metricSplit(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	var sharedID string
+	metric := fmt.Sprintf(`
+resource "costfluent_business_metric" "requests" {
+  workspace_id  = costfluent_workspace.fixture.id
+  name          = %q
+  unit          = "request"
+  label_columns = ["team"]
+}
+`, rName+" requests")
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_segment", segmentExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccSharedSegmentConfig(rName, `
+  split = {
+    method       = "metric"
+    metric_id    = costfluent_business_metric.requests.id
+    label_column = " team"
+    targets = [
+      { segment_id = costfluent_segment.checkout.id, match_values = [" checkout", "Checkout", "web"] },
+      { segment_id = costfluent_segment.payments.id, match_pattern = "^pay" },
+    ]
+  }`) + metric,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.method", "metric"),
+					resource.TestCheckResourceAttrPair("costfluent_segment.shared", "split.metric_id", "costfluent_business_metric.requests", "id"),
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.label_column", " team"),
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.targets.0.match_values.#", "3"),
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.targets.0.match_values.2", "web"),
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.targets.1.match_pattern", "^pay"),
+					testAccKeepsID("costfluent_segment.shared", &sharedID),
+				),
+			},
+			{
+				Config: testAccSharedSegmentConfig(rName, `
+  split = {
+    method  = "even"
+    targets = [{ segment_id = costfluent_segment.checkout.id }, { segment_id = costfluent_segment.payments.id }]
+  }`) + metric,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.method", "even"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.shared", "split.metric_id"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.shared", "split.targets.0.match_values.#"),
+					testAccKeepsID("costfluent_segment.shared", &sharedID),
+				),
+			},
+			testAccImportPlansNothing("costfluent_segment.shared"),
+		},
+	})
+}
+
 // testAccSharedSegmentConfig is two direct segments and a shared segment labelled Cluster whose
 // split is split. The split names the direct segments, so Terraform destroys the shared segment
 // first, as the API requires.

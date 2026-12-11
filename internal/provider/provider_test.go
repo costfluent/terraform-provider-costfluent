@@ -391,7 +391,7 @@ func TestConfigureRefusesATimeoutBelowOneSecond(t *testing.T) {
 }
 
 var wantResources = []string{
-	"costfluent_allocation_rule", "costfluent_app", "costfluent_budget",
+	"costfluent_allocation_lookup", "costfluent_allocation_rule", "costfluent_app", "costfluent_budget",
 	"costfluent_business_metric", "costfluent_cost_alert",
 	"costfluent_cost_report", "costfluent_cost_report_subscription", "costfluent_dashboard",
 	"costfluent_dashboard_widget", "costfluent_folder", "costfluent_gcp_service_account", "costfluent_provider",
