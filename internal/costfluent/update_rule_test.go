@@ -145,3 +145,34 @@ func TestUpdateCostAlertSendsItsClearFlagsOnlyWhenSet(t *testing.T) {
 		}
 	}
 }
+
+func TestCostAlertWritesSendTheSavedFilter(t *testing.T) {
+	ctx := context.Background()
+
+	c, got := testClient(t, stub{201, `{"id":"cal_1"}`}, stub{200, `{"id":"cal_1","savedFilterId":"sft_1"}`})
+	alert, err := c.CreateCostAlert(ctx, &CreateCostAlertInput{
+		WorkspaceID: "ws_1", Name: "EC2", ThresholdType: "absolute", SavedFilterID: ptr("sft_1"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "savedFilterId", "sft_1")
+	if alert.SavedFilterID == nil || *alert.SavedFilterID != "sft_1" {
+		t.Fatalf("SavedFilterID = %v, want sft_1", alert.SavedFilterID)
+	}
+
+	c, got = testClient(t, stub{200, `{"id":"cal_1"}`})
+	if _, err := c.UpdateCostAlert(ctx, "ws_1", "cal_1", &UpdateCostAlertInput{SavedFilterID: ptr("sft_2")}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "savedFilterId", "sft_2")
+	if _, sent := (*got)[0].Body["clearSavedFilter"]; sent {
+		t.Fatal("clearSavedFilter sent, want it omitted")
+	}
+
+	c, got = testClient(t, stub{200, `{"id":"cal_1"}`})
+	if _, err := c.UpdateCostAlert(ctx, "ws_1", "cal_1", &UpdateCostAlertInput{ClearSavedFilter: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "clearSavedFilter", true)
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"sync/atomic"
 	"testing"
 )
@@ -165,6 +166,78 @@ func TestPreviewAllocationRuleLeavesAnUnsetPriorityToTheAPI(t *testing.T) {
 	}
 }
 
+func TestTraceCostLineSendsTheLineAndReadsEachBranch(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"virtualTags":[
+		{"virtualTagId":"vt_1","key":"environment","value":"production","source":"collapsedKey","tagKey":"env","valueMapped":true},
+		{"virtualTagId":"vt_2","key":"team","value":"data","source":"rule","ruleIndex":0,"valueMapped":false}],
+		"draft":{"virtualTagId":"vt_1","key":"environment","value":"drafted","source":"default","valueMapped":false},
+		"allocation":{"ruleId":"alr_1","ruleName":"All compute","segmentId":"seg_1","segmentName":"Compute","segmentShared":false},
+		"candidateClaims":true,
+		"lookups":[
+		{"lookupId":"alk_1","lookupName":"Owners","column":"team","value":"platform","source":"entry",
+			"entryKey":"Amazon EC2","validFrom":"2026-03-01","validUntil":null},
+		{"lookupId":"alk_1","lookupName":"Owners","column":"owner","value":"nobody","source":"default",
+			"entryKey":null,"validFrom":null,"validUntil":null}]}`})
+
+	trace, err := c.TraceCostLine(context.Background(), &TraceCostLineInput{
+		Row: TraceCostLineRow{Provider: ProviderKeyAws, ServiceName: "Amazon EC2", ChargeDate: "2026-03-01",
+			Tags: []TraceCostLineTag{{Key: "env", Value: "Prod"}}},
+		DraftVirtualTagID: "vt_1",
+		CandidateRule:     &TraceCandidateRule{Filter: "costs.service = 'Amazon EC2'", SegmentID: "seg_2", Priority: 10},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := (*got)[0]
+	wantRequest(t, g, "POST", "/v1/allocation/trace")
+	wantBody(t, g, "workspaceId", "ws_default")
+	wantBody(t, g, "draftVirtualTagId", "vt_1")
+	row, _ := g.Body["row"].(map[string]any)
+	if row["provider"] != "aws" || row["serviceName"] != "Amazon EC2" || row["chargeDate"] != "2026-03-01" {
+		t.Errorf("row = %v", row)
+	}
+	if _, sent := row["region"]; sent {
+		t.Errorf("sent an empty region: %v", row)
+	}
+	rule, _ := g.Body["candidateRule"].(map[string]any)
+	if rule["segmentId"] != "seg_2" || rule["priority"] != float64(10) {
+		t.Errorf("candidateRule = %v", rule)
+	}
+	if len(trace.VirtualTags) != 2 || trace.VirtualTags[0].TagKey != "env" || !trace.VirtualTags[0].ValueMapped ||
+		trace.VirtualTags[1].RuleIndex == nil || *trace.VirtualTags[1].RuleIndex != 0 {
+		t.Errorf("virtual tags = %+v", trace.VirtualTags)
+	}
+	if trace.Draft == nil || trace.Draft.Value != "drafted" || trace.Allocation.RuleID != "alr_1" ||
+		trace.CandidateClaims == nil || !*trace.CandidateClaims {
+		t.Errorf("trace = %+v", trace)
+	}
+	want := []TracedLookupColumn{
+		{LookupID: "alk_1", LookupName: "Owners", Column: "team", Value: "platform", Source: "entry",
+			EntryKey: "Amazon EC2", ValidFrom: "2026-03-01"},
+		{LookupID: "alk_1", LookupName: "Owners", Column: "owner", Value: "nobody", Source: "default"},
+	}
+	if !reflect.DeepEqual(trace.Lookups, want) {
+		t.Errorf("lookups = %+v, want %+v", trace.Lookups, want)
+	}
+}
+
+func TestTraceCostLineSendsNeitherDraftNorCandidateUnnamed(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"virtualTags":[],"allocation":{}}`})
+
+	trace, err := c.TraceCostLine(context.Background(), &TraceCostLineInput{WorkspaceID: "ws_1", Row: TraceCostLineRow{ServiceName: "Amazon S3"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"draftVirtualTagId", "candidateRule"} {
+		if v, sent := (*got)[0].Body[key]; sent {
+			t.Errorf("sent %s %v, want it left out", key, v)
+		}
+	}
+	if trace.Allocation.RuleID != "" || trace.Draft != nil || trace.CandidateClaims != nil {
+		t.Errorf("trace = %+v, want no claim, draft or candidate", trace)
+	}
+}
+
 // A preview stores nothing, but it is a POST without an Idempotency-Key: the transport resends it
 // after a rate limit, which refuses before any endpoint runs, and never after a server error, where
 // it cannot tell the preview did not run.
@@ -175,6 +248,10 @@ func TestAllocationAndVirtualTagPreviewsAreResentAfterARateLimitOnly(t *testing.
 	}{
 		"allocation rule": {`[]`, func(c *Client) error {
 			_, err := c.PreviewAllocationRule(context.Background(), &PreviewAllocationRuleInput{WorkspaceID: "ws_1"})
+			return err
+		}},
+		"cost line trace": {`{"virtualTags":[],"allocation":{}}`, func(c *Client) error {
+			_, err := c.TraceCostLine(context.Background(), &TraceCostLineInput{WorkspaceID: "ws_1"})
 			return err
 		}},
 		"virtual tag": {`{"startDate":"2026-03-01","endDate":"2026-03-31","values":[],"presentation":{}}`, func(c *Client) error {

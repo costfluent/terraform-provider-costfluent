@@ -53,6 +53,51 @@ func TestCreateSharedSegmentSendsItsLabelAndSplit(t *testing.T) {
 	}
 }
 
+// A metric split sends its metric, label column and each target's match values and pattern, and
+// reads them back; a target with no matches sends neither, so the API reads its own name.
+func TestCreateSharedSegmentSendsAMetricSplit(t *testing.T) {
+	c, got := testClient(t, stub{201, `{"id":"seg_3","isShared":true,"label":"Cluster","split":{"method":"metric",
+		"metricId":"bmt_1","labelColumn":"team","targets":[{"segmentId":"seg_1","percent":null,"matchValues":["web","api"],
+		"matchPattern":null},{"segmentId":"seg_2","percent":null,"matchValues":[],"matchPattern":"^data-"}]},
+		"createdAt":"2026-10-20T00:00:00Z"}`})
+
+	segment, err := c.CreateSegment(context.Background(), &CreateSegmentInput{
+		WorkspaceID: "ws_1", IsShared: true, Label: "Cluster",
+		Split: &SegmentSplit{Method: SegmentSplitMetric, MetricID: "bmt_1", LabelColumn: "team",
+			Targets: []SegmentSplitTarget{
+				{SegmentID: "seg_1", MatchValues: []string{"web", "api"}},
+				{SegmentID: "seg_2", MatchPattern: "^data-"},
+				{SegmentID: "seg_4"},
+			}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	split, _ := (*got)[0].Body["split"].(map[string]any)
+	targets, _ := split["targets"].([]any)
+	if split["method"] != "metric" || split["metricId"] != "bmt_1" || split["labelColumn"] != "team" || len(targets) != 3 {
+		t.Fatalf("sent split %v", (*got)[0].Body["split"])
+	}
+	first, _ := targets[0].(map[string]any)
+	values, _ := first["matchValues"].([]any)
+	if len(values) != 2 || values[0] != "web" || values[1] != "api" {
+		t.Fatalf("sent first target %v", first)
+	}
+	if second, _ := targets[1].(map[string]any); second["matchPattern"] != "^data-" {
+		t.Fatalf("sent second target %v", second)
+	}
+	third, _ := targets[2].(map[string]any)
+	for _, absent := range []string{"matchValues", "matchPattern", "percent"} {
+		if _, sent := third[absent]; sent {
+			t.Fatalf("a target with no matches sent %s: %v", absent, third)
+		}
+	}
+	if segment.Split == nil || segment.Split.MetricID != "bmt_1" || segment.Split.LabelColumn != "team" ||
+		len(segment.Split.Targets[0].MatchValues) != 2 || segment.Split.Targets[1].MatchPattern != "^data-" {
+		t.Fatalf("decoded %+v", segment.Split)
+	}
+}
+
 // A direct segment sends no label or split, and reads back with an empty label and no split.
 func TestDirectSegmentCarriesNoLabelOrSplit(t *testing.T) {
 	c, got := testClient(t, stub{201, `{"id":"seg_1","teamLabel":"Platform","product":"API","costCentre":"CC1",

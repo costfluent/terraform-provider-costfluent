@@ -46,3 +46,23 @@ resource "costfluent_segment" "cluster" {
     ]
   }
 }
+
+# A shared pool split day by day by a business metric's usage. Each value of the metric's
+# label_column is a label, and a label goes to the first target whose name or match_values take it,
+# compared without case, or whose match_pattern matches it, case as written unless it starts with
+# (?i). Usage whose label no target takes leaves its cost unallocated. A metric split names at least one target and no percents.
+resource "costfluent_segment" "api_gateway" {
+  workspace_id = costfluent_workspace.production.id
+  is_shared    = true
+  label        = "API gateway"
+
+  split = {
+    method       = "metric"
+    metric_id    = "bmt_4b1e9c0d7a2f6e3851c09d"
+    label_column = "team"
+    targets = [
+      { segment_id = costfluent_segment.checkout_platform.id, match_values = ["checkout", "payments"] },
+      { segment_id = costfluent_segment.data_platform.id, match_pattern = "^data-" },
+    ]
+  }
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -66,6 +67,46 @@ func TestAccVirtualTag_lifecycle(t *testing.T) {
     filter = jsonencode([{ field = "ServiceName", operator = "In", values = ["Amazon EKS", "Amazon EC2"] }])
   }
 `),
+		},
+	})
+}
+
+// A tag whose rule reads another virtual tag is created against the API, which checks the read
+// tag is in the workspace and reads none itself, and imports planning nothing.
+func TestAccVirtualTag_readsAnother(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_virtual_tag", virtualTagExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccWorkspaceFixture(rName) + `
+resource "costfluent_virtual_tag" "environment" {
+  workspace_id       = costfluent_workspace.fixture.id
+  key                = "environment"
+  collapsed_tag_keys = ["env"]
+}
+
+resource "costfluent_virtual_tag" "tier" {
+  workspace_id = costfluent_workspace.fixture.id
+  key          = "tier"
+
+  rule {
+    value = "critical"
+    filter = jsonencode([{
+      field = "VirtualTag", operator = "In", values = ["production"], tagKey = costfluent_virtual_tag.environment.id
+    }])
+  }
+}
+`,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.tier", "rule.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_virtual_tag.tier", "rule.0.value", "critical"),
+				),
+			},
+			testAccImportPlansNothing("costfluent_virtual_tag.tier"),
 		},
 	})
 }
@@ -201,6 +242,71 @@ func testAccCheckBlankVirtualTagDescriptionStoredAsNone(workspace string) resour
 		}
 		if tag.Description != nil {
 			return fmt.Errorf("virtual tag %s holds description %q, want none for a blank one", created.ID, *tag.Description)
+		}
+		return nil
+	}
+}
+
+// The API lowercases each value map spelling and keeps one of two that then match, so a case-only
+// pair the provider let through would save the tag and then fail the apply as an inconsistent result.
+// The direct create pins that de-duplication, which is the reason the provider refuses the pair at plan.
+func TestAccVirtualTag_spellingTwice(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_virtual_tag", virtualTagExists),
+		// The refused plan comes first: the post-test destroy runs the last step's configuration,
+		// which the refusal would fail.
+		Steps: []resource.TestStep{
+			{
+				Config: testAccWorkspaceFixture(rName) + `
+resource "costfluent_virtual_tag" "test" {
+  workspace_id       = costfluent_workspace.fixture.id
+  key                = "env"
+  collapsed_tag_keys = ["env"]
+
+  value_map {
+    spellings = ["Prod", "prod"]
+    value     = "production"
+  }
+}
+`,
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`Duplicate spelling`),
+			},
+			{
+				Config: testAccWorkspaceFixture(rName),
+				Check:  testAccCheckCaseOnlySpellingsStoredOnce("costfluent_workspace.fixture"),
+			},
+		},
+	})
+}
+
+func testAccCheckCaseOnlySpellingsStoredOnce(workspace string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		ctx := context.Background()
+		workspaceID := s.RootModule().Resources[workspace].Primary.ID
+		created, err := testAccClient().CreateVirtualTag(ctx, &costfluent.CreateVirtualTagInput{
+			WorkspaceID:      workspaceID,
+			Key:              "env",
+			CollapsedTagKeys: []string{"env"},
+			Rules:            []costfluent.VirtualTagRule{},
+			ValueMap:         []costfluent.VirtualTagValueMapping{{Spellings: []string{"Prod", "prod"}, Value: "production"}},
+		})
+		if err != nil {
+			return err
+		}
+		tag, getErr := testAccClient().GetVirtualTag(ctx, workspaceID, created.ID)
+		if err := testAccClient().DeleteVirtualTag(ctx, workspaceID, created.ID); err != nil {
+			return err
+		}
+		if getErr != nil {
+			return getErr
+		}
+		if len(tag.ValueMap) != 1 || !slices.Equal(tag.ValueMap[0].Spellings, []string{"prod"}) {
+			return fmt.Errorf("virtual tag %s holds value map %v, want the one spelling prod", created.ID, tag.ValueMap)
 		}
 		return nil
 	}

@@ -56,6 +56,9 @@ func fakeCostAlerts(api *fakeapi.Server) {
 			if m, ok := body["evaluationFrequencyMinutes"]; ok {
 				obj["evaluationFrequencyMinutes"] = m
 			}
+			if savedFilter, ok := body["savedFilterId"]; ok && savedFilter != nil {
+				obj["savedFilterId"] = savedFilter
+			}
 			if obj["appIds"] == nil {
 				obj["appIds"] = []any{}
 			}
@@ -68,7 +71,7 @@ func fakeCostAlerts(api *fakeapi.Server) {
 		Apply: func(obj, body map[string]any) {
 			clears := map[string]string{
 				"clearComparisonPeriod": "comparisonPeriod", "clearMinimumAmount": "minimumAmount", "clearFilter": "filter",
-				"clearGroupBy": "groupBy",
+				"clearGroupBy": "groupBy", "clearSavedFilter": "savedFilterId",
 			}
 			for k, v := range body {
 				if field, isClear := clears[k]; isClear {
@@ -501,7 +504,11 @@ func TestCostAlertRejectsInvalidConfigurationAtPlan(t *testing.T) {
 		"condition on a spend alert": {`threshold_type = "absolute"
   condition = { rolling_days = 7, compare = "none", direction = "rise", by = "amount", measure = "cost" }`, `Only a cost alert with threshold_type condition takes`},
 		"grouping on a spend alert": {`threshold_type = "absolute"
-  group_by = { dimension = "ServiceName" }`, `evaluated per group`},
+  group_by = { dimension = "ServiceName" }`, `evaluated per\s+group`},
+		"an anomaly alert without its grouping": {`threshold_type = "anomaly"`, `needs group_by`},
+		"a condition on an anomaly alert": {`threshold_type = "anomaly"
+  group_by = { dimension = "ServiceName" }
+  condition = { rolling_days = 7, compare = "none", direction = "rise", by = "amount", measure = "cost" }`, `Only a cost alert with threshold_type condition takes`},
 		"a unit cost measure before its metric attributes": {`threshold_type = "condition"
   condition = { rolling_days = 7, compare = "shiftDays", shift_days = 7, direction = "rise", by = "percent", measure = "unitCost" }`, `value must be one of`},
 		"an unknown weekday": {`threshold_type = "condition"
@@ -1007,6 +1014,66 @@ func TestCostAlertConditionGroupingAndSeverityAreSentAndChangedInPlace(t *testin
 	})
 }
 
+// An anomaly alert is sent with its grouping and a minimum increase of 0, which tells every value
+// that stands out, and its minimum increase and grouping change in place.
+func TestCostAlertAnomalyIsSentAtZeroAndChangedInPlace(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	config := func(threshold string, grouping string) string {
+		return api.ProviderBlock() + fmt.Sprintf(`
+resource "costfluent_cost_alert" "a" {
+  workspace_id    = %q
+  name            = "Teams standing out"
+  threshold_type  = "anomaly"
+  threshold_value = %s
+  group_by        = %s
+}
+`, testWorkspace, threshold, grouping)
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: config("0", `{ dimension = "Tag", key = "team" }`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "threshold_type", "anomaly"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "threshold_value", "0"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "group_by.key", "team"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/cost-alerts")
+						groupBy, _ := create.Body["groupBy"].(map[string]any)
+						if create.Body["thresholdType"] != "anomaly" || create.Body["thresholdValue"] != "0" ||
+							groupBy["dimension"] != "Tag" || groupBy["key"] != "team" {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						if _, sent := create.Body["condition"]; sent {
+							return fmt.Errorf("create sent a condition: %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: config("25", `{ dimension = "SubAccount" }`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "threshold_value", "25"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "group_by.dimension", "SubAccount"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+						groupBy, _ := update.Body["groupBy"].(map[string]any)
+						if update.Body["thresholdValue"] != "25" || groupBy["dimension"] != "SubAccount" {
+							return fmt.Errorf("update body = %s, want the new minimum increase and grouping", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
 // A second filter written as CQL, which the API stores as its JSON document, and weekdays in
 // another case than the API answers, plan no change once applied.
 func TestCostAlertSecondFilterAndWeekdaysAsConfiguredPlanNoChange(t *testing.T) {
@@ -1088,6 +1155,61 @@ func TestCostAlertArchivedOutsideTerraformAndStoredWithoutSeverityPlanNoChange(t
 					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "severity", "warning"),
 				),
 			},
+		},
+	})
+}
+
+// A saved filter is sent on create, left out of an edit that keeps it, and removed in place with
+// clearSavedFilter.
+func TestCostAlertSavedFilterIsSentKeptAndCleared(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	scoped := costAlertConfig(api, "Scoped", 20, "  saved_filter_id = \"flt_ec2\"\n")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: scoped,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "saved_filter_id", "flt_ec2"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/cost-alerts")
+						if create.Body["savedFilterId"] != "flt_ec2" {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: scoped, PlanOnly: true},
+			{
+				Config: costAlertConfig(api, "Scoped, renamed", 20, "  saved_filter_id = \"flt_ec2\"\n"),
+				Check: func(*terraform.State) error {
+					update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+					for _, key := range []string{"savedFilterId", "clearSavedFilter"} {
+						if _, sent := update.Body[key]; sent {
+							return fmt.Errorf("a rename sent %s: %s", key, update.Raw)
+						}
+					}
+					return nil
+				},
+			},
+			{
+				Config: costAlertConfig(api, "Scoped, renamed", 20, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "saved_filter_id"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+						if update.Body["clearSavedFilter"] != true {
+							return fmt.Errorf("removing saved_filter_id sent %s, want clearSavedFilter", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: costAlertConfig(api, "Scoped, renamed", 20, ""), PlanOnly: true},
 		},
 	})
 }

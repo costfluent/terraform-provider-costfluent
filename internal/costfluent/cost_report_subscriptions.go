@@ -50,7 +50,7 @@ const (
 
 // CostReportSubscriptionBlock is one section of a delivery; each Kind takes only its own options.
 // Limit is the rows of a topGroups or changes block, 5 to 50. A changes block groups by one to
-// three GroupBy slots and keeps movements past MinAmount (in the report's presented currency) and
+// four GroupBy slots and keeps movements past MinAmount (in the report's presented currency) and
 // MinPercent; Direction is both, increases or decreases and Layout tree or table. Text is a text
 // block's plain text with the placeholders {report}, {subscription}, {period}, {total}, {change}
 // and {dataThrough}.

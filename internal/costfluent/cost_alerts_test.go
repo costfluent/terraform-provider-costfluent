@@ -312,7 +312,7 @@ func TestPreviewCostAlertSendsTheDraftAndReadsTheReplay(t *testing.T) {
 	} {
 		wantBody(t, g, key, want)
 	}
-	for _, key := range []string{"minimumAmount", "filter", "name", "appIds"} {
+	for _, key := range []string{"minimumAmount", "filter", "name", "appIds", "savedFilterId"} {
 		if v, sent := g.Body[key]; sent {
 			t.Errorf("sent %s = %v, which was not set or a preview does not take", key, v)
 		}
@@ -329,6 +329,19 @@ func TestPreviewCostAlertSendsTheDraftAndReadsTheReplay(t *testing.T) {
 	if gap := preview.Days[2]; gap.Breached != nil || gap.Actual != nil {
 		t.Errorf("third day = %+v, want an unmeasured gap, not a zero", gap)
 	}
+}
+
+func TestPreviewCostAlertSendsTheSavedFilter(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-16","endDate":"2026-10-18",
+		"firingDays":0,"notifications":0,"days":[]}`})
+
+	savedFilter := "flt_ec2"
+	if _, err := c.PreviewCostAlert(context.Background(), &PreviewCostAlertInput{
+		ThresholdType: CostAlertThresholdAbsolute, ThresholdValue: "150", SavedFilterID: &savedFilter,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "savedFilterId", "flt_ec2")
 }
 
 func TestPreviewCostAlertReadsTheProvidersAnAmountLeavesUnstated(t *testing.T) {
@@ -541,6 +554,29 @@ func TestGetCostAlertWithoutAnAmountReadsNone(t *testing.T) {
 	}
 	if alert.Amount != nil {
 		t.Fatalf("decoded amount %q, want none, which reads effective", *alert.Amount)
+	}
+	if alert.Blocks != nil {
+		t.Fatalf("decoded blocks %+v, want none", alert.Blocks)
+	}
+}
+
+func TestGetCostAlertReadsItsBlocksInOrder(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"id":"cal_1","name":"Spend","thresholdType":"absolute","blocks":[` +
+		`{"kind":"topGroups","limit":10,"groupBy":[{"dimension":"serviceName"}]},` +
+		`{"kind":"changes","limit":5,"groupBy":[{"dimension":"region"}],"minAmount":"0","minPercent":"0","direction":"increases","layout":"tree"}]}`})
+
+	alert, err := c.GetCostAlert(context.Background(), "ws_1", "cal_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(alert.Blocks) != 2 || alert.Blocks[0].Kind != "topGroups" || alert.Blocks[1].Kind != "changes" {
+		t.Fatalf("decoded blocks %+v, want top groups then changes", alert.Blocks)
+	}
+	if len(alert.Blocks[0].GroupBy) != 1 || alert.Blocks[0].GroupBy[0].Dimension != "serviceName" {
+		t.Fatalf("decoded top groups grouping %+v", alert.Blocks[0].GroupBy)
+	}
+	if alert.Blocks[1].Direction != "increases" || alert.Blocks[1].Layout != "tree" {
+		t.Fatalf("decoded changes direction %q and layout %q", alert.Blocks[1].Direction, alert.Blocks[1].Layout)
 	}
 }
 

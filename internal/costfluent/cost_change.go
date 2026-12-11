@@ -205,7 +205,7 @@ func (c *Client) ListCostMovers(ctx context.Context, workspaceID string, opts *C
 // CostChangeTreeParams choose a change tree's report and options. Name a saved report with
 // CostReportID, which is read as saved, so none of the definition's fields (the dates, Compare,
 // the comparison dates, Filter and the money switches) is sent beside it; otherwise StartDate and
-// EndDate, YYYY-MM-DD, are required. GroupBy holds one to three slots as QueryCostData takes them
+// EndDate, YYYY-MM-DD, are required. GroupBy holds one to four slots as QueryCostData takes them
 // ("serviceName", "tag:team"). Compare is "previousPeriod", the API's default when empty, or
 // "samePeriodLastYear"; both comparison dates set a fixed window instead. Limit is 5 to 50, zero
 // keeping the API's ten; MinAmount and MinPercent are decimal strings, empty for none. Direction

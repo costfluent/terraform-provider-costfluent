@@ -60,6 +60,8 @@ type CostReportResourceModel struct {
 	Settings     types.Object `tfsdk:"settings"`
 	CreatedAt    types.String `tfsdk:"created_at"`
 	UpdatedAt    types.String `tfsdk:"updated_at"`
+
+	SavedFilterID types.String `tfsdk:"saved_filter_id"`
 }
 
 type CostReportGroupingModel struct {
@@ -143,10 +145,20 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					validators.TokenPrefix("fld_"),
 				},
 			},
+			"saved_filter_id": schema.StringAttribute{
+				Optional: true,
+				Description: "Saved filter token of the report's workspace, read on top of `filter` and any folder's saved filter. " +
+					"It stays a live reference: editing the saved filter changes what the report reads. Removing it reads the report through none.",
+				Validators: []validator.String{
+					validators.TokenPrefix("flt_"),
+				},
+			},
 			"chart_type": schema.StringAttribute{
-				Optional:    true,
-				Computed:    true,
-				Description: "How the report is drawn. Left out of a new report, it is `stackedBar`.",
+				Optional: true,
+				Computed: true,
+				Description: "How the report is drawn: `line`, `bar`, `stackedBar`, `area`, `pie`, `table`, or `waterfall`, " +
+					"each group's change from the comparison, which the API refuses on a report that compares with nothing. " +
+					"Left out of a new report, it is `stackedBar`.",
 			},
 			// Computed so a report whose axis the app set does not drift, and so an update that
 			// leaves it out lets the API keep the axis or draw by date where the new chart cannot.
@@ -631,6 +643,7 @@ func (r *CostReportResource) Create(ctx context.Context, req resource.CreateRequ
 		input.Filter = o.Filter
 		input.GroupBy = o.GroupBy
 		input.Settings = o.Settings
+		input.SavedFilterID = o.SavedFilterID
 	})
 
 	if resp.Diagnostics.HasError() {
@@ -697,11 +710,13 @@ func (r *CostReportResource) Update(ctx context.Context, req resource.UpdateRequ
 		input.Filter = o.Filter
 		input.GroupBy = o.GroupBy
 		input.Settings = o.Settings
+		input.SavedFilterID = o.SavedFilterID
 	})
 	// The API keeps a filter, folder or date the update omits, so taking one away has to be asked
 	// for. A date plans null only on a relative window (removedDateClearsOnARelativeWindow).
 	input.ClearFilter = plan.Filter.IsNull() && !state.Filter.IsNull()
 	input.ClearFolder = plan.FolderID.IsNull() && !state.FolderID.IsNull()
+	input.ClearSavedFilter = plan.SavedFilterID.IsNull() && !state.SavedFilterID.IsNull()
 	input.ClearStartDate = plan.StartDate.IsNull() && !state.StartDate.IsNull()
 	input.ClearEndDate = plan.EndDate.IsNull() && !state.EndDate.IsNull()
 
@@ -791,6 +806,7 @@ func resetByReplacingItsMetric(
 		{read.ChartType, expected.ChartType}, {read.ChartAxis, expected.ChartAxis}, {read.DateBin, expected.DateBin},
 		{read.DateInterval, expected.DateInterval}, {read.StartDate, expected.StartDate}, {read.EndDate, expected.EndDate},
 		{read.Filter, expected.Filter}, {read.GroupBy, expected.GroupBy}, {read.Settings, expected.Settings},
+		{read.SavedFilterID, expected.SavedFilterID},
 	} {
 		if !field[0].Equal(field[1]) {
 			return false, diags
@@ -955,6 +971,8 @@ func upgradeCostReportStateV0(ctx context.Context, req resource.UpgradeStateRequ
 		Settings:     settings,
 		CreatedAt:    prior.CreatedAt,
 		UpdatedAt:    prior.UpdatedAt,
+
+		SavedFilterID: types.StringNull(),
 	})...)
 }
 
@@ -981,6 +999,8 @@ type costReportOptionals struct {
 	Filter       *string
 	GroupBy      []costfluent.Grouping
 	Settings     *costfluent.CostReportSettingsInput
+
+	SavedFilterID *string
 }
 
 func applyCostReportOptionals(
@@ -998,6 +1018,8 @@ func applyCostReportOptionals(
 		StartDate:    stringPointer(plan.StartDate),
 		EndDate:      stringPointer(plan.EndDate),
 		Filter:       stringPointer(plan.Filter),
+
+		SavedFilterID: stringPointer(plan.SavedFilterID),
 	}
 
 	// A known list, empty included, is sent as it is: an empty one asks for a single total. An
@@ -1073,6 +1095,7 @@ func mapCostReportToModel(
 	model.StartDate = optionalString(report.StartDate)
 	model.EndDate = optionalString(report.EndDate)
 	model.Filter = filter
+	model.SavedFilterID = optionalString(report.SavedFilterID)
 
 	if report.CreatedAt != nil {
 		model.CreatedAt = types.StringValue(report.CreatedAt.Format(time.RFC3339))

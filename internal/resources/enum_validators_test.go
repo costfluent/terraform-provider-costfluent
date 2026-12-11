@@ -28,10 +28,7 @@ func TestEnumValidatorsMatchTheContract(t *testing.T) {
 		// omitted maps a declared value the provider refuses on purpose to why.
 		omitted map[string]string
 	}{
-		{resource: NewCostAlertResource(), path: []string{"threshold_type"}, schema: "AlertThresholdType",
-			omitted: map[string]string{
-				"anomaly": "the API refuses it until a release that reads it is on prod, and it needs group_by",
-			}},
+		{resource: NewCostAlertResource(), path: []string{"threshold_type"}, schema: "AlertThresholdType"},
 		{resource: NewCostAlertResource(), path: []string{"condition", "compare"}, schema: "CostAlertCompare"},
 		{resource: NewCostAlertResource(), path: []string{"condition", "direction"}, schema: "CostAlertDirection"},
 		{resource: NewCostAlertResource(), path: []string{"condition", "by"}, schema: "CostAlertChangeBy"},
@@ -46,8 +43,7 @@ func TestEnumValidatorsMatchTheContract(t *testing.T) {
 			omitted: map[string]string{"normalizedUsage": "the API refuses it until a release that reads it is on prod"}},
 		{resource: NewCostReportResource(), path: []string{"settings", "unit_cost_calculation"}, schema: "UnitCostCalculation"},
 		{resource: NewCostReportResource(), path: []string{"settings", "comparison_mode"}, schema: "ComparisonMode"},
-		{resource: NewSegmentResource(), path: []string{"split", "method"}, schema: "SegmentSplitMethod",
-			omitted: map[string]string{"metric": "the API refuses it until a release that reads it is on prod, and it needs the metric attributes"}},
+		{resource: NewSegmentResource(), path: []string{"split", "method"}, schema: "SegmentSplitMethod"},
 		{resource: NewDashboardWidgetResource(), path: []string{"type"}, schema: "WidgetType",
 			omitted: map[string]string{"budget": "the API refuses it until a release that reads it is on prod, and it needs the budget attributes"}},
 		{resource: NewDashboardWidgetResource(), path: []string{"display"}, schema: "WidgetDisplay"},

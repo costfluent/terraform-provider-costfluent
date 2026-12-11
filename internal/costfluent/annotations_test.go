@@ -290,12 +290,14 @@ func TestCreateAnnotationSendsAWholeWorkspaceNoteAndDecodesWhatItCarries(t *test
 		Context:        []AnnotationContextEntry{{Key: "commit", Value: "3f2a9c1"}},
 		OccurredAt:     &at,
 		AppliesTo:      `[{"field":"Provider","operator":"In","values":["aws"]}]`,
+		Category:       "technical",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	g := (*got)[0]
 	wantBody(t, g, "wholeWorkspace", true)
+	wantBody(t, g, "category", "technical")
 	wantBody(t, g, "url", "https://ci.example.com/runs/42")
 	wantBody(t, g, "occurredAt", "2026-10-20T23:30:00Z")
 	if _, sent := g.Body["date"]; sent {
@@ -322,7 +324,7 @@ func TestCreateAnnotationOnReportsSendsNoneOfTheOptionalFields(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"wholeWorkspace", "tags", "url", "context", "occurredAt", "appliesTo"} {
+	for _, field := range []string{"wholeWorkspace", "tags", "url", "context", "occurredAt", "appliesTo", "category"} {
 		if _, sent := (*got)[0].Body[field]; sent {
 			t.Errorf("sent %s on a note that sets none", field)
 		}
@@ -338,14 +340,15 @@ func TestUpdateAnnotationLeavesNilFieldsOutAndSendsEmptyOnesToClearThem(t *testi
 	}); err != nil {
 		t.Fatal(err)
 	}
-	empty, none, clear := "", []string{}, []AnnotationContextEntry{}
+	empty, none, clear, provider := "", []string{}, []AnnotationContextEntry{}, "provider"
 	if _, err := c.UpdateAnnotation(ctx, "ws_1", "ann_3", &UpdateAnnotationInput{
 		Text: "Deployed api 2.4.1", CostReportIDs: []string{}, URL: &empty, Tags: &none, Context: &clear,
+		Category: &provider,
 	}); err != nil {
 		t.Fatal(err)
 	}
 
-	for _, field := range []string{"wholeWorkspace", "tags", "url", "context", "occurredAt", "appliesTo"} {
+	for _, field := range []string{"wholeWorkspace", "tags", "url", "context", "occurredAt", "appliesTo", "category"} {
 		if _, sent := (*got)[0].Body[field]; sent {
 			t.Errorf("the first update sent %s; a field left nil keeps the note's", field)
 		}
@@ -362,6 +365,9 @@ func TestUpdateAnnotationLeavesNilFieldsOutAndSendsEmptyOnesToClearThem(t *testi
 	}
 	if _, sent := second["date"]; sent {
 		t.Error("sent an empty date")
+	}
+	if second["category"] != "provider" {
+		t.Errorf("sent category %v", second["category"])
 	}
 }
 

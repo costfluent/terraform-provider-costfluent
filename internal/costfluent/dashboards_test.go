@@ -461,3 +461,24 @@ func TestRestoreDashboardVersionPostsTheWorkspaceAndReadsWhatWasSkipped(t *testi
 		t.Fatalf("decoded %+v", restored)
 	}
 }
+
+func TestGetDashboardWidgetDataReadsTheWidgetsNumbers(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"summary":{"totalCost":"450.00000000","currency":"USD","measure":"cost"},"series":[],"breakdown":[],
+			"startDate":"2026-03-01","endDate":"2026-03-31"}`},
+		stub{400, `{"title":"Validation Failed","status":400,"code":"validation_failed","errors":[{"name":"widgetId","reason":"Only a report widget has cost data."}]}`})
+
+	data, err := c.GetDashboardWidgetData(context.Background(), "ws_1", "dsh_1", "wdg_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "GET", "/v1/dashboards/dsh_1/widgets/wdg_1/data")
+	wantQuery(t, (*got)[0], "workspaceId", "ws_1")
+	if data.Summary.TotalCost == nil || *data.Summary.TotalCost != "450.00000000" || data.StartDate != "2026-03-01" {
+		t.Fatalf("decoded %+v", data)
+	}
+
+	if _, err := c.GetDashboardWidgetData(context.Background(), "ws_1", "dsh_1", "wdg_note"); !IsBadRequest(err) {
+		t.Fatalf("a text widget's data: %v, want a bad request", err)
+	}
+}

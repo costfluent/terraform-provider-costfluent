@@ -94,6 +94,52 @@ func TestMapCostReportOnImportTakesTheStoredFilter(t *testing.T) {
 	}
 }
 
+// The API writes a clause's members as field, operator, values, tagKey and escapes every character
+// outside ASCII and some inside it, while jsonencode sorts members by name and escapes only <, >, &,
+// U+2028 and U+2029. An import takes the stored filter in jsonencode's spelling, so importing into a
+// configuration that builds the filter with jsonencode plans nothing.
+func TestKeepConfiguredFilterOnImportTakesTheStoredFilterAsJSONEncodeWritesIt(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		stored string
+		want   string
+	}{
+		{
+			"tag key after values",
+			`[{"field":"VirtualTag","operator":"In","values":["production"],"tagKey":"vtag_1"}]`,
+			`[{"field":"VirtualTag","operator":"In","tagKey":"vtag_1","values":["production"]}]`,
+		},
+		{
+			"tag key in two groups",
+			`{"anyOf":[[{"field":"Tag","operator":"In","values":["platform"],"tagKey":"team"}],[{"field":"Region","operator":"In","values":["eu-west-1"]}]]}`,
+			`{"anyOf":[[{"field":"Tag","operator":"In","tagKey":"team","values":["platform"]}],[{"field":"Region","operator":"In","values":["eu-west-1"]}]]}`,
+		},
+		{
+			"escapes as the API writes them",
+			`[{"field":"ServiceName","operator":"In","values":["Caf\u00E9 \u0027A\u0027 \u002B \u003CB\u003E \u0026 C"]}]`,
+			`[{"field":"ServiceName","operator":"In","values":["Café 'A' + \u003cB\u003e \u0026 C"]}]`,
+		},
+		{"already as jsonencode writes it", storedFilter, storedFilter},
+		{"not JSON", "costs.service = 'Amazon EC2'", "costs.service = 'Amazon EC2'"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			stored := tt.stored
+
+			got, err := keepConfiguredFilter(context.Background(), refusingClient(t), types.StringNull(), &stored)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got.ValueString() != tt.want {
+				t.Fatalf("filter %s, want %s", got.ValueString(), tt.want)
+			}
+		})
+	}
+}
+
 func TestMapVirtualTagKeepsACqlRuleFilterThatMeansTheStoredOne(t *testing.T) {
 	t.Parallel()
 	client, _ := translateStub(t)

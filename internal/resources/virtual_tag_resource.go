@@ -3,6 +3,7 @@ package resources
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -170,8 +171,9 @@ func (r *VirtualTagResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						"filter": schema.StringAttribute{
 							Required: true,
 							Description: "The cost filter as its JSON document (build it with jsonencode) or as CQL text, " +
-								"as costfluent_cost_report takes it. At least one clause, none on a virtual tag, and no OR: " +
-								"write each alternative as its own rule.",
+								"as costfluent_cost_report takes it. At least one clause and no OR: write each alternative as its own rule. " +
+								"A clause may read another virtual tag of the workspace (field VirtualTag, tagKey its id) when that tag " +
+								"reads none itself and no other tag reads this one, so nesting stays one level deep.",
 						},
 					},
 				},
@@ -182,6 +184,7 @@ func (r *VirtualTagResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"At most 100 entries.",
 				Validators: []validator.List{
 					listvalidator.SizeAtMost(100),
+					validators.UniqueSpellings("spellings"),
 				},
 				NestedObject: schema.NestedBlockObject{
 					Attributes: map[string]schema.Attribute{
@@ -423,7 +426,8 @@ func mapVirtualTagToModel(
 // this a filter written as CQL, or as JSON in any other spelling the API accepts, would plan a change
 // on every refresh and fail apply as an inconsistent result. JSON is compared as the filter the API
 // reads it as, without a request; CQL is translated by the API, which owns the grammar, and its JSON
-// compared. With nothing configured, as after an import, the stored value is taken.
+// compared. With nothing configured, as after an import, the stored value is taken as jsonencode
+// writes it.
 func keepConfiguredFilter(
 	ctx context.Context, client *costfluent.Client, configured types.String, stored *string,
 ) (types.String, error) {
@@ -431,7 +435,7 @@ func keepConfiguredFilter(
 		return types.StringNull(), nil
 	}
 	if configured.IsNull() || configured.IsUnknown() {
-		return types.StringValue(*stored), nil
+		return types.StringValue(asJSONEncodeWrites(*stored)), nil
 	}
 
 	text := configured.ValueString()
@@ -450,6 +454,25 @@ func keepConfiguredFilter(
 		return configured, nil
 	}
 	return types.StringValue(*stored), nil
+}
+
+// asJSONEncodeWrites spells a stored JSON filter as Terraform's jsonencode spells the same value:
+// members sorted by name, no whitespace, and only <, >, &, U+2028 and U+2029 escaped, which is how
+// encoding/json writes it too. The API writes a clause's tagKey after its values and escapes every
+// character outside ASCII, and an import has no configuration to keep, so without this an import into
+// a configuration that builds the filter with jsonencode plans an update of a filter that did not
+// change. Text that is not JSON is returned as it is.
+func asJSONEncodeWrites(stored string) string {
+	decoder := json.NewDecoder(strings.NewReader(stored))
+	// Numbers keep their exact text rather than passing through a float64.
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) == nil && decoder.Decode(new(any)) == io.EOF {
+		if spelled, err := json.Marshal(value); err == nil {
+			return string(spelled)
+		}
+	}
+	return stored
 }
 
 // isCQL reports whether a filter is written as CQL, which the API translates, rather than as its

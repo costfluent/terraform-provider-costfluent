@@ -119,6 +119,9 @@ type CostAlert struct {
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
 	// Amount is the cost the alert measures, one of the Amount constants; nil reads AmountEffective.
 	Amount *string `json:"amount,omitempty"`
+	// Blocks are the breakdowns the alert's message adds after its figures, in order: top groups
+	// and changes, each over the cost the alert measures. Nil for none.
+	Blocks []CostReportSubscriptionBlock `json:"blocks,omitempty"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
@@ -230,6 +233,9 @@ type CreateCostAlertInput struct {
 	UnitCostMetricID    *string                  `json:"unitCostMetricId,omitempty"`
 	UnitCostLabelFilter []UnitCostLabelCondition `json:"unitCostLabelFilter,omitempty"`
 	UnitCostScale       *int                     `json:"unitCostScale,omitempty"`
+	// SavedFilterID measures the alert through one of its workspace's saved filters on top of
+	// Filter; the API answers 404 for another workspace's.
+	SavedFilterID *string `json:"savedFilterId,omitempty"`
 }
 
 // CreateCostAlert creates a new cost alert and returns it as stored
@@ -261,6 +267,7 @@ func (c *Client) CreateCostAlert(ctx context.Context, input *CreateCostAlertInpu
 // UnitCostMetricID, and UnitCostLabelFilter and UnitCostScale as CreateCostAlertInput takes them.
 // Name and Severity are stated in the message; MessageDay picks the notifying day whose message the
 // preview carries (the latest when nil) and AppKey the channel kind it is written for (email when nil).
+// SavedFilterID reads the replay through a saved filter of the workspace, as a saved alert is read.
 type PreviewCostAlertInput struct {
 	WorkspaceID         string                   `json:"workspaceId"`
 	ThresholdType       string                   `json:"thresholdType"`
@@ -279,6 +286,7 @@ type PreviewCostAlertInput struct {
 	Severity            *string                  `json:"severity,omitempty"`
 	MessageDay          *string                  `json:"messageDay,omitempty"`
 	AppKey              *string                  `json:"appKey,omitempty"`
+	SavedFilterID       *string                  `json:"savedFilterId,omitempty"`
 }
 
 // CostAlertPreview is the days an unsaved alert would have fired, replayed from today's cost, in
@@ -395,6 +403,10 @@ type UpdateCostAlertInput struct {
 	UnitCostMetricID    *string                  `json:"unitCostMetricId,omitempty"`
 	UnitCostLabelFilter []UnitCostLabelCondition `json:"unitCostLabelFilter,omitempty"`
 	UnitCostScale       *int                     `json:"unitCostScale,omitempty"`
+	// SavedFilterID sets the saved filter the alert measures through on top of Filter;
+	// ClearSavedFilter removes it, and the API refuses both together.
+	SavedFilterID    *string `json:"savedFilterId,omitempty"`
+	ClearSavedFilter bool    `json:"clearSavedFilter,omitempty"`
 }
 
 // UpdateCostAlert updates an existing cost alert and returns it as stored

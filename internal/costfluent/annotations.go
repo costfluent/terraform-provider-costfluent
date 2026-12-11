@@ -111,6 +111,8 @@ type CreateAnnotationInput struct {
 	// AppliesTo is what a whole-workspace note concerns, a filter's JSON document or CQL text of
 	// one AND group of up to five in clauses on provider, service, account, tag or virtual tag
 	AppliesTo string `json:"appliesTo,omitempty"`
+	// Category is business, technical or provider: what the note is about; empty for none
+	Category string `json:"category,omitempty"`
 }
 
 // UpdateAnnotationInput replaces a note's date, text and cost reports; a cost report it leaves out
@@ -126,6 +128,8 @@ type UpdateAnnotationInput struct {
 	Context        *[]AnnotationContextEntry `json:"context,omitempty"`
 	OccurredAt     *time.Time                `json:"occurredAt,omitempty"`
 	AppliesTo      *string                   `json:"appliesTo,omitempty"`
+	// Category is business, technical or provider; nil keeps the note's
+	Category *string `json:"category,omitempty"`
 }
 
 // ListAnnotations returns one page of the workspace's annotations by date, open ones unless

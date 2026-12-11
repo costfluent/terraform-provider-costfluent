@@ -76,7 +76,7 @@ resource "costfluent_virtual_tag" "team" {
 
 Required:
 
-- `filter` (String) The cost filter as its JSON document (build it with jsonencode) or as CQL text, as costfluent_cost_report takes it. At least one clause, none on a virtual tag, and no OR: write each alternative as its own rule.
+- `filter` (String) The cost filter as its JSON document (build it with jsonencode) or as CQL text, as costfluent_cost_report takes it. At least one clause and no OR: write each alternative as its own rule. A clause may read another virtual tag of the workspace (field VirtualTag, tagKey its id) when that tag reads none itself and no other tag reads this one, so nesting stays one level deep.
 - `value` (String) The value a matching row gets.
 
 

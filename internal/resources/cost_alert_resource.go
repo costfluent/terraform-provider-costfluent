@@ -61,6 +61,7 @@ type CostAlertResourceModel struct {
 	UnitCostMetricID           types.String `tfsdk:"unit_cost_metric_id"`
 	UnitCostLabelFilter        types.List   `tfsdk:"unit_cost_label_filter"`
 	UnitCostScale              types.Int64  `tfsdk:"unit_cost_scale"`
+	SavedFilterID              types.String `tfsdk:"saved_filter_id"`
 }
 
 func NewCostAlertResource() resource.Resource {
@@ -111,8 +112,10 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"threshold_value in the alert's currency; it references no budget), tagCoverageBelow (the " +
 					"workspace's tag coverage falling below threshold_value percent), unitCostAbove (the cost per unit " +
 					"of unit_cost_metric_id over the trailing seven settled days, as a report's unit cost line states it, " +
-					"rising above threshold_value in the alert's currency) or condition (the condition " +
-					"attribute's window, comparison, direction and measure, optionally per group of group_by).",
+					"rising above threshold_value in the alert's currency), condition (the condition " +
+					"attribute's window, comparison, direction and measure, optionally per group of group_by) or anomaly " +
+					"(each value of group_by, which it needs, held against its own usual daily cost as anomaly detection " +
+					"scores spend, firing for a value that stands out by at least threshold_value in the alert's currency).",
 				Validators: []validator.String{
 					stringvalidator.OneOf(
 						costfluent.CostAlertThresholdAbsolute,
@@ -121,13 +124,15 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 						costfluent.CostAlertThresholdTagCoverageBelow,
 						costfluent.CostAlertThresholdUnitCostAbove,
 						costfluent.CostAlertThresholdCondition,
+						costfluent.CostAlertThresholdAnomaly,
 					),
 				},
 			},
 			"threshold_value": schema.StringAttribute{
 				Required: true,
 				Description: "Threshold, in the unit threshold_type names, as a decimal string (\"250\", \"12.5\"). " +
-					"Must be greater than zero. The same number at another scale is not a change.",
+					"Must be greater than zero, or 0 or more for anomaly, where 0 tells every value that stands out. " +
+					"The same number at another scale is not a change.",
 				Validators: []validator.String{
 					validators.Decimal(),
 				},
@@ -167,6 +172,14 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"the API stores. Removing it clears it in place.",
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
+				},
+			},
+			"saved_filter_id": schema.StringAttribute{
+				Optional: true,
+				Description: "Saved filter token of the alert's workspace, measured on top of `filter`. It stays a live " +
+					"reference: editing the saved filter changes what the alert measures. Removing it measures through none.",
+				Validators: []validator.String{
+					validators.TokenPrefix("flt_"),
 				},
 			},
 			"app_ids": schema.ListAttribute{
@@ -253,8 +266,9 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 }
 
 // ValidateConfig refuses at plan what the API would refuse at apply: a condition alert without its
-// condition, a condition on another type, a grouping on anything but a condition alert, a unit cost
-// alert without its metric, and the unit cost attributes on another type.
+// condition, a condition on another type, an anomaly alert without its grouping, a grouping on
+// anything but a condition or anomaly alert, a unit cost alert without its metric, and the unit cost
+// attributes on another type.
 func (r *CostAlertResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var config CostAlertResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
@@ -270,9 +284,14 @@ func (r *CostAlertResource) ValidateConfig(ctx context.Context, req resource.Val
 		resp.Diagnostics.AddAttributeError(path.Root("condition"), "Condition on another threshold type",
 			"Only a cost alert with threshold_type condition takes a condition.")
 	}
-	if !isCondition && !config.GroupBy.IsNull() && !config.GroupBy.IsUnknown() {
+	isAnomaly := config.ThresholdType.ValueString() == costfluent.CostAlertThresholdAnomaly
+	switch {
+	case isAnomaly && config.GroupBy.IsNull():
+		resp.Diagnostics.AddAttributeError(path.Root("group_by"), "Missing grouping",
+			"A cost alert with threshold_type anomaly needs group_by, the grouping whose values it scores.")
+	case !isCondition && !isAnomaly && !config.GroupBy.IsNull() && !config.GroupBy.IsUnknown():
 		resp.Diagnostics.AddAttributeError(path.Root("group_by"), "Grouping on another threshold type",
-			"Only a cost alert with threshold_type condition is evaluated per group.")
+			"Only a cost alert with threshold_type condition or anomaly is evaluated per group.")
 	}
 
 	isUnitCost := config.ThresholdType.ValueString() == costfluent.CostAlertThresholdUnitCostAbove
@@ -329,6 +348,7 @@ func (r *CostAlertResource) Create(ctx context.Context, req resource.CreateReque
 		UnitCostMetricID:    knownString(plan.UnitCostMetricID),
 		UnitCostLabelFilter: unitCostLabelFilter(ctx, plan.UnitCostLabelFilter, &resp.Diagnostics),
 		UnitCostScale:       knownInt(plan.UnitCostScale),
+		SavedFilterID:       knownString(plan.SavedFilterID),
 	}
 	if !plan.MinimumAmount.IsNull() && !plan.MinimumAmount.IsUnknown() {
 		floor := costfluent.Decimal(plan.MinimumAmount.ValueString())
@@ -433,6 +453,10 @@ func (r *CostAlertResource) Update(ctx context.Context, req resource.UpdateReque
 	if !plan.Filter.Equal(state.Filter) {
 		input.Filter = knownString(plan.Filter)
 		input.ClearFilter = plan.Filter.IsNull()
+	}
+	if !plan.SavedFilterID.Equal(state.SavedFilterID) {
+		input.SavedFilterID = knownString(plan.SavedFilterID)
+		input.ClearSavedFilter = plan.SavedFilterID.IsNull()
 	}
 	if !plan.MinimumAmount.IsUnknown() && !sameDecimal(plan.MinimumAmount, state.MinimumAmount) {
 		if plan.MinimumAmount.IsNull() {
@@ -600,6 +624,7 @@ func mapCostAlertToModel(
 	}
 	model.MinimumAmount = keepFloor(model.MinimumAmount, a.MinimumAmount)
 	model.Filter = filter
+	model.SavedFilterID = types.StringPointerValue(a.SavedFilterID)
 	model.EvaluationFrequencyMinutes = types.Int64Value(int64(a.EvaluationFrequencyMinutes))
 	model.Status = types.StringValue(a.Status)
 	model.IsPaused = types.BoolValue(strings.EqualFold(a.Status, "paused"))

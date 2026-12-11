@@ -116,6 +116,22 @@ func TestReadsOfVersionedResourcesKeepTheirETag(t *testing.T) {
 			r, err := c.UpdateAllocationRule(ctx, "", "r", &UpdateAllocationRuleInput{})
 			return etagOf(r, err)
 		},
+		"allocation lookup": func(c *Client) (string, error) {
+			r, err := c.GetAllocationLookup(ctx, "", "l")
+			return etagOf(r, err)
+		},
+		"created allocation lookup": func(c *Client) (string, error) {
+			r, err := c.CreateAllocationLookup(ctx, &CreateAllocationLookupInput{})
+			return etagOf(r, err)
+		},
+		"updated allocation lookup": func(c *Client) (string, error) {
+			r, err := c.UpdateAllocationLookup(ctx, "", "l", &UpdateAllocationLookupInput{})
+			return etagOf(r, err)
+		},
+		"replaced allocation lookup entries": func(c *Client) (string, error) {
+			r, err := c.ReplaceAllocationLookupEntries(ctx, "", "l", &ReplaceAllocationLookupEntriesInput{})
+			return etagOf(r, err)
+		},
 		"cost report subscription": func(c *Client) (string, error) {
 			r, err := c.GetCostReportSubscription(ctx, "", "s")
 			return etagOf(r, err)
@@ -238,6 +254,17 @@ func TestWritesOfVersionedResourcesSendIfMatch(t *testing.T) {
 		},
 		"delete allocation rule": func(c *Client, o ...RequestOption) error {
 			return c.DeleteAllocationRule(ctx, "", "r", o...)
+		},
+		"update allocation lookup": func(c *Client, o ...RequestOption) error {
+			_, err := c.UpdateAllocationLookup(ctx, "", "l", &UpdateAllocationLookupInput{}, o...)
+			return err
+		},
+		"replace allocation lookup entries": func(c *Client, o ...RequestOption) error {
+			_, err := c.ReplaceAllocationLookupEntries(ctx, "", "l", &ReplaceAllocationLookupEntriesInput{}, o...)
+			return err
+		},
+		"delete allocation lookup": func(c *Client, o ...RequestOption) error {
+			return c.DeleteAllocationLookup(ctx, "", "l", o...)
 		},
 		"update cost report subscription": func(c *Client, o ...RequestOption) error {
 			_, err := c.UpdateCostReportSubscription(ctx, "s", &UpdateCostReportSubscriptionInput{}, o...)

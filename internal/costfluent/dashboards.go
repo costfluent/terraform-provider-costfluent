@@ -44,7 +44,7 @@ func (d *Dashboard) setETag(etag string) { d.ETag = etag }
 type DashboardContext struct {
 	// ComparisonMode is "previousPeriod" or "samePeriodLastYear"; nil compares nothing.
 	ComparisonMode *string `json:"comparisonMode,omitempty"`
-	// GroupBy is up to three slots as a cost report's GroupBy takes them; empty for none.
+	// GroupBy is up to four slots as a cost report's GroupBy takes them; empty for none.
 	GroupBy []Grouping `json:"groupBy,omitempty"`
 }
 
@@ -373,6 +373,23 @@ func (c *Client) GetDashboardWidget(ctx context.Context, workspaceID, dashboardI
 		return nil, err
 	}
 	return &widget, nil
+}
+
+// GetDashboardWidgetData reads a report widget's numbers as its dashboard shows them: the widget's
+// report through the dashboard's saved filter and over the dashboard's range, unless the widget sets
+// its own. A text widget is refused with a validation error. It needs viewDashboards and viewCosts,
+// and viewCostReports too for a widget whose report charts a business metric.
+func (c *Client) GetDashboardWidgetData(ctx context.Context, workspaceID, dashboardID, widgetID string) (*CostReportData, error) {
+	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, widgetPath(dashboardID, widgetID)+"/data", workspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var data CostReportData
+	if err := c.do(req, &data); err != nil {
+		return nil, err
+	}
+	return &data, nil
 }
 
 // CreateDashboardWidgetInput adds a widget to a dashboard. A report widget (Type empty or

@@ -75,6 +75,11 @@ type CreateBusinessMetricInput struct {
 	Name         string   `json:"name"`
 	Unit         string   `json:"unit"`
 	LabelColumns []string `json:"labelColumns,omitempty"`
+	// RollUp is how the metric's days add up to a longer period; empty sums them.
+	RollUp string `json:"rollUp,omitempty"`
+	// GapFill is what the metric reads on a day without a value; empty fills none. "carryForward"
+	// needs a RollUp other than "sum".
+	GapFill string `json:"gapFill,omitempty"`
 }
 
 // CreateBusinessMetric creates a business metric and returns it as stored.
@@ -103,9 +108,12 @@ func (c *Client) CreateBusinessMetric(ctx context.Context, input *CreateBusiness
 type UpdateBusinessMetricInput struct {
 	Name *string `json:"name,omitempty"`
 	Unit *string `json:"unit,omitempty"`
+	// RollUp and GapFill, when set, change how the metric's days roll up and fill; nil keeps them.
+	RollUp  *string `json:"rollUp,omitempty"`
+	GapFill *string `json:"gapFill,omitempty"`
 }
 
-// UpdateBusinessMetric renames an existing business metric.
+// UpdateBusinessMetric renames an existing business metric or changes how its days roll up and fill.
 func (c *Client) UpdateBusinessMetric(ctx context.Context, workspaceID, id string, input *UpdateBusinessMetricInput, opts ...RequestOption) (*BusinessMetric, error) {
 	req, err := c.newWorkspaceRequest(ctx, http.MethodPut, "/v1/business-metrics/"+url.PathEscape(id), workspaceID, input)
 	if err != nil {

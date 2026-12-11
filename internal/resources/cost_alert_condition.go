@@ -131,7 +131,8 @@ func costAlertGroupBySchema() schema.SingleNestedAttribute {
 	return schema.SingleNestedAttribute{
 		Optional: true,
 		Description: "The grouping a condition on cost, without weekdays or compare filter, is evaluated per group of: " +
-			"each group is held against threshold_value alone and fires once per crossing. Removing it clears it in place.",
+			"each group is held against threshold_value alone and fires once per crossing. An anomaly alert needs one, " +
+			"and scores each of its values against its own usual daily cost. Removing it clears it in place.",
 		Attributes: map[string]schema.Attribute{
 			"dimension": schema.StringAttribute{
 				Required:    true,
