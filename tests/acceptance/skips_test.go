@@ -21,6 +21,7 @@ const needsARealCloud = "needs a real GCP project and billing export, which CI n
 // skippingAcceptanceTests names every function that may call t.Skip outside testAccRequireEnv and
 // an unset-TF_ACC branch, with the reason its skip is not a lost runner input.
 var skippingAcceptanceTests = map[string]string{
+	"TestAccAzureFederation_basic":   needsARealCloud,
 	"TestAccGcpServiceAccount_basic": needsARealCloud,
 	"TestAccProvider_gcp":            needsARealCloud,
 }

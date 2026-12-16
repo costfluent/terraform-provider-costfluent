@@ -46,6 +46,7 @@ const (
 	SubscriptionBlockAlerts    = "alerts"
 	SubscriptionBlockText      = "text"
 	SubscriptionBlockDivider   = "divider"
+	SubscriptionBlockSavings   = "savings"
 )
 
 // CostReportSubscriptionBlock is one section of a delivery; each Kind takes only its own options.
@@ -53,7 +54,8 @@ const (
 // four GroupBy slots and keeps movements past MinAmount (in the report's presented currency) and
 // MinPercent; Direction is both, increases or decreases and Layout tree or table. Text is a text
 // block's plain text with the placeholders {report}, {subscription}, {period}, {total}, {change}
-// and {dataThrough}.
+// and {dataThrough}. SavingsViewID is a savings block's saved savings view, in the subscription's
+// workspace; storing one needs a token that may view savings findings.
 type CostReportSubscriptionBlock struct {
 	Kind       string     `json:"kind"`
 	Limit      *int       `json:"limit,omitempty"`
@@ -63,6 +65,8 @@ type CostReportSubscriptionBlock struct {
 	Direction  string     `json:"direction,omitempty"`
 	Layout     string     `json:"layout,omitempty"`
 	Text       string     `json:"text,omitempty"`
+	// SavingsViewID stays named after the view is deleted; a delivery then states the deletion.
+	SavingsViewID string `json:"savingsViewId,omitempty"`
 }
 
 // ListCostReportSubscriptions returns a page of a workspace's report notifications, of one report

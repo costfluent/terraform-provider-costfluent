@@ -103,7 +103,8 @@ func (d *CostDataDataSource) Schema(_ context.Context, _ datasource.SchemaReques
 				ElementType: types.StringType,
 				Description: "Up to three slots to group by, outermost first, each a dimension or " +
 					"`Dimension:key`: " + strings.Join(costfluent.CostGroupDimensions(), ", ") + ". Tag needs the tag key (`Tag:team`), " +
-					"VirtualTag the virtual tag token; Segment and VirtualTag need a workspace. " +
+					"VirtualTag the virtual tag token, LookupColumn the lookup table's id and a column joined by a dot " +
+					"(`LookupColumn:alk_....team`); Segment, VirtualTag and LookupColumn need a workspace. " +
 					"Each row's `dimensions` is keyed by the slot as written here.",
 				Validators: []validator.List{
 					listvalidator.SizeAtMost(3),

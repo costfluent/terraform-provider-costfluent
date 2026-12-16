@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -37,6 +38,9 @@ type TeamMemberResourceModel struct {
 	TeamID types.String `tfsdk:"team_id"`
 	UserID types.String `tfsdk:"user_id"`
 	Role   types.String `tfsdk:"role"`
+	// IsTeamManager is sent on every write, so the plan's value, false by default, is what the
+	// member holds after an apply.
+	IsTeamManager types.Bool `tfsdk:"is_team_manager"`
 }
 
 func NewTeamMemberResource() resource.Resource {
@@ -89,6 +93,14 @@ func (r *TeamMemberResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					stringvalidator.OneOf(teamRoles...),
 				},
 			},
+			"is_team_manager": schema.BoolAttribute{
+				Optional: true,
+				Computed: true,
+				Default:  booldefault.StaticBool(false),
+				Description: "Whether the member manages the team: adds, removes and changes its members and edits its " +
+					"name, description, visibility and defaults in the console without being an Owner, but never gives " +
+					"anyone workspace access they do not already have. False by default. Not allowed on the Everyone team.",
+			},
 		},
 	}
 }
@@ -101,8 +113,9 @@ func (r *TeamMemberResource) Create(ctx context.Context, req resource.CreateRequ
 	}
 
 	err := r.client.AddTeamMember(ctx, plan.TeamID.ValueString(), &costfluent.AddTeamMemberInput{
-		UserID: plan.UserID.ValueString(),
-		Role:   plan.Role.ValueString(),
+		UserID:        plan.UserID.ValueString(),
+		Role:          plan.Role.ValueString(),
+		IsTeamManager: plan.IsTeamManager.ValueBool(),
 	})
 	if err != nil {
 		apidiag.AddError(&resp.Diagnostics, "Failed to add team member", err)
@@ -133,6 +146,7 @@ func (r *TeamMemberResource) Read(ctx context.Context, req resource.ReadRequest,
 	for _, member := range team.Members {
 		if member.UserID == state.UserID.ValueString() {
 			state.Role = types.StringValue(member.Role)
+			state.IsTeamManager = types.BoolValue(member.IsTeamManager)
 			state.ID = types.StringValue(state.TeamID.ValueString() + ":" + member.UserID)
 			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 			return
@@ -149,7 +163,7 @@ func (r *TeamMemberResource) Update(ctx context.Context, req resource.UpdateRequ
 	}
 
 	err := r.client.UpdateTeamMember(ctx, plan.TeamID.ValueString(), plan.UserID.ValueString(),
-		&costfluent.UpdateTeamMemberInput{Role: plan.Role.ValueString()})
+		&costfluent.UpdateTeamMemberInput{Role: plan.Role.ValueString(), IsTeamManager: plan.IsTeamManager.ValueBoolPointer()})
 	if err != nil {
 		apidiag.AddError(&resp.Diagnostics, "Failed to change team member role", err)
 		return

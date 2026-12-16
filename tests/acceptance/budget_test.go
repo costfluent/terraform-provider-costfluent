@@ -308,6 +308,83 @@ func TestAccBudget_onAReport(t *testing.T) {
 	})
 }
 
+// A workspace budget counts effective cost until it chooses another amount, which changes in place
+// and imports with nothing to change; a move onto a report clears it, the report's amount counting
+// instead, and a move off it takes the amount configured.
+func TestAccBudget_costAmount(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	var id string
+	inPlace := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		plancheck.ExpectResourceAction("costfluent_budget.test", plancheck.ResourceActionUpdate),
+	}}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_budget", budgetExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccBudgetConfigCostAmount(rName, false, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.test", "cost_amount", "effective"),
+					testAccKeepsID("costfluent_budget.test", &id),
+				),
+			},
+			{
+				Config:           testAccBudgetConfigCostAmount(rName, false, "contracted"),
+				ConfigPlanChecks: inPlace,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.test", "cost_amount", "contracted"),
+					testAccKeepsID("costfluent_budget.test", &id),
+				),
+			},
+			testAccImportPlansNothing("costfluent_budget.test"),
+			{
+				Config:           testAccBudgetConfigCostAmount(rName, true, ""),
+				ConfigPlanChecks: inPlace,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "cost_amount"),
+					testAccKeepsID("costfluent_budget.test", &id),
+				),
+			},
+			{Config: testAccBudgetConfigCostAmount(rName, true, ""), PlanOnly: true},
+			{
+				Config:           testAccBudgetConfigCostAmount(rName, false, "list"),
+				ConfigPlanChecks: inPlace,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.test", "cost_amount", "list"),
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "cost_report_id"),
+					testAccKeepsID("costfluent_budget.test", &id),
+				),
+			},
+			{Config: testAccBudgetConfigCostAmount(rName, false, "list"), PlanOnly: true},
+		},
+	})
+}
+
+func testAccBudgetConfigCostAmount(name string, onReport bool, costAmount string) string {
+	attrs := ""
+	if onReport {
+		attrs += "  cost_report_id = costfluent_cost_report.report.id\n"
+	}
+	if costAmount != "" {
+		attrs += fmt.Sprintf("  cost_amount    = %q\n", costAmount)
+	}
+	return testAccWorkspaceFixture(name) + fmt.Sprintf(`
+resource "costfluent_cost_report" "report" {
+  workspace_id = costfluent_workspace.fixture.id
+  title        = "%[1]s report"
+}
+
+resource "costfluent_budget" "test" {
+  workspace_id   = costfluent_workspace.fixture.id
+  name           = %[1]q
+  amount         = 1000
+  currency       = "EUR"
+%[2]s}
+`, name, attrs)
+}
+
 // A usage budget counts one unit on a saved report's rows: it plans, applies and imports with
 // nothing to change, keeps the currency every budget carries, and takes a new unit in place.
 func TestAccBudget_usage(t *testing.T) {
@@ -328,6 +405,8 @@ func TestAccBudget_usage(t *testing.T) {
 					resource.TestCheckResourceAttr("costfluent_budget.test", "currency", "EUR"),
 					resource.TestCheckResourceAttrPair("costfluent_budget.test", "cost_report_id", "costfluent_cost_report.usage", "id"),
 					resource.TestCheckResourceAttrSet("costfluent_budget.test", "spend_availability"),
+					// A usage budget counts quantities, not a cost amount.
+					resource.TestCheckNoResourceAttr("costfluent_budget.test", "cost_amount"),
 					testAccKeepsID("costfluent_budget.test", &id),
 				),
 			},

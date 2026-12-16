@@ -11,18 +11,20 @@ import (
 // columns, which reports, filters and rules read like any other dimension.
 //
 // Filter is the cost filter JSON document of the rows the table applies to, empty for every row.
-// A listing reads definitions alone, so its EntryCount and Entries are nil.
+// A listing leaves the entries out, so its EntryCount and Entries are nil; Patterns are always
+// there, in the order they are tried.
 type AllocationLookup struct {
-	ID         string                   `json:"id"`
-	Name       string                   `json:"name"`
-	KeyField   string                   `json:"keyField"`
-	KeyTagKey  *string                  `json:"keyTagKey,omitempty"`
-	Columns    []AllocationLookupColumn `json:"columns"`
-	Filter     *string                  `json:"filter,omitempty"`
-	EntryCount *int                     `json:"entryCount,omitempty"`
-	Entries    []AllocationLookupEntry  `json:"entries,omitempty"`
-	CreatedAt  time.Time                `json:"createdAt"`
-	UpdatedAt  *time.Time               `json:"updatedAt,omitempty"`
+	ID         string                    `json:"id"`
+	Name       string                    `json:"name"`
+	KeyField   string                    `json:"keyField"`
+	KeyTagKey  *string                   `json:"keyTagKey,omitempty"`
+	Columns    []AllocationLookupColumn  `json:"columns"`
+	Filter     *string                   `json:"filter,omitempty"`
+	EntryCount *int                      `json:"entryCount,omitempty"`
+	Entries    []AllocationLookupEntry   `json:"entries,omitempty"`
+	Patterns   []AllocationLookupPattern `json:"patterns,omitempty"`
+	CreatedAt  time.Time                 `json:"createdAt"`
+	UpdatedAt  *time.Time                `json:"updatedAt,omitempty"`
 	// ETag is the stored version a read or a write answered, to send back with IfMatch. Empty
 	// from a list, which carries no versions.
 	ETag string `json:"-"`
@@ -47,36 +49,50 @@ type AllocationLookupEntry struct {
 	ValidUntil *string  `json:"validUntil,omitempty"`
 }
 
+// AllocationLookupPattern is a regular expression's values, in the table's column order, for a key
+// no entry in force names: such a key takes the first pattern in force that matches it. Pattern is
+// RE2, unanchored and case-sensitive. ValidFrom and ValidUntil are an entry's.
+type AllocationLookupPattern struct {
+	Pattern    string   `json:"pattern"`
+	Values     []string `json:"values"`
+	ValidFrom  *string  `json:"validFrom,omitempty"`
+	ValidUntil *string  `json:"validUntil,omitempty"`
+}
+
 // CreateAllocationLookupInput creates a table. KeyField is one of SubAccount, BillingAccount,
 // ServiceName, ServiceCategory, Region, ResourceGroup, Cluster, Namespace or Tag; KeyTagKey names
 // the tag when it is Tag. Filter is CQL text or the cost filter JSON document reading only the
 // provider and the key fields, empty for every row. WorkspaceID falls back to the client's default
 // workspace.
 type CreateAllocationLookupInput struct {
-	WorkspaceID string                   `json:"workspaceId"`
-	Name        string                   `json:"name"`
-	KeyField    string                   `json:"keyField"`
-	KeyTagKey   *string                  `json:"keyTagKey,omitempty"`
-	Columns     []AllocationLookupColumn `json:"columns"`
-	Filter      *string                  `json:"filter,omitempty"`
-	Entries     []AllocationLookupEntry  `json:"entries,omitempty"`
+	WorkspaceID string                    `json:"workspaceId"`
+	Name        string                    `json:"name"`
+	KeyField    string                    `json:"keyField"`
+	KeyTagKey   *string                   `json:"keyTagKey,omitempty"`
+	Columns     []AllocationLookupColumn  `json:"columns"`
+	Filter      *string                   `json:"filter,omitempty"`
+	Entries     []AllocationLookupEntry   `json:"entries,omitempty"`
+	Patterns    []AllocationLookupPattern `json:"patterns,omitempty"`
 }
 
-// UpdateAllocationLookupInput replaces a table's definition. Entries nil keeps the current
-// entries; a non-nil list, empty included, replaces them.
+// UpdateAllocationLookupInput replaces a table's definition. Entries or Patterns nil keeps the
+// current ones; a non-nil list, empty included, replaces them.
 type UpdateAllocationLookupInput struct {
-	Name      string                   `json:"name"`
-	KeyField  string                   `json:"keyField"`
-	KeyTagKey *string                  `json:"keyTagKey,omitempty"`
-	Columns   []AllocationLookupColumn `json:"columns"`
-	Filter    *string                  `json:"filter,omitempty"`
-	Entries   *[]AllocationLookupEntry `json:"entries,omitempty"`
+	Name      string                     `json:"name"`
+	KeyField  string                     `json:"keyField"`
+	KeyTagKey *string                    `json:"keyTagKey,omitempty"`
+	Columns   []AllocationLookupColumn   `json:"columns"`
+	Filter    *string                    `json:"filter,omitempty"`
+	Entries   *[]AllocationLookupEntry   `json:"entries,omitempty"`
+	Patterns  *[]AllocationLookupPattern `json:"patterns,omitempty"`
 }
 
 // ReplaceAllocationLookupEntriesInput is every entry a table holds after the call; an empty list
-// removes them all.
+// removes them all. Patterns nil keeps the table's patterns; a non-nil list, empty included,
+// replaces them.
 type ReplaceAllocationLookupEntriesInput struct {
-	Entries []AllocationLookupEntry `json:"entries"`
+	Entries  []AllocationLookupEntry    `json:"entries"`
+	Patterns *[]AllocationLookupPattern `json:"patterns,omitempty"`
 }
 
 // ListAllocationLookups returns the workspace's tables by name, each without its entries.
@@ -104,7 +120,7 @@ func (c *Client) GetAllocationLookup(ctx context.Context, workspaceID, lookupID 
 	return &lookup, nil
 }
 
-// CreateAllocationLookup creates a table with its entries.
+// CreateAllocationLookup creates a table with its entries and patterns.
 func (c *Client) CreateAllocationLookup(ctx context.Context, input *CreateAllocationLookupInput) (*AllocationLookup, error) {
 	body := *input
 	var err error
@@ -126,7 +142,8 @@ func (c *Client) CreateAllocationLookup(ctx context.Context, input *CreateAlloca
 	return &lookup, nil
 }
 
-// UpdateAllocationLookup replaces a table's definition, and its entries when input carries them.
+// UpdateAllocationLookup replaces a table's definition, and its entries and patterns when input
+// carries them.
 //
 // Lookups are read at query time, so a change restates every past month that reads the table.
 func (c *Client) UpdateAllocationLookup(
@@ -149,8 +166,8 @@ func (c *Client) UpdateAllocationLookup(
 	return &lookup, nil
 }
 
-// ReplaceAllocationLookupEntries replaces every entry of a table and keeps its definition; a
-// refused entry stores none of them.
+// ReplaceAllocationLookupEntries replaces every entry of a table, and its patterns when input
+// carries them, and keeps its definition; a refused entry or pattern stores nothing.
 func (c *Client) ReplaceAllocationLookupEntries(
 	ctx context.Context, workspaceID, lookupID string, input *ReplaceAllocationLookupEntriesInput, opts ...RequestOption,
 ) (*AllocationLookup, error) {

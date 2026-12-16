@@ -76,7 +76,7 @@ Optional:
 - `amortize` (Boolean) Whether new reports read effective rather than billed cost; read back as true exactly when `amount` is `effective`.
 - `amount` (String) Which cost new reports sum: `billed`, `effective`, `list` or `contracted`. Set it or `amortize`, not both; left out, `amortize` decides, and with neither the workspace keeps its own.
 - `compare_to_last_period` (Boolean)
-- `date_bin` (String) The granularity: day, week, month, quarter or cumulative.
+- `date_bin` (String) The granularity: hour, day, week, month, quarter or cumulative.
 - `date_interval` (String) A relative date range such as thisMonth or last30Days; never custom.
 - `include_credits` (Boolean)
 - `include_estimates` (Boolean) Whether new reports show the unbilled-day estimates of each source billed by the month beside their billed cost, and whether the workspace forecast counts them. On unless turned off.

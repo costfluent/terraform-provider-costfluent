@@ -1384,7 +1384,7 @@
           "Workspace Providers"
         ],
         "summary": "Update workspace provider",
-        "description": "Turns a connection on or off in a workspace, or replaces the accounts it reads. Which accounts a workspace reads is the organization\u0027s to decide, so a workspace token can only turn the link on or off.\n\nNeeds a token with \u0060addWorkspaceProvider\u0060 on the workspace unless the request only turns the link off, and \u0060removeWorkspaceProvider\u0060 to turn it off. It also needs an organization token with \u0060manageProviders\u0060 to send \u0060accountIds\u0060.",
+        "description": "Turns a connection on or off in a workspace, or replaces the accounts it reads. Which accounts and connections a workspace reads is the organization\u0027s to decide, so a workspace token cannot choose a link\u0027s accounts or turn a switched-off link back on.\n\nNeeds a token with \u0060addWorkspaceProvider\u0060 on the workspace unless the request only turns the link off, and \u0060removeWorkspaceProvider\u0060 to turn it off. It also needs an organization token with \u0060manageProviders\u0060 to send \u0060accountIds\u0060 or turn a switched-off link back on.",
         "operationId": "UpdateWorkspaceProvider",
         "parameters": [
           {
@@ -3773,7 +3773,7 @@
           "Teams"
         ],
         "summary": "Update team",
-        "description": "Renames a team and sets its description and visibility; an omitted description or visibility keeps the team\u0027s. The Everyone team cannot be changed.\n\nNeeds an organization token with \u0060manageTeam\u0060.",
+        "description": "Renames a team and sets its description, visibility and anomaly channels; an omitted description, visibility or channel list keeps the team\u0027s. The Everyone team cannot be changed.\n\nNeeds an organization token with \u0060manageTeam\u0060.",
         "operationId": "UpdateTeam",
         "parameters": [
           {
@@ -3961,7 +3961,7 @@
           "Teams"
         ],
         "summary": "Add team member",
-        "description": "Adds a member of the organization to a team with a role. A user already in the team is a conflict.\n\nNeeds an organization token with \u0060manageTeam\u0060.",
+        "description": "Adds a member of the organization to a team with a role, and optionally as a manager of the team. A user already in the team is a conflict.\n\nNeeds an organization token with \u0060manageTeam\u0060.",
         "operationId": "AddTeamMember",
         "parameters": [
           {
@@ -4116,7 +4116,7 @@
           "Teams"
         ],
         "summary": "Update team member",
-        "description": "Changes a team member\u0027s role.\n\nNeeds an organization token with \u0060manageTeam\u0060.",
+        "description": "Changes a team member\u0027s role, and whether they manage the team when \u0060isTeamManager\u0060 is given.\n\nNeeds an organization token with \u0060manageTeam\u0060.",
         "operationId": "UpdateTeamMember",
         "parameters": [
           {
@@ -4982,6 +4982,177 @@
         ]
       }
     },
+    "/v1/teams/{teamId}/workspaces/{workspaceId}/report-defaults": {
+      "put": {
+        "tags": [
+          "Teams"
+        ],
+        "summary": "Set team report defaults",
+        "description": "Sets the saved filter of the workspace that the team\u0027s members\u0027 new reports open narrowed by, and the amount they open in, or clears either with null. Members can clear the scope for one view, so it is not access control, and a saved report opens as saved. The team needs access to the workspace, and the Everyone team has none. Removing the team\u0027s access to the workspace ends its defaults there; changing the level keeps them.\n\nNeeds an organization token with \u0060manageWorkspaceAccess\u0060 and \u0060viewCostReports\u0060.",
+        "operationId": "SetTeamReportDefaults",
+        "parameters": [
+          {
+            "name": "teamId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TeamPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "SetTeamReportDefaultsRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTeamReportDefaultsRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TeamWorkspaceAccessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "organization",
+        "x-costfluent-capability": [
+          "manageWorkspaceAccess",
+          "viewCostReports"
+        ]
+      }
+    },
     "/v1/tag-keys/{tagKeyId}": {
       "delete": {
         "tags": [
@@ -5208,6 +5379,166 @@
         "x-costfluent-scope": "organization",
         "x-costfluent-capability": [
           "viewOrganization"
+        ]
+      },
+      "patch": {
+        "tags": [
+          "Tags"
+        ],
+        "summary": "Update tag key",
+        "description": "Changes where a tag key appears in the console\u0027s menus and whether it is restricted, and returns it as stored. A field left out keeps its value. A key cannot be both hidden and preferred (400). A restricted key is grouped by, filtered on and listed only for readers holding manageTagKeys; every other reader\u0027s cost read through it is refused with 403 tag_key_restricted.\n\nNeeds an organization token with \u0060manageTagKeys\u0060.",
+        "operationId": "UpdateTagKey",
+        "parameters": [
+          {
+            "name": "tagKeyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TagKeyPublicId"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "UpdateTagKeyRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTagKeyRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "400": {
+            "description": "The key would be both hidden and preferred; nothing was changed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TagKeyResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "organization",
+        "x-costfluent-capability": [
+          "manageTagKeys"
         ]
       }
     },
@@ -7839,7 +8170,7 @@
         ],
         "responses": {
           "409": {
-            "description": "Cost reports, cost alerts, dashboards or folders use this saved filter (in_use; the detail names them); nothing was removed",
+            "description": "Cost reports, cost alerts, dashboards, folders or teams use this saved filter (in_use; the detail names them); nothing was removed",
             "content": {
               "application/problem\u002Bjson": {
                 "schema": {
@@ -8945,7 +9276,7 @@
         },
         "responses": {
           "409": {
-            "description": "Another request changed the provider while this one ran, or the external ID or identity it sets is already connected in this organization, or it changes a custom provider\u0027s upload_format while the provider has uploads; nothing was changed",
+            "description": "Another request changed the provider while this one ran, or the external ID or identity it sets is already connected in this organization, or it changes a custom provider\u0027s upload_format while the provider has uploads; nothing was changed. A mapped_csv provider\u0027s column_mapping may change while it has uploads; settings are replaced whole, so the update sends upload_format with it",
             "content": {
               "application/problem\u002Bjson": {
                 "schema": {
@@ -9756,6 +10087,115 @@
         "x-costfluent-scope": "organization",
         "x-costfluent-capability": [
           "viewProviders"
+        ]
+      }
+    },
+    "/v1/providers/azure/federation": {
+      "post": {
+        "tags": [
+          "Providers"
+        ],
+        "summary": "Provision the Azure federated credential values",
+        "description": "Returns the issuer, subject and audience of the federated identity credential an Azure app registration adds to trust Costfluent for this organization, so the connection needs no client secret. Creates the organization\u0027s signing identity on the first call. Idempotent.\n\nNeeds an organization token with \u0060manageProviders\u0060.",
+        "operationId": "ProvisionAzureFederation",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AzureFederationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "organization",
+        "x-costfluent-capability": [
+          "manageProviders"
         ]
       }
     },
@@ -12768,7 +13208,7 @@
           "Dashboards"
         ],
         "summary": "Create dashboard widget",
-        "description": "Adds a widget to a dashboard: a saved cost report drawn as a chart, a table or a KPI, or a text widget whose words are rendered as markdown emphasis without HTML. At most 50 per dashboard.\n\nNeeds a token with \u0060viewCostReports\u0060 and \u0060updateDashboard\u0060 on the workspace.",
+        "description": "Adds a widget to a dashboard: a saved cost report drawn as a chart, a table or a KPI, or a text widget whose words are rendered as markdown emphasis without HTML. At most 50 per dashboard.\n\nNeeds a token with \u0060viewCostReports\u0060 on the workspace for every widget, \u0060updateDashboard\u0060 to change the dashboard, and \u0060viewBudgets\u0060 too for a budget widget.",
         "operationId": "CreateDashboardWidget",
         "parameters": [
           {
@@ -12967,6 +13407,322 @@
         "x-costfluent-scope": "workspace",
         "x-costfluent-capability": [
           "viewCostReports",
+          "updateDashboard",
+          "viewBudgets"
+        ]
+      }
+    },
+    "/v1/dashboards/{dashboardId}/access": {
+      "get": {
+        "tags": [
+          "Dashboards"
+        ],
+        "summary": "Get dashboard access",
+        "description": "Returns whether the dashboard is restricted and who its grants name. A restricted dashboard is reached only by the members, teams or organization a grant names, at Can view, Can edit or Can manage, and by the organization\u0027s Owners and service tokens; workspace access still bounds every grant. Needs Can manage on the dashboard.\n\nNeeds a token with \u0060updateDashboard\u0060 on the workspace.",
+        "operationId": "GetDashboardAccess",
+        "parameters": [
+          {
+            "name": "dashboardId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DashboardPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectAccessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "updateDashboard"
+        ]
+      },
+      "put": {
+        "tags": [
+          "Dashboards"
+        ],
+        "summary": "Set dashboard access",
+        "description": "Restricts the dashboard to the grants sent, replacing every grant it held, or lifts its restriction when restricted is false, which takes no grants. A member who restricts it keeps Can manage on it. Each member and team named must be an active member or a team of the organization. Needs Can manage on the dashboard.\n\nNeeds a token with \u0060updateDashboard\u0060 on the workspace.",
+        "operationId": "SetDashboardAccess",
+        "parameters": [
+          {
+            "name": "dashboardId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/DashboardPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "SetDashboardAccessRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetDashboardAccessRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "422": {
+            "description": "A grant names a member who is not active in the organization, or a team it does not have; nothing was changed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectAccessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
           "updateDashboard"
         ]
       }
@@ -14318,7 +15074,7 @@
           "Dashboards"
         ],
         "summary": "Get dashboard widget data",
-        "description": "Returns a report widget\u0027s computed cost data as its dashboard shows it: the widget\u0027s report read through the dashboard\u0027s saved filter and over the dashboard\u0027s date range, unless the widget sets its own. A widget of another type has no cost data and is refused.\n\nNeeds a token with \u0060viewDashboards\u0060 on the workspace to read the dashboard, \u0060viewCosts\u0060 to read the widget\u0027s cost, and \u0060viewCostReports\u0060 too for a widget whose report charts a business metric.",
+        "description": "Returns a report widget\u0027s computed cost data as its dashboard shows it: the widget\u0027s report read through the dashboard\u0027s saved filter and over the dashboard\u0027s date range, unless the widget sets its own. A widget of another type has no cost data and is refused.\n\nNeeds a token with \u0060viewDashboards\u0060 on the workspace to read the dashboard, \u0060viewCosts\u0060 to read the widget\u0027s cost, \u0060viewCostReports\u0060 too for a widget whose report charts a business metric, and \u0060viewBudgets\u0060 too for a widget whose report charts a budget.",
         "operationId": "GetDashboardWidgetData",
         "parameters": [
           {
@@ -14465,7 +15221,8 @@
         "x-costfluent-capability": [
           "viewDashboards",
           "viewCosts",
-          "viewCostReports"
+          "viewCostReports",
+          "viewBudgets"
         ]
       }
     },
@@ -14851,7 +15608,7 @@
           "Custom Provider"
         ],
         "summary": "Upload cost files",
-        "description": "Uploads one run of a FOCUS cost export to a custom provider: every file of the run in a repeated multipart field \u0060file\u0060, each .csv or .csv.gz with the same header, up to 90 MB together. The upload is accepted as pending and processed in the background; if any row is invalid nothing is committed and the upload fails with its errors. A completed upload replaces the provider\u0027s cost for every day from its first charge to its last. Its rows count toward the organization\u0027s monthly volume, one row for each day a cost is spread over, and the upload is checked whole before any day is committed: one that would pass a monthly volume limit set for the organization, or is processed while ingestion is paused, fails and commits nothing. An organization has at most 5 uploads waiting or being processed at once, one deleted before it finished counting for 5 minutes after the delete; a further upload, or one sent once its custom connections have committed the day\u0027s cost records or bytes, is refused with 429 and nothing is stored. A provider created with the setting upload_format einvoice takes one e-invoice per upload instead: an XRechnung, ZUGFeRD or Factur-X invoice of profile EN 16931 or above, as an .xml file or a PDF that embeds it, up to 20 MiB. It is read when it is received, and refused with its reason if it cannot be. Its lines become the cost; its VAT is shown in the upload\u0027s invoice and never counted. A provider collects one seller\u0027s invoices: the seller of its first. The identical invoice sent again answers 200 with its first upload, another document under the same number 409, and a corrected invoice (384) replaces the invoice it names, which must be an upload of the provider. One corrected invoice stands for an invoice: a second correction of it, or a document a correction replaced sent again, is refused with 422 naming the correction that stands, and a later change is a corrected invoice naming that one. A Hetzner import, a provider created with upload_format hetzner_statement and its hetzner_customer_number, takes one Hetzner usage statement per upload instead: the .csv file its detailed usage page downloads, up to 90 MB. It is read with the import\u0027s customer number when it is received, and refused naming the format if it is not a statement. Its lines are added as cost at their net amounts and change no other day. The same statement sent again answers 200 with its first upload, and one sharing lines with another live statement upload of the import 409.\n\nNeeds an organization token with \u0060manageProviders\u0060.",
+        "description": "Uploads one run of a FOCUS cost export to a custom provider: every file of the run in a repeated multipart field \u0060file\u0060, each .csv or .csv.gz with the same header, up to 90 MB together. The upload is accepted as pending and processed in the background; if any row is invalid nothing is committed and the upload fails with its errors. A completed upload replaces the provider\u0027s cost for every day from its first charge to its last. Its rows count toward the organization\u0027s monthly volume, one row for each day a cost is spread over, and the upload is checked whole before any day is committed: one that would pass a monthly volume limit set for the organization, or is processed while ingestion is paused, fails and commits nothing. An organization has at most 5 uploads waiting or being processed at once, one deleted before it finished counting for 5 minutes after the delete; a further upload, or one sent once its custom connections have committed the day\u0027s cost records or bytes, is refused with 429 and nothing is stored. A provider created with the setting upload_format einvoice takes one e-invoice per upload instead: an XRechnung, ZUGFeRD or Factur-X invoice of profile EN 16931 or above, as an .xml file or a PDF that embeds it, up to 20 MiB. It is read when it is received, and refused with its reason if it cannot be. Its lines become the cost; its VAT is shown in the upload\u0027s invoice and never counted. A provider collects one seller\u0027s invoices: the seller of its first. The identical invoice sent again answers 200 with its first upload, another document under the same number 409, and a corrected invoice (384) replaces the invoice it names, which must be an upload of the provider. One corrected invoice stands for an invoice: a second correction of it, or a document a correction replaced sent again, is refused with 422 naming the correction that stands, and a later change is a corrected invoice naming that one. A Hetzner import, a provider created with upload_format hetzner_statement and its hetzner_customer_number, takes one Hetzner usage statement per upload instead: the .csv file its detailed usage page downloads, up to 90 MB. It is read with the import\u0027s customer number when it is received, and refused naming the format if it is not a statement. Its lines are added as cost at their net amounts and change no other day. The same statement sent again answers 200 with its first upload, and one sharing lines with another live statement upload of the import 409. A provider created with upload_format mapped_csv takes cost CSVs in another layout, received as a FOCUS run is and read through the provider\u0027s column_mapping setting: a JSON object naming which column fills each cost field, the fixed values, the columns kept as tags, and the file\u0027s delimiter, decimal separator, date format and encoding (utf-8 or windows-1252). An upload to such a provider before it has a column_mapping is refused with 400 naming the setting. Each upload keeps the mapping it arrived with, so a later change to the setting applies from the next upload on.\n\nNeeds an organization token with \u0060manageProviders\u0060.",
         "operationId": "UploadCustomCosts",
         "parameters": [
           {
@@ -15936,7 +16693,7 @@
           "Report Notifications"
         ],
         "summary": "Create report notification",
-        "description": "Creates a new scheduled report notification.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace.",
+        "description": "Creates a new scheduled report notification.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace for every request, and \u0060viewSavingsItems\u0060 too for a savings block, over the view its savingsViewId names.",
         "operationId": "CreateCostReportSubscription",
         "parameters": [
           {
@@ -16118,7 +16875,8 @@
         ],
         "x-costfluent-scope": "workspace",
         "x-costfluent-capability": [
-          "manageCostReportSubscriptions"
+          "manageCostReportSubscriptions",
+          "viewSavingsItems"
         ]
       },
       "get": {
@@ -16732,7 +17490,7 @@
           "Report Notifications"
         ],
         "summary": "Update report notification",
-        "description": "Updates a report notification and returns it as stored.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace.",
+        "description": "Updates a report notification and returns it as stored.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace for every request, and \u0060viewSavingsItems\u0060 too for a savings block, over the view its savingsViewId names.",
         "operationId": "UpdateCostReportSubscription",
         "parameters": [
           {
@@ -16910,7 +17668,8 @@
         ],
         "x-costfluent-scope": "workspace",
         "x-costfluent-capability": [
-          "manageCostReportSubscriptions"
+          "manageCostReportSubscriptions",
+          "viewSavingsItems"
         ]
       }
     },
@@ -16920,7 +17679,7 @@
           "Report Notifications"
         ],
         "summary": "Duplicate report notification",
-        "description": "Copies a report notification with its report, schedule, channels and blocks, named \u0022Copy of\u0022 and its name. The copy is paused and has never been sent, so it can be tried with a send now before it is activated.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace.",
+        "description": "Copies a report notification with its report, schedule, channels and blocks, named \u0022Copy of\u0022 and its name. The copy is paused and has never been sent, so it can be tried with a send now before it is activated.\n\nNeeds a token with \u0060manageCostReportSubscriptions\u0060 on the workspace for every request, and \u0060viewSavingsItems\u0060 too when the original has a savings block.",
         "operationId": "DuplicateCostReportSubscription",
         "parameters": [
           {
@@ -17077,7 +17836,8 @@
         ],
         "x-costfluent-scope": "workspace",
         "x-costfluent-capability": [
-          "manageCostReportSubscriptions"
+          "manageCostReportSubscriptions",
+          "viewSavingsItems"
         ]
       }
     },
@@ -17410,7 +18170,7 @@
           "Report Notifications"
         ],
         "summary": "Preview report notification",
-        "description": "Reads the digest a report notification with these options would send now, its first send, and returns it as the rows the channel kind \u0060appKey\u0060 shows, in order: each block\u0027s title and text, or for a notification without blocks the summary, the report\u0027s largest groups and the alerts that fired. \u0060figures\u0060 holds what a summary row states. Slack rows are cut to the 3,000 characters a section takes. An email is written in \u0060language\u0060, Slack and Teams in English. When the report does not read, \u0060linkOnly\u0060 is true, as the delivery would carry the report\u0027s link alone. Nothing is saved or sent.\n\nNeeds a token with \u0060viewCostReportSubscriptions\u0060 and \u0060viewCosts\u0060 and \u0060viewCostReports\u0060 on the workspace.",
+        "description": "Reads the digest a report notification with these options would send now, its first send, and returns it as the rows the channel kind \u0060appKey\u0060 shows, in order: each block\u0027s title and text, or for a notification without blocks the summary, the report\u0027s largest groups and the alerts that fired. \u0060figures\u0060 holds what a summary row states. Slack rows are cut to the 3,000 characters a section takes. An email is written in \u0060language\u0060, Slack and Teams in English. When the report does not read, \u0060linkOnly\u0060 is true, as the delivery would carry the report\u0027s link alone. Nothing is saved or sent.\n\nNeeds a token with \u0060viewCostReportSubscriptions\u0060 on the workspace for every preview, \u0060viewCosts\u0060 for every preview, \u0060viewCostReports\u0060 for every preview, and \u0060viewSavingsItems\u0060 too for a savings block, over the view its savingsViewId names.",
         "operationId": "PreviewCostReportSubscription",
         "parameters": [
           {
@@ -17574,7 +18334,8 @@
         "x-costfluent-capability": [
           "viewCostReportSubscriptions",
           "viewCosts",
-          "viewCostReports"
+          "viewCostReports",
+          "viewSavingsItems"
         ]
       }
     },
@@ -17910,6 +18671,321 @@
         "x-costfluent-scope": "workspace",
         "x-costfluent-capability": [
           "manageCostReportSubscriptions"
+        ]
+      }
+    },
+    "/v1/cost-reports/{costReportId}/access": {
+      "get": {
+        "tags": [
+          "Cost Reports"
+        ],
+        "summary": "Get cost report access",
+        "description": "Returns whether the cost report is restricted and who its grants name. A restricted cost report is reached only by the members, teams or organization a grant names, at Can view, Can edit or Can manage, and by the organization\u0027s Owners and service tokens; workspace access still bounds every grant. Needs Can manage on the cost report.\n\nNeeds a token with \u0060updateCostReport\u0060 on the workspace.",
+        "operationId": "GetCostReportAccess",
+        "parameters": [
+          {
+            "name": "costReportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostReportPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectAccessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "updateCostReport"
+        ]
+      },
+      "put": {
+        "tags": [
+          "Cost Reports"
+        ],
+        "summary": "Set cost report access",
+        "description": "Restricts the cost report to the grants sent, replacing every grant it held, or lifts its restriction when restricted is false, which takes no grants. A member who restricts it keeps Can manage on it. Each member and team named must be an active member or a team of the organization. Needs Can manage on the cost report.\n\nNeeds a token with \u0060updateCostReport\u0060 on the workspace.",
+        "operationId": "SetCostReportAccess",
+        "parameters": [
+          {
+            "name": "costReportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostReportPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "SetCostReportAccessRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCostReportAccessRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "422": {
+            "description": "A grant names a member who is not active in the organization, or a team it does not have; nothing was changed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectAccessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "updateCostReport"
         ]
       }
     },
@@ -19089,7 +20165,7 @@
           "Cost Reports"
         ],
         "summary": "Get cost report data",
-        "description": "Returns the computed cost data for a report. A breakdown row\u0027s \u0060percent\u0060 is its share of the window\u0027s total cost; with conversion off over several currencies, of the total in its own currency. With \u0060includeEstimates=true\u0060, each series group and breakdown row also carries \u0060estimatedCost\u0060, its unbilled-day estimates: each source billed by the month carries its last billed month\u0027s cost per day onto each later day up to yesterday until the next bill replaces them, and the summary carries their sum as \u0060totalEstimatedCost\u0060. They are read apart: \u0060cost\u0060, \u0060percent\u0060, \u0060totalCost\u0060 and every comparison figure stay billed, a slice of estimates alone reads \u0060cost\u0060 0, and a slice with nothing estimated reads \u0060estimatedCost\u0060 0. With it, the combinations rank by billed and estimated cost together and the forecast counts the estimates as cost so far, so both can differ from the read without it. Omitted or false, the read is billed alone whatever \u0060settings.includeEstimates\u0060 says, and the response carries neither field. With it, \u0060estimatedCost\u0060 is absent too when no source in the window has a day to estimate, as under \u0060measure\u0060 \u0060usage\u0060 or \u0060count\u0060, and \u0060totalEstimatedCost\u0060 when \u0060totalCost\u0060 is null or when, with the workspace\u0027s conversion off, an estimate is in a currency other than \u0060totalCost\u0060\u0027s.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every report, and \u0060viewCostReports\u0060 too for a report that charts a business metric.",
+        "description": "Returns the computed cost data for a report. A breakdown row\u0027s \u0060percent\u0060 is its share of the window\u0027s total cost; with conversion off over several currencies, of the total in its own currency. With \u0060includeEstimates=true\u0060, each series group and breakdown row also carries \u0060estimatedCost\u0060, its unbilled-day estimates: each source billed by the month carries its last billed month\u0027s cost per day onto each later day up to yesterday until the next bill replaces them, and the summary carries their sum as \u0060totalEstimatedCost\u0060. They are read apart: \u0060cost\u0060, \u0060percent\u0060, \u0060totalCost\u0060 and every comparison figure stay billed, a slice of estimates alone reads \u0060cost\u0060 0, and a slice with nothing estimated reads \u0060estimatedCost\u0060 0. With it, the combinations rank by billed and estimated cost together and the forecast counts the estimates as cost so far, so both can differ from the read without it. Omitted or false, the read is billed alone whatever \u0060settings.includeEstimates\u0060 says, and the response carries neither field. With it, \u0060estimatedCost\u0060 is absent too when no source in the window has a day to estimate, as under \u0060measure\u0060 \u0060usage\u0060 or \u0060count\u0060, and \u0060totalEstimatedCost\u0060 when \u0060totalCost\u0060 is null or when, with the workspace\u0027s conversion off, an estimate is in a currency other than \u0060totalCost\u0060\u0027s.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every report, \u0060viewCostReports\u0060 too for a report that charts a business metric, and \u0060viewBudgets\u0060 too for a report that charts a budget.",
         "operationId": "GetCostReportData",
         "parameters": [
           {
@@ -19236,7 +20312,8 @@
         "x-costfluent-scope": "workspace",
         "x-costfluent-capability": [
           "viewCosts",
-          "viewCostReports"
+          "viewCostReports",
+          "viewBudgets"
         ]
       }
     },
@@ -19392,7 +20469,7 @@
           "Cost Reports"
         ],
         "summary": "Preview cost report data",
-        "description": "Returns the data a cost report with this definition would read, without saving it: the same answer as Get cost report data on the report Create cost report saves from the same fields. A definition create refuses is refused the same way. With \u0060includeEstimates=true\u0060, each series group and breakdown row also carries \u0060estimatedCost\u0060, its unbilled-day estimates: each source billed by the month carries its last billed month\u0027s cost per day onto each later day up to yesterday until the next bill replaces them, and the summary carries their sum as \u0060totalEstimatedCost\u0060. They are read apart: \u0060cost\u0060, \u0060percent\u0060, \u0060totalCost\u0060 and every comparison figure stay billed, a slice of estimates alone reads \u0060cost\u0060 0, and a slice with nothing estimated reads \u0060estimatedCost\u0060 0. With it, the combinations rank by billed and estimated cost together and the forecast counts the estimates as cost so far, so both can differ from the read without it. Omitted or false, the read is billed alone whatever \u0060settings.includeEstimates\u0060 says, and the response carries neither field. With it, \u0060estimatedCost\u0060 is absent too when no source in the window has a day to estimate, as under \u0060measure\u0060 \u0060usage\u0060 or \u0060count\u0060, and \u0060totalEstimatedCost\u0060 when \u0060totalCost\u0060 is null or when, with the workspace\u0027s conversion off, an estimate is in a currency other than \u0060totalCost\u0060\u0027s.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every definition, and \u0060viewCostReports\u0060 too for a definition that charts a business metric.",
+        "description": "Returns the data a cost report with this definition would read, without saving it: the same answer as Get cost report data on the report Create cost report saves from the same fields. A definition create refuses is refused the same way. With \u0060includeEstimates=true\u0060, each series group and breakdown row also carries \u0060estimatedCost\u0060, its unbilled-day estimates: each source billed by the month carries its last billed month\u0027s cost per day onto each later day up to yesterday until the next bill replaces them, and the summary carries their sum as \u0060totalEstimatedCost\u0060. They are read apart: \u0060cost\u0060, \u0060percent\u0060, \u0060totalCost\u0060 and every comparison figure stay billed, a slice of estimates alone reads \u0060cost\u0060 0, and a slice with nothing estimated reads \u0060estimatedCost\u0060 0. With it, the combinations rank by billed and estimated cost together and the forecast counts the estimates as cost so far, so both can differ from the read without it. Omitted or false, the read is billed alone whatever \u0060settings.includeEstimates\u0060 says, and the response carries neither field. With it, \u0060estimatedCost\u0060 is absent too when no source in the window has a day to estimate, as under \u0060measure\u0060 \u0060usage\u0060 or \u0060count\u0060, and \u0060totalEstimatedCost\u0060 when \u0060totalCost\u0060 is null or when, with the workspace\u0027s conversion off, an estimate is in a currency other than \u0060totalCost\u0060\u0027s.\n\nNeeds a token with \u0060viewCosts\u0060 on the workspace for every definition, \u0060viewCostReports\u0060 too for a definition that charts a business metric, and \u0060viewBudgets\u0060 too for a definition that charts a budget.",
         "operationId": "PreviewCostReport",
         "parameters": [
           {
@@ -19556,7 +20633,8 @@
         "x-costfluent-scope": "workspace",
         "x-costfluent-capability": [
           "viewCosts",
-          "viewCostReports"
+          "viewCostReports",
+          "viewBudgets"
         ]
       }
     },
@@ -20883,7 +21961,7 @@
             "in": "query",
             "style": "form",
             "explode": true,
-            "description": "Up to four grouping slots, repeated in order: \u0060groupBy=serviceName\u0026groupBy=tag:team\u0060. A slot is one of \u0060provider\u0060, \u0060providerName\u0060, \u0060subAccount\u0060, \u0060serviceName\u0060, \u0060region\u0060, \u0060resourceName\u0060, \u0060chargeCategory\u0060, \u0060segment\u0060, \u0060cluster\u0060, \u0060namespace\u0060, \u0060billingAccount\u0060, \u0060serviceCategory\u0060, \u0060serviceSubcategory\u0060, \u0060usageUnit\u0060, \u0060chargeClass\u0060, \u0060tagged\u0060, \u0060resourceId\u0060, \u0060commitmentStatus\u0060, \u0060commitmentType\u0060, \u0060pricingCategory\u0060, \u0060sku\u0060, \u0060commitmentId\u0060, \u0060operation\u0060, \u0060chargeDescription\u0060, \u0060resourceType\u0060, \u0060productFamily\u0060, \u0060skuId\u0060, \u0060invoiceId\u0060, \u0060invoiceIssuer\u0060, \u0060billingPeriod\u0060, \u0060resourceGroup\u0060, \u0060availabilityZone\u0060, \u0060chargeFrequency\u0060, \u0060marketplace\u0060, \u0060regionCountry\u0060, \u0060workload\u0060, \u0060nodePool\u0060, \u0060machineType\u0060, \u0060machineFamily\u0060, or \u0060tag:\u003Ckey\u003E\u0060 for a tag key and \u0060virtualTag:\u003Cid\u003E\u0060 for a virtual tag\u0027s id. Names match in any case. A \u0060segment\u0060 or \u0060virtualTag\u0060 slot needs \u0060workspaceId\u0060. The operation\u0027s description says how each row\u0027s \u0060dimensions\u0060 is keyed.",
+            "description": "Up to four grouping slots, repeated in order: \u0060groupBy=serviceName\u0026groupBy=tag:team\u0060. A slot is one of \u0060provider\u0060, \u0060providerName\u0060, \u0060subAccount\u0060, \u0060serviceName\u0060, \u0060region\u0060, \u0060resourceName\u0060, \u0060chargeCategory\u0060, \u0060segment\u0060, \u0060cluster\u0060, \u0060namespace\u0060, \u0060billingAccount\u0060, \u0060serviceCategory\u0060, \u0060serviceSubcategory\u0060, \u0060usageUnit\u0060, \u0060chargeClass\u0060, \u0060tagged\u0060, \u0060resourceId\u0060, \u0060commitmentStatus\u0060, \u0060commitmentType\u0060, \u0060pricingCategory\u0060, \u0060sku\u0060, \u0060commitmentId\u0060, \u0060operation\u0060, \u0060chargeDescription\u0060, \u0060resourceType\u0060, \u0060productFamily\u0060, \u0060skuId\u0060, \u0060invoiceId\u0060, \u0060invoiceIssuer\u0060, \u0060billingPeriod\u0060, \u0060resourceGroup\u0060, \u0060availabilityZone\u0060, \u0060chargeFrequency\u0060, \u0060marketplace\u0060, \u0060regionCountry\u0060, \u0060workload\u0060, \u0060nodePool\u0060, \u0060machineType\u0060, \u0060machineFamily\u0060, or \u0060tag:\u003Ckey\u003E\u0060 for a tag key, \u0060virtualTag:\u003Cid\u003E\u0060 for a virtual tag\u0027s id and \u0060lookupColumn:\u003ClookupId\u003E.\u003Ccolumn\u003E\u0060 for a column of an allocation lookup table. Names match in any case. A \u0060segment\u0060, \u0060virtualTag\u0060 or \u0060lookupColumn\u0060 slot needs \u0060workspaceId\u0060. The operation\u0027s description says how each row\u0027s \u0060dimensions\u0060 is keyed.",
             "schema": {
               "type": "array",
               "nullable": true,
@@ -22127,6 +23205,321 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CostAlertsBulkUpdatedResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "408": {
+            "description": "The request body arrived too slowly and the server stopped reading it; send it again",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The request body is larger than this operation accepts",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageAlerts"
+        ]
+      }
+    },
+    "/v1/cost-alerts/{alertId}/access": {
+      "get": {
+        "tags": [
+          "Cost Alerts"
+        ],
+        "summary": "Get cost alert access",
+        "description": "Returns whether the cost alert is restricted and who its grants name. A restricted cost alert is reached only by the members, teams or organization a grant names, at Can view, Can edit or Can manage, and by the organization\u0027s Owners and service tokens; workspace access still bounds every grant. Needs Can manage on the cost alert.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "operationId": "GetCostAlertAccess",
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostAlertPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectAccessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalServerError",
+            "description": ""
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable",
+            "description": ""
+          },
+          "403": {
+            "description": "The API token lacks the operation\u0027s capability (missing_capability; errors[0] names it), is a workspace token naming another workspace or an organization-level operation, or belongs to an organization whose plan does not include API tokens (plan_upgrade_required; errors[0] names the plan that does)",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The resource does not exist or is not visible to this token",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many requests; retry after the Retry-After header, or the RateLimit-Reset header that carries the same seconds",
+            "headers": {
+              "RateLimit-Limit": {
+                "description": "Requests the limit that refused this one allows in its window",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Remaining": {
+                "description": "Requests left in the window: 0 on a refusal",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "RateLimit-Reset": {
+                "description": "Seconds until the window frees a request",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before retrying, the same as RateLimit-Reset",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0.0
+                }
+              }
+            },
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "ApiTokenAuth": []
+          }
+        ],
+        "x-costfluent-scope": "workspace",
+        "x-costfluent-capability": [
+          "manageAlerts"
+        ]
+      },
+      "put": {
+        "tags": [
+          "Cost Alerts"
+        ],
+        "summary": "Set cost alert access",
+        "description": "Restricts the cost alert to the grants sent, replacing every grant it held, or lifts its restriction when restricted is false, which takes no grants. A member who restricts it keeps Can manage on it. Each member and team named must be an active member or a team of the organization. Needs Can manage on the cost alert.\n\nNeeds a token with \u0060manageAlerts\u0060 on the workspace.",
+        "operationId": "SetCostAlertAccess",
+        "parameters": [
+          {
+            "name": "alertId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/CostAlertPublicId"
+            }
+          },
+          {
+            "name": "workspaceId",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/WorkspacePublicId"
+            }
+          }
+        ],
+        "requestBody": {
+          "x-name": "SetCostAlertAccessRequest",
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetCostAlertAccessRequest"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "422": {
+            "description": "A grant names a member who is not active in the organization, or a team it does not have; nothing was changed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObjectAccessResponse"
                 }
               }
             }
@@ -25965,6 +27358,19 @@
             }
           },
           {
+            "name": "granularity",
+            "in": "query",
+            "description": "\u0060hour\u0060 lists an hourly metric\u0027s UTC hours on those days, by hour; \u0060day\u0060, the default, lists its days.",
+            "schema": {
+              "nullable": true,
+              "allOf": [
+                {
+                  "$ref": "#/components/schemas/MetricGranularity"
+                }
+              ]
+            }
+          },
+          {
             "name": "page",
             "in": "query",
             "description": "The page to return, counted from 1. A page below 1 reads page 1; one past the last returns no items.",
@@ -26738,7 +28144,7 @@
           "Budgets"
         ],
         "summary": "Create budget",
-        "description": "Creates a budget over a workspace, a segment or a saved cost report: a start date, a cadence of N days, weeks, months or years, and one amount for every period or an amount per period, with optional alert thresholds on the spend so far or on the forecast for the period\u0027s end, and notification channels. A usage budget (measure usage) counts one usage unit on a saved cost report\u0027s rows instead of money, and takes no forecast threshold; a report holds at most one cost and one usage budget. A cost budget can split by one cost dimension into up to 50 lines, each one value of it with its own amounts, owning team and channels; everything else is each period\u0027s amount minus its lines. With carryOn false the budget ends after its last stored period.\n\nNeeds a token with \u0060createBudget\u0060 on the workspace.",
+        "description": "Creates a budget over a workspace, a segment or a saved cost report: a start date, a cadence of N days, weeks, months or years, and one amount for every period or an amount per period, with optional alert thresholds on the spend so far or on the forecast for the period\u0027s end, and notification channels. A usage budget (measure usage) counts one usage unit on a saved cost report\u0027s rows instead of money, and takes no forecast threshold; a report holds at most one cost and one usage budget. A cost budget can split by one cost dimension into up to 50 lines, each one value of it with its own amounts, owning team and channels; everything else is each period\u0027s amount minus its lines. With carryOn false the budget ends after its last stored period. A workspace or segment cost budget counts the costAmount chosen, effective when left out.\n\nNeeds a token with \u0060createBudget\u0060 on the workspace.",
         "operationId": "CreateBudget",
         "parameters": [
           {
@@ -27334,7 +28740,7 @@
           "Budgets"
         ],
         "summary": "Update budget",
-        "description": "Updates the name, the amounts, the scope (a segment, a cost report or the whole workspace), a usage budget\u0027s unit, the alert thresholds, the notification channels, the split and lines or whether it carries on of a budget in place; the start date, cadence and measure are fixed once created, and a usage budget keeps a cost report. A field left out keeps its value; clearSegment and clearCostReport return the budget to the whole workspace. Alerts replace the thresholds: one kept at the same percent and basis keeps whether it fired this period. Lines replace the lines by value: a kept value keeps whether it fired this period and its amounts in saved versions; clearSplit removes the split and every line.\n\nNeeds a token with \u0060updateBudget\u0060 on the workspace.",
+        "description": "Updates the name, the amounts, the scope (a segment, a cost report or the whole workspace), a usage budget\u0027s unit, the alert thresholds, the notification channels, the split and lines, whether it carries on or the cost amount a workspace or segment budget counts of a budget in place; the start date, cadence and measure are fixed once created, and a usage budget keeps a cost report. A field left out keeps its value; clearSegment and clearCostReport return the budget to the whole workspace. Alerts replace the thresholds: one kept at the same percent and basis keeps whether it fired this period. Lines replace the lines by value: a kept value keeps whether it fired this period and its amounts in saved versions; clearSplit removes the split and every line.\n\nNeeds a token with \u0060updateBudget\u0060 on the workspace.",
         "operationId": "UpdateBudget",
         "parameters": [
           {
@@ -30758,7 +32164,7 @@
         "tags": [
           "Allocation"
         ],
-        "summary": "Get an allocation lookup table with its entries",
+        "summary": "Get an allocation lookup table with its entries and patterns",
         "description": "Needs a token with \u0060viewCostAllocation\u0060 on the workspace.",
         "operationId": "GetAllocationLookup",
         "parameters": [
@@ -30902,7 +32308,7 @@
           "Allocation"
         ],
         "summary": "Update an allocation lookup table",
-        "description": "Replaces the table\u0027s definition, and its entries when the body carries them. Lookups are read at query time, so a change restates every past month that reads the table.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
+        "description": "Replaces the table\u0027s definition, and its entries and patterns when the body carries them. Lookups are read at query time, so a change restates every past month that reads the table. Refused with 409 in_use when it removes or renames a column an allocation rule, cost report, dashboard, budget, cost alert, scheduled delivery or saved filter reads.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
         "operationId": "UpdateAllocationLookup",
         "parameters": [
           {
@@ -30944,6 +32350,16 @@
           "x-position": 1
         },
         "responses": {
+          "409": {
+            "description": "Rules, cost reports, dashboards, budgets, cost alerts, scheduled deliveries or saved filters read a column this update removes (in_use; the detail names those the token may view); nothing was changed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "200": {
             "description": "Success",
             "headers": {
@@ -31096,7 +32512,7 @@
           "Allocation"
         ],
         "summary": "Delete an allocation lookup table",
-        "description": "Removes the table and its entries. Lookups are read at query time, so the deletion restates every past month immediately.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
+        "description": "Removes the table with its entries and patterns. Refused with 409 in_use while an allocation rule, cost report, dashboard, budget, cost alert, scheduled delivery or saved filter reads one of its columns.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
         "operationId": "DeleteAllocationLookup",
         "parameters": [
           {
@@ -31125,6 +32541,16 @@
           }
         ],
         "responses": {
+          "409": {
+            "description": "Rules, cost reports, dashboards, budgets, cost alerts, scheduled deliveries or saved filters read this table (in_use; the detail names those the token may view); nothing was removed",
+            "content": {
+              "application/problem\u002Bjson": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
           "204": {
             "description": "No Content"
           },
@@ -31244,7 +32670,7 @@
           "Allocation"
         ],
         "summary": "Replace an allocation lookup table\u0027s entries",
-        "description": "Replaces every entry and keeps the definition; a refused entry stores none of them.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
+        "description": "Replaces every entry, and the patterns when the body carries them, and keeps the definition; a refused entry or pattern stores nothing.\n\nNeeds a token with \u0060manageCostAllocation\u0060 on the workspace.",
         "operationId": "ReplaceAllocationLookupEntries",
         "parameters": [
           {
@@ -33310,7 +34736,7 @@
           "Allocation"
         ],
         "summary": "Trace a cost line",
-        "description": "What the workspace\u0027s virtual tags and allocation rules make of one cost line you type: each enabled virtual tag\u0027s value and the branch that gave it, the enabled rule and segment that claim the line, and each lookup table column\u0027s value with the tag, entry or default that gave it. With \u0060draftVirtualTagId\u0060 it also traces that tag\u0027s saved draft, which needs \u0060manageTags\u0060; with \u0060candidateRule\u0060 it says whether an unsaved rule would claim the line at its priority, which needs what the rule preview needs of its filter. It reads no cost and writes nothing. 409 when \u0060draftVirtualTagId\u0060 names a tag with no saved draft.\n\nNeeds a token with \u0060viewCostAllocation\u0060 on the workspace for every line, \u0060manageTags\u0060 too to trace a tag\u0027s draft (draftVirtualTagId), and \u0060viewCosts\u0060 too to try an unsaved rule (candidateRule).",
+        "description": "What the workspace\u0027s virtual tags and allocation rules make of one cost line you type: each enabled virtual tag\u0027s value and the branch that gave it, the enabled rule and segment that claim the line, and each lookup table column\u0027s value with the tag, entry, pattern or default that gave it, and, for a pool split by a usage metric, the line\u0027s group and each segment\u0027s share of it or why it stays undistributed. With \u0060draftVirtualTagId\u0060 it also traces that tag\u0027s saved draft, which needs \u0060manageTags\u0060; with \u0060candidateRule\u0060 it says whether an unsaved rule would claim the line at its priority, which needs what the rule preview needs of its filter. It reads no cost and writes nothing. 409 when \u0060draftVirtualTagId\u0060 names a tag with no saved draft.\n\nNeeds a token with \u0060viewCostAllocation\u0060 on the workspace for every line, \u0060manageTags\u0060 too to trace a tag\u0027s draft (draftVirtualTagId), and \u0060viewCosts\u0060 too to try an unsaved rule (candidateRule).",
         "operationId": "TraceCostLine",
         "requestBody": {
           "x-name": "TraceCostLineRequest",
@@ -35423,8 +36849,19 @@
                 "$ref": "#/components/schemas/TeamVisibility"
               }
             ]
+          },
+          "anomalyAppIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
           }
         }
+      },
+      "AppPublicId": {
+        "type": "string",
+        "pattern": "^app_[A-Za-z0-9_-]{22}$"
       },
       "DeleteTeamRequest": {
         "type": "object",
@@ -35438,6 +36875,7 @@
           "name",
           "members",
           "workspaceAccess",
+          "anomalyAppIds",
           "visibility",
           "isSystemTeam",
           "createdAt"
@@ -35471,6 +36909,12 @@
               "$ref": "#/components/schemas/TeamWorkspaceAccessResponse"
             }
           },
+          "anomalyAppIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -35486,6 +36930,7 @@
           "firstName",
           "lastName",
           "role",
+          "isTeamManager",
           "joinedAt"
         ],
         "properties": {
@@ -35503,6 +36948,9 @@
           },
           "role": {
             "$ref": "#/components/schemas/TeamRole"
+          },
+          "isTeamManager": {
+            "type": "boolean"
           },
           "joinedAt": {
             "type": "string",
@@ -35547,6 +36995,22 @@
                 "$ref": "#/components/schemas/DashboardPublicId"
               }
             ]
+          },
+          "defaultSavedFilterId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedFilterPublicId"
+              }
+            ]
+          },
+          "defaultCostAmount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
           }
         }
       },
@@ -35567,6 +37031,10 @@
       "DashboardPublicId": {
         "type": "string",
         "pattern": "^dsh_[A-Za-z0-9_-]{22}$"
+      },
+      "SavedFilterPublicId": {
+        "type": "string",
+        "pattern": "^flt_[A-Za-z0-9_-]{22}$"
       },
       "GetTeamRequest": {
         "type": "object",
@@ -35617,6 +37085,9 @@
           },
           "role": {
             "$ref": "#/components/schemas/TeamRole"
+          },
+          "isTeamManager": {
+            "type": "boolean"
           }
         }
       },
@@ -35629,6 +37100,10 @@
         "properties": {
           "role": {
             "$ref": "#/components/schemas/TeamRole"
+          },
+          "isTeamManager": {
+            "type": "boolean",
+            "nullable": true
           }
         }
       },
@@ -35692,6 +37167,28 @@
           }
         }
       },
+      "SetTeamReportDefaultsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "savedFilterId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavedFilterPublicId"
+              }
+            ]
+          },
+          "costAmount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          }
+        }
+      },
       "RemoveTeamWorkspaceAccessRequest": {
         "type": "object",
         "additionalProperties": false
@@ -35722,6 +37219,13 @@
                 "$ref": "#/components/schemas/TeamVisibility"
               }
             ]
+          },
+          "anomalyAppIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
           }
         }
       },
@@ -35742,7 +37246,8 @@
           "providerKeys",
           "createdAt",
           "isHidden",
-          "isPreferred"
+          "isPreferred",
+          "isRestricted"
         ],
         "properties": {
           "id": {
@@ -35770,6 +37275,9 @@
             "type": "boolean"
           },
           "isPreferred": {
+            "type": "boolean"
+          },
+          "isRestricted": {
             "type": "boolean"
           }
         }
@@ -35873,6 +37381,24 @@
             "additionalProperties": false
           }
         ]
+      },
+      "UpdateTagKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "isHidden": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "isPreferred": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "isRestricted": {
+            "type": "boolean",
+            "nullable": true
+          }
+        }
       },
       "UpdateTagPolicyRequest": {
         "type": "object",
@@ -36485,10 +38011,6 @@
             "type": "string"
           }
         }
-      },
-      "SavedFilterPublicId": {
-        "type": "string",
-        "pattern": "^flt_[A-Za-z0-9_-]{22}$"
       },
       "CreateSavedFilterRequest": {
         "type": "object",
@@ -37431,6 +38953,27 @@
             "additionalProperties": false
           }
         ]
+      },
+      "AzureFederationResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "issuer",
+          "subject",
+          "audience"
+        ],
+        "properties": {
+          "issuer": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string",
+            "pattern": "^[0-9]\u002B$"
+          },
+          "audience": {
+            "type": "string"
+          }
+        }
       },
       "GcpServiceAccountResponse": {
         "type": "object",
@@ -38568,6 +40111,14 @@
             "items": {
               "$ref": "#/components/schemas/ReportGroupingRequest"
             }
+          },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
           }
         }
       },
@@ -38730,6 +40281,14 @@
               }
             ]
           },
+          "budgetId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetPublicId"
+              }
+            ]
+          },
           "display": {
             "nullable": true,
             "oneOf": [
@@ -38777,6 +40336,10 @@
           "text",
           "budget"
         ]
+      },
+      "BudgetPublicId": {
+        "type": "string",
+        "pattern": "^bud_[A-Za-z0-9_-]{22}$"
       },
       "WidgetDisplay": {
         "type": "string",
@@ -39006,6 +40569,108 @@
           }
         }
       },
+      "ObjectAccessResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "restricted",
+          "grants"
+        ],
+        "properties": {
+          "restricted": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObjectGrantEntry"
+            }
+          }
+        }
+      },
+      "ObjectGrantEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "principal",
+          "right"
+        ],
+        "properties": {
+          "principal": {
+            "$ref": "#/components/schemas/ObjectGrantPrincipal"
+          },
+          "right": {
+            "$ref": "#/components/schemas/ObjectRight"
+          }
+        }
+      },
+      "ObjectGrantPrincipal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "$ref": "#/components/schemas/ObjectGrantPrincipalType"
+          },
+          "id": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ObjectGrantPrincipalType": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "User",
+          "Team",
+          "Organization"
+        ],
+        "x-extensible-enum": [
+          "user",
+          "team",
+          "organization"
+        ]
+      },
+      "ObjectRight": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "CanView",
+          "CanEdit",
+          "CanManage"
+        ],
+        "x-extensible-enum": [
+          "canView",
+          "canEdit",
+          "canManage"
+        ]
+      },
+      "GetDashboardAccessRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "SetDashboardAccessRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "restricted",
+          "grants"
+        ],
+        "properties": {
+          "restricted": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObjectGrantEntry"
+            }
+          }
+        }
+      },
       "PaginatedResponseOfDashboardVersionResponse": {
         "type": "object",
         "additionalProperties": false,
@@ -39105,6 +40770,7 @@
           "context",
           "widgets",
           "isDefault",
+          "restricted",
           "createdAt"
         ],
         "properties": {
@@ -39115,6 +40781,9 @@
             "type": "string"
           },
           "isDefault": {
+            "type": "boolean"
+          },
+          "restricted": {
             "type": "boolean"
           },
           "dateInterval": {
@@ -39194,6 +40863,14 @@
             "items": {
               "$ref": "#/components/schemas/ReportGroupingResponse"
             }
+          },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
           }
         }
       },
@@ -39235,6 +40912,14 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/CostReportPublicId"
+              }
+            ]
+          },
+          "budgetId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetPublicId"
               }
             ]
           },
@@ -39331,6 +41016,7 @@
           "endDate",
           "connectionsWithoutHours",
           "amountUnstated",
+          "letters",
           "billedThrough",
           "includesSampleData"
         ],
@@ -39395,6 +41081,34 @@
                 "$ref": "#/components/schemas/ReportForecastResponse"
               }
             ]
+          },
+          "forecastGroups": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/ReportGroupForecastResponse"
+            }
+          },
+          "changePoints": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/ReportChangePointResponse"
+            }
+          },
+          "formula": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReportFormulaResultResponse"
+              }
+            ]
+          },
+          "letters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportLetterResultResponse"
+            }
           },
           "dataThrough": {
             "type": "string",
@@ -39813,6 +41527,256 @@
           }
         }
       },
+      "ReportGroupForecastResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "keys",
+          "series"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportForecastPointResponse"
+            }
+          }
+        }
+      },
+      "ReportChangePointResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "before",
+          "after"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "hour": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "before": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "after": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$"
+          },
+          "changePercent": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          }
+        }
+      },
+      "ReportFormulaResultResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text",
+          "series",
+          "lines",
+          "groups"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "total": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFormulaPointResponse"
+            }
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFormulaLineResponse"
+            }
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFormulaGroupResponse"
+            }
+          },
+          "problem": {
+            "type": "string",
+            "nullable": true
+          }
+        }
+      },
+      "ReportFormulaPointResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date"
+        ],
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "hour": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "value": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          }
+        }
+      },
+      "ReportFormulaLineResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "keys",
+          "series",
+          "isOther"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "nullable": true
+          },
+          "isOther": {
+            "type": "boolean"
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFormulaPointResponse"
+            }
+          }
+        }
+      },
+      "ReportFormulaGroupResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "keys",
+          "isOther"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "currency": {
+            "type": "string",
+            "pattern": "^[A-Z]{3}$",
+            "nullable": true
+          },
+          "isOther": {
+            "type": "boolean"
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "total": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          }
+        }
+      },
+      "ReportLetterResultResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "letter",
+          "kind",
+          "series",
+          "shift"
+        ],
+        "properties": {
+          "letter": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReportSeriesKind"
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "total": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "shift": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFormulaPointResponse"
+            }
+          }
+        }
+      },
+      "ReportSeriesKind": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Cost",
+          "Metric",
+          "Budget"
+        ],
+        "x-extensible-enum": [
+          "cost",
+          "metric",
+          "budget"
+        ]
+      },
       "BilledThroughConnection": {
         "type": "object",
         "additionalProperties": false,
@@ -39882,6 +41846,26 @@
             "format": "double",
             "nullable": true
           },
+          "targetMin": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "targetMax": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "targetState": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UnitCostTargetState"
+              }
+            ]
+          },
           "series": {
             "type": "array",
             "items": {
@@ -39906,6 +41890,20 @@
           "perUnit",
           "grossMargin",
           "metricValue"
+        ]
+      },
+      "UnitCostTargetState": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Within",
+          "Above",
+          "Below"
+        ],
+        "x-extensible-enum": [
+          "within",
+          "above",
+          "below"
         ]
       },
       "ReportUnitCostPointResponse": {
@@ -39935,6 +41933,11 @@
             "type": "string",
             "format": "decimal",
             "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "hour": {
+            "type": "string",
+            "format": "date-time",
             "nullable": true
           }
         }
@@ -40827,10 +42830,6 @@
           "onDemand"
         ]
       },
-      "AppPublicId": {
-        "type": "string",
-        "pattern": "^app_[A-Za-z0-9_-]{22}$"
-      },
       "DayOfWeek": {
         "type": "string",
         "description": "",
@@ -40924,6 +42923,14 @@
           "text": {
             "type": "string",
             "nullable": true
+          },
+          "savingsViewId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavingsViewPublicId"
+              }
+            ]
           }
         }
       },
@@ -41133,6 +43140,14 @@
           "text": {
             "type": "string",
             "nullable": true
+          },
+          "savingsViewId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SavingsViewPublicId"
+              }
+            ]
           }
         }
       },
@@ -41550,6 +43565,29 @@
             "nullable": true,
             "items": {
               "$ref": "#/components/schemas/CostReportSubscriptionBlockRequest"
+            }
+          }
+        }
+      },
+      "GetCostReportAccessRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "SetCostReportAccessRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "restricted",
+          "grants"
+        ],
+        "properties": {
+          "restricted": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObjectGrantEntry"
             }
           }
         }
@@ -42049,6 +44087,41 @@
           "includeEstimates": {
             "type": "boolean",
             "nullable": true
+          },
+          "showChangePoints": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "changePointsIgnoreWeekends": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "series": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSeriesRequest"
+            }
+          },
+          "formula": {
+            "type": "string",
+            "nullable": true
+          },
+          "forecastByGroup": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "unitCostTargetMin": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "unitCostTargetMax": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
           }
         }
       },
@@ -42068,6 +44141,70 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "CostReportSeriesRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "letter",
+          "kind"
+        ],
+        "properties": {
+          "letter": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReportSeriesKind"
+          },
+          "filter": {
+            "type": "string",
+            "nullable": true
+          },
+          "measure": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostMeasure"
+              }
+            ]
+          },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          },
+          "shift": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true
+          },
+          "metricId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BusinessMetricPublicId"
+              }
+            ]
+          },
+          "metricLabelFilter": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/UnitCostLabelConditionRequest"
+            }
+          },
+          "budgetId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetPublicId"
+              }
+            ]
           }
         }
       },
@@ -42092,7 +44229,8 @@
           "dateBin",
           "settings",
           "createdAt",
-          "isDefault"
+          "isDefault",
+          "restricted"
         ],
         "properties": {
           "id": {
@@ -42163,6 +44301,9 @@
           },
           "isDefault": {
             "type": "boolean"
+          },
+          "restricted": {
+            "type": "boolean"
           }
         }
       },
@@ -42182,7 +44323,11 @@
           "unitCostCalculation",
           "unitCostScale",
           "comparisonMode",
-          "includeEstimates"
+          "includeEstimates",
+          "showChangePoints",
+          "changePointsIgnoreWeekends",
+          "series",
+          "forecastByGroup"
         ],
         "properties": {
           "includeCredits": {
@@ -42253,6 +44398,37 @@
           },
           "includeEstimates": {
             "type": "boolean"
+          },
+          "showChangePoints": {
+            "type": "boolean"
+          },
+          "changePointsIgnoreWeekends": {
+            "type": "boolean"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CostReportSeriesResponse"
+            }
+          },
+          "formula": {
+            "type": "string",
+            "nullable": true
+          },
+          "forecastByGroup": {
+            "type": "boolean"
+          },
+          "unitCostTargetMin": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
+          },
+          "unitCostTargetMax": {
+            "type": "string",
+            "format": "decimal",
+            "pattern": "^-?[0-9]\u002B(\\.[0-9]{1,8})?$",
+            "nullable": true
           }
         }
       },
@@ -42272,6 +44448,66 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "CostReportSeriesResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "letter",
+          "kind",
+          "measure",
+          "shift",
+          "metricLabelFilter"
+        ],
+        "properties": {
+          "letter": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ReportSeriesKind"
+          },
+          "filter": {
+            "type": "string",
+            "nullable": true
+          },
+          "measure": {
+            "$ref": "#/components/schemas/CostMeasure"
+          },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          },
+          "shift": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "metricId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BusinessMetricPublicId"
+              }
+            ]
+          },
+          "metricLabelFilter": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnitCostLabelConditionResponse"
+            }
+          },
+          "budgetId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/BudgetPublicId"
+              }
+            ]
           }
         }
       },
@@ -44186,6 +46422,7 @@
           "thresholdType",
           "appIds",
           "status",
+          "restricted",
           "thresholdValue",
           "evaluationFrequencyMinutes",
           "createdAt",
@@ -44198,6 +46435,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "restricted": {
+            "type": "boolean"
           },
           "providerIds": {
             "type": "array",
@@ -44542,6 +46782,29 @@
           "setSeverity",
           "setChannels"
         ]
+      },
+      "GetCostAlertAccessRequest": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "SetCostAlertAccessRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "restricted",
+          "grants"
+        ],
+        "properties": {
+          "restricted": {
+            "type": "boolean"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObjectGrantEntry"
+            }
+          }
+        }
       },
       "CostAlertCreatedResponse": {
         "type": "object",
@@ -45284,6 +47547,21 @@
                 "$ref": "#/components/schemas/SavedFilterPublicId"
               }
             ]
+          },
+          "amount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          },
+          "blocks": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/CostReportSubscriptionBlockRequest"
+            }
           }
         }
       },
@@ -45815,7 +48093,8 @@
           "labelColumns",
           "createdAt",
           "rollUp",
-          "gapFill"
+          "gapFill",
+          "granularity"
         ],
         "properties": {
           "id": {
@@ -45847,6 +48126,9 @@
           },
           "gapFill": {
             "$ref": "#/components/schemas/MetricGapFill"
+          },
+          "granularity": {
+            "$ref": "#/components/schemas/MetricGranularity"
           }
         }
       },
@@ -45880,6 +48162,18 @@
           "none",
           "zero",
           "carryForward"
+        ]
+      },
+      "MetricGranularity": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "Day",
+          "Hour"
+        ],
+        "x-extensible-enum": [
+          "day",
+          "hour"
         ]
       },
       "CreateBusinessMetricRequest": {
@@ -46061,6 +48355,11 @@
             "additionalProperties": {
               "type": "string"
             }
+          },
+          "hour": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
           }
         }
       },
@@ -46125,7 +48424,8 @@
           "createdAt",
           "carryOn",
           "lines",
-          "versions"
+          "versions",
+          "amountUnstated"
         ],
         "properties": {
           "id": {
@@ -46272,12 +48572,22 @@
             "items": {
               "$ref": "#/components/schemas/BudgetVersionResponse"
             }
+          },
+          "costAmount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          },
+          "amountUnstated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderUnstatedCost"
+            }
           }
         }
-      },
-      "BudgetPublicId": {
-        "type": "string",
-        "pattern": "^bud_[A-Za-z0-9_-]{22}$"
       },
       "BudgetMeasure": {
         "type": "string",
@@ -46743,6 +49053,14 @@
             "minLength": 0,
             "nullable": true
           },
+          "costAmount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
+          },
           "startDate": {
             "type": "string",
             "format": "date",
@@ -47059,6 +49377,14 @@
             "maxLength": 64,
             "minLength": 0,
             "nullable": true
+          },
+          "costAmount": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/CostAmount"
+              }
+            ]
           },
           "alerts": {
             "type": "array",
@@ -47787,6 +50113,14 @@
             "items": {
               "$ref": "#/components/schemas/AnomalySkuContributorResponse"
             }
+          },
+          "ownerSegmentId": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SegmentPublicId"
+              }
+            ]
           }
         }
       },
@@ -48325,6 +50659,7 @@
           "name",
           "keyField",
           "columns",
+          "patterns",
           "createdAt"
         ],
         "properties": {
@@ -48361,6 +50696,12 @@
             "nullable": true,
             "items": {
               "$ref": "#/components/schemas/AllocationLookupEntryResponse"
+            }
+          },
+          "patterns": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupPatternResponse"
             }
           },
           "createdAt": {
@@ -48407,6 +50748,35 @@
         ],
         "properties": {
           "key": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "AllocationLookupPatternResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pattern",
+          "values"
+        ],
+        "properties": {
+          "pattern": {
             "type": "string"
           },
           "values": {
@@ -48484,6 +50854,13 @@
             "items": {
               "$ref": "#/components/schemas/AllocationLookupEntryRequest"
             }
+          },
+          "patterns": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupPatternRequest"
+            }
           }
         }
       },
@@ -48516,6 +50893,35 @@
         ],
         "properties": {
           "key": {
+            "type": "string"
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "validUntil": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          }
+        }
+      },
+      "AllocationLookupPatternRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "pattern",
+          "values"
+        ],
+        "properties": {
+          "pattern": {
             "type": "string"
           },
           "values": {
@@ -48572,6 +50978,13 @@
             "items": {
               "$ref": "#/components/schemas/AllocationLookupEntryRequest"
             }
+          },
+          "patterns": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupPatternRequest"
+            }
           }
         }
       },
@@ -48587,6 +51000,13 @@
             "nullable": false,
             "items": {
               "$ref": "#/components/schemas/AllocationLookupEntryRequest"
+            }
+          },
+          "patterns": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AllocationLookupPatternRequest"
             }
           }
         }
@@ -49111,6 +51531,7 @@
           "costCentre",
           "isShared",
           "label",
+          "anomalyAppIds",
           "createdAt"
         ],
         "properties": {
@@ -49152,6 +51573,12 @@
               }
             ]
           },
+          "anomalyAppIds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
+          },
           "createdAt": {
             "type": "string",
             "format": "date-time"
@@ -49168,7 +51595,8 @@
         "additionalProperties": false,
         "required": [
           "method",
-          "targets"
+          "targets",
+          "joinKeys"
         ],
         "properties": {
           "method": {
@@ -49191,6 +51619,16 @@
           "labelColumn": {
             "type": "string",
             "nullable": true
+          },
+          "labelPattern": {
+            "type": "string",
+            "nullable": true
+          },
+          "joinKeys": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SegmentSplitJoinKeyResponse"
+            }
           }
         }
       },
@@ -49221,6 +51659,58 @@
             "nullable": true
           }
         }
+      },
+      "SegmentSplitJoinKeyResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "labelColumn"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/SegmentSplitJoinField"
+          },
+          "tagKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "labelColumn": {
+            "type": "string"
+          }
+        }
+      },
+      "SegmentSplitJoinField": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "SubAccount",
+          "BillingAccount",
+          "ServiceName",
+          "ServiceCategory",
+          "Region",
+          "ResourceGroup",
+          "Cluster",
+          "Namespace",
+          "NodePool",
+          "Workload",
+          "UsageUnit",
+          "Tag"
+        ],
+        "x-extensible-enum": [
+          "subAccount",
+          "billingAccount",
+          "serviceName",
+          "serviceCategory",
+          "region",
+          "resourceGroup",
+          "cluster",
+          "namespace",
+          "nodePool",
+          "workload",
+          "usageUnit",
+          "tag"
+        ]
       },
       "ListSegmentsRequest": {
         "allOf": [
@@ -49277,6 +51767,13 @@
                 "$ref": "#/components/schemas/SegmentSplitRequest"
               }
             ]
+          },
+          "anomalyAppIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
           }
         }
       },
@@ -49304,6 +51801,17 @@
           "labelColumn": {
             "type": "string",
             "nullable": true
+          },
+          "labelPattern": {
+            "type": "string",
+            "nullable": true
+          },
+          "joinKeys": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/SegmentSplitJoinKeyRequest"
+            }
           }
         }
       },
@@ -49351,6 +51859,26 @@
           }
         }
       },
+      "SegmentSplitJoinKeyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "labelColumn"
+        ],
+        "properties": {
+          "field": {
+            "$ref": "#/components/schemas/SegmentSplitJoinField"
+          },
+          "tagKey": {
+            "type": "string",
+            "nullable": true
+          },
+          "labelColumn": {
+            "type": "string"
+          }
+        }
+      },
       "UpdateSegmentRequest": {
         "type": "object",
         "additionalProperties": false,
@@ -49386,6 +51914,13 @@
                 "$ref": "#/components/schemas/SegmentSplitRequest"
               }
             ]
+          },
+          "anomalyAppIds": {
+            "type": "array",
+            "nullable": true,
+            "items": {
+              "$ref": "#/components/schemas/AppPublicId"
+            }
           }
         }
       },
@@ -49661,8 +52196,87 @@
           "segmentShared": {
             "type": "boolean",
             "nullable": true
+          },
+          "metricPool": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TracedMetricPoolResponse"
+              }
+            ]
           }
         }
+      },
+      "TracedMetricPoolResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "group",
+          "shares",
+          "unmapped"
+        ],
+        "properties": {
+          "group": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "weighedBy": {
+            "type": "string",
+            "format": "date",
+            "nullable": true
+          },
+          "shares": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TracedMetricShareResponse"
+            }
+          },
+          "unmapped": {
+            "type": "number",
+            "format": "double"
+          },
+          "reason": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TracedMetricPoolReason"
+              }
+            ]
+          }
+        }
+      },
+      "TracedMetricShareResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "segmentId",
+          "share"
+        ],
+        "properties": {
+          "segmentId": {
+            "$ref": "#/components/schemas/SegmentPublicId"
+          },
+          "share": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "TracedMetricPoolReason": {
+        "type": "string",
+        "description": "",
+        "x-enumNames": [
+          "EmptyJoinValue",
+          "NoUsage",
+          "BeyondCap"
+        ],
+        "x-extensible-enum": [
+          "emptyJoinValue",
+          "noUsage",
+          "beyondCap"
+        ]
       },
       "TracedLookupColumnResponse": {
         "type": "object",
@@ -49712,11 +52326,13 @@
         "x-enumNames": [
           "Default",
           "Entry",
+          "Pattern",
           "Tag"
         ],
         "x-extensible-enum": [
           "default",
           "entry",
+          "pattern",
           "tag"
         ]
       },
@@ -49813,6 +52429,10 @@
             "items": {
               "$ref": "#/components/schemas/TraceCostLineTag"
             }
+          },
+          "usageUnit": {
+            "type": "string",
+            "nullable": true
           }
         }
       },

@@ -143,6 +143,23 @@ func TestProvisionGcpServiceAccountIsPostWithoutBody(t *testing.T) {
 	}
 }
 
+func TestProvisionAzureFederationIsPostWithoutBody(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"issuer":"https://accounts.google.com","subject":"104729000000000001","audience":"api://AzureADTokenExchange"}`})
+
+	federation, err := c.ProvisionAzureFederation(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "POST", "/v1/providers/azure/federation")
+	if (*got)[0].Body != nil {
+		t.Fatalf("sent body %v", (*got)[0].Body)
+	}
+	if federation.Issuer != "https://accounts.google.com" || federation.Subject != "104729000000000001" ||
+		federation.Audience != "api://AzureADTokenExchange" {
+		t.Fatalf("decoded %+v", federation)
+	}
+}
+
 func TestCreateProviderGcpAccessPendingCarriesItsCode(t *testing.T) {
 	c, _ := testClient(t, stub{400, `{"title":"Bad Request","status":400,"detail":"not shared yet",
 		"errors":[{"name":"credentials","reason":"not shared yet","code":"Provider.GcpAccessPending"}]}`})

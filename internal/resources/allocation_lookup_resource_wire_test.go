@@ -21,8 +21,8 @@ const (
 )
 
 // allocationLookupApply stores what a create or an update sends as the API answers it: the name
-// and column names trimmed, the CQL filter as its JSON document, and the entries only when the
-// request carries them.
+// and column names trimmed, the CQL filter as its JSON document, and the entries and patterns only
+// when the request carries them.
 func allocationLookupApply(obj, body map[string]any) {
 	for _, k := range []string{"keyField", "keyTagKey"} {
 		obj[k] = body[k]
@@ -50,6 +50,12 @@ func allocationLookupApply(obj, body map[string]any) {
 		obj["entries"] = []any{}
 	}
 	obj["entryCount"] = len(obj["entries"].([]any))
+	if patterns, sent := body["patterns"]; sent && patterns != nil {
+		obj["patterns"] = patterns
+	}
+	if _, ok := obj["patterns"]; !ok {
+		obj["patterns"] = []any{}
+	}
 }
 
 // allocationLookupFake serves /v1/allocation/lookups with the AllocationLookupResponse shape and
@@ -81,6 +87,12 @@ func allocationLookupFake(api *fakeapi.Server) {
 const allocationLookupDatedEntries = `  entries = [
     { key = "Amazon EC2", values = ["platform", "CC-100"], valid_until = "2026-11-01" },
     { key = "Amazon EC2", values = ["data", "CC-300"], valid_from = "2026-11-01" },
+  ]
+`
+
+const allocationLookupPatterns = `  patterns = [
+    { pattern = "(?i)^amazon rds", values = ["data", "CC-300"], valid_until = "2026-11-01" },
+    { pattern = "^Amazon", values = ["platform", "CC-100"] },
   ]
 `
 
@@ -374,4 +386,108 @@ resource "costfluent_allocation_lookup" "l" {
 	if n := len(api.Requests(http.MethodPost, "/v1/allocation/lookups")); n != 0 {
 		t.Fatalf("sent %d creates for a configuration the provider refuses", n)
 	}
+}
+
+// Patterns are sent and read in their order with their dates, and plan nothing once applied; a
+// table's patterns changed outside Terraform are planned back; and leaving them out of the
+// configuration clears them, whether Terraform or another writer set them.
+func TestAllocationLookupPatternsAreOrderedAndAlwaysManaged(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	allocationLookupFake(api)
+	const r = "costfluent_allocation_lookup.l"
+	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(r, plancheck.ResourceActionUpdate)}}
+	setOutside := func() {
+		api.Update("/v1/allocation/lookups", allocationLookupOnlyID(t, api), func(obj map[string]any) {
+			obj["patterns"] = []any{map[string]any{"pattern": "S3$", "values": []any{"data", "CC-300"}}}
+		})
+	}
+	clears := func(*terraform.State) error {
+		sent := api.LastRequest(http.MethodPut, "/v1/allocation/lookups/"+allocationLookupOnlyID(t, api))
+		if patterns, ok := sent.Body["patterns"].([]any); !ok || len(patterns) != 0 {
+			return fmt.Errorf("update patterns = %s, want an empty list", sent.Raw)
+		}
+		return nil
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: allocationLookupConfig(api, "Owners", "  entries = []\n"+allocationLookupPatterns),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(r, "patterns.#", "2"),
+					resource.TestCheckResourceAttr(r, "patterns.0.pattern", "(?i)^amazon rds"),
+					resource.TestCheckResourceAttr(r, "patterns.0.valid_until", "2026-11-01"),
+					resource.TestCheckNoResourceAttr(r, "patterns.0.valid_from"),
+					resource.TestCheckResourceAttr(r, "patterns.1.values.1", "CC-100"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/allocation/lookups")
+						patterns, _ := create.Body["patterns"].([]any)
+						if len(patterns) != 2 || patterns[0].(map[string]any)["pattern"] != "(?i)^amazon rds" ||
+							patterns[0].(map[string]any)["validUntil"] != "2026-11-01" || patterns[1].(map[string]any)["pattern"] != "^Amazon" {
+							return fmt.Errorf("create patterns = %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				ResourceName:      r,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + allocationLookupOnlyID(t, api), nil
+				},
+				// An import has no configured CQL to keep, so it reads the filter as the stored JSON.
+				ImportStateVerifyIgnore: []string{"filter"},
+			},
+			{
+				PreConfig:        setOutside,
+				Config:           allocationLookupConfig(api, "Owners", allocationLookupPatterns),
+				ConfigPlanChecks: update,
+				Check:            resource.TestCheckResourceAttr(r, "patterns.0.pattern", "(?i)^amazon rds"),
+			},
+			{
+				Config:           allocationLookupConfig(api, "Owners", ""),
+				ConfigPlanChecks: update,
+				Check:            resource.ComposeAggregateTestCheckFunc(resource.TestCheckNoResourceAttr(r, "patterns.#"), clears),
+			},
+			{
+				PreConfig:        setOutside,
+				Config:           allocationLookupConfig(api, "Owners", ""),
+				ConfigPlanChecks: update,
+				Check:            resource.ComposeAggregateTestCheckFunc(resource.TestCheckNoResourceAttr(r, "patterns.#"), clears),
+			},
+			{
+				// An empty list is the same table as none, kept as written.
+				Config: allocationLookupConfig(api, "Owners", "  patterns = []\n"),
+				Check:  resource.ComposeAggregateTestCheckFunc(resource.TestCheckResourceAttr(r, "patterns.#", "0"), clears),
+			},
+		},
+	})
+}
+
+// An expression Go's regexp refuses, an empty one and one past the API's length are refused at
+// plan; one only the API refuses fails the apply with the API's words, which name its position.
+func TestAllocationLookupRefusesPatternsThatDoNotCompile(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	api.Handle("POST /v1/allocation/lookups", func(fakeapi.Request) fakeapi.Response {
+		return fakeapi.Problem(http.StatusBadRequest, "validation_error", "Pattern 1 '^refused': the store refused it")
+	})
+	config := func(pattern string) string {
+		return allocationLookupConfig(api, "Owners", fmt.Sprintf("  patterns = [{ pattern = %q, values = [\"data\", \"CC-300\"] }]\n", pattern))
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: config("(?<=a)b"), PlanOnly: true, ExpectError: regexp.MustCompile(`Invalid regular expression`)},
+			{Config: config("a{2000}"), PlanOnly: true, ExpectError: regexp.MustCompile(`Invalid regular expression`)},
+			{Config: config(""), PlanOnly: true, ExpectError: regexp.MustCompile(`1 to 256\s+characters`)},
+			{Config: config(strings.Repeat("a", 257)), PlanOnly: true, ExpectError: regexp.MustCompile(`1 to 256\s+characters`)},
+			{Config: config("^refused"), ExpectError: regexp.MustCompile(`Pattern 1 '\^refused'`)},
+		},
+	})
 }

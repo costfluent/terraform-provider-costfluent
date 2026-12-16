@@ -189,6 +189,12 @@ func TestCostReportUpgradeState_v0LeavesTheComparisonModeToTheNextRead(t *testin
 	if estimates, ok := settings["include_estimates"]; !ok || !estimates.IsNull() {
 		t.Fatalf("settings.include_estimates = %v (present %t), want null", estimates, ok)
 	}
+	for _, key := range []string{"show_change_points", "change_points_ignore_weekends", "series", "formula", "forecast_by_group",
+		"unit_cost_target_min", "unit_cost_target_max"} {
+		if value, ok := settings[key]; !ok || !value.IsNull() {
+			t.Fatalf("settings.%s = %v (present %t), want null", key, value, ok)
+		}
+	}
 	var tax bool
 	if err := settings["include_tax"].As(&tax); err != nil || !tax {
 		t.Fatalf("settings.include_tax = %t (%v), want v0.2.1's true carried over", tax, err)

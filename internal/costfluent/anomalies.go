@@ -43,6 +43,9 @@ type Anomaly struct {
 	AttributedSku *string `json:"attributedSku,omitempty"`
 	// SkuContributors are the SKUs that added most to the increase, largest first, at most three
 	SkuContributors []AnomalySkuContributor `json:"skuContributors"`
+	// OwnerSegmentID is the segment holding more than half the increase, whose anomaly channels, or
+	// its team's, were told beside the workspace's; nil when no one segment holds most of it.
+	OwnerSegmentID *string `json:"ownerSegmentId,omitempty"`
 }
 
 // AnomalyContributor is one resource's part of an anomaly's increase, in the anomaly's currency

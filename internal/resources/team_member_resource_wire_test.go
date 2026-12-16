@@ -19,10 +19,24 @@ const (
 	memberUser = "usr_0000000000000000000009"
 )
 
-// teamMembers is the membership the fake holds, user ID to role; Terraform refreshes in parallel.
+// teamMembers is the membership the fake holds, user ID to role, and who manages the team;
+// Terraform refreshes in parallel.
 type teamMembers struct {
-	mu    sync.Mutex
-	roles map[string]string
+	mu       sync.Mutex
+	roles    map[string]string
+	managers map[string]bool
+}
+
+func (m *teamMembers) manages(user string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.managers[user]
+}
+
+func (m *teamMembers) setManager(user string, manages bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.managers[user] = manages
 }
 
 func (m *teamMembers) role(user string) (string, bool) {
@@ -42,7 +56,7 @@ func (m *teamMembers) remove(user string) {
 // /v1/teams/{id}/members, as the API does: a user already in the team is a conflict, and a role
 // change or removal of someone not in it is not found.
 func teamMemberFake(api *fakeapi.Server) *teamMembers {
-	members := &teamMembers{roles: map[string]string{}}
+	members := &teamMembers{roles: map[string]string{}, managers: map[string]bool{}}
 	api.Handle("GET /v1/teams/{id}", func(r fakeapi.Request) fakeapi.Response {
 		if r.PathValue("id") != memberTeam {
 			return fakeapi.NotFound()
@@ -52,7 +66,7 @@ func teamMemberFake(api *fakeapi.Server) *teamMembers {
 		list := []any{}
 		for user, role := range members.roles {
 			list = append(list, map[string]any{"userId": user, "email": "lena@example.com", "firstName": "Lena",
-				"lastName": "Hoffmann", "role": role, "joinedAt": "2026-10-01T09:00:00Z"})
+				"lastName": "Hoffmann", "role": role, "isTeamManager": members.managers[user], "joinedAt": "2026-10-01T09:00:00Z"})
 		}
 		return fakeapi.JSON(map[string]any{"id": memberTeam, "name": "Platform", "isSystemTeam": false,
 			"members": list, "workspaceAccess": []any{}, "createdAt": "2026-10-01T09:00:00Z"})
@@ -65,6 +79,7 @@ func teamMemberFake(api *fakeapi.Server) *teamMembers {
 			return fakeapi.Problem(http.StatusConflict, "TeamMember.Conflict", "User is already a member of this team")
 		}
 		members.roles[user], _ = r.Body["role"].(string)
+		members.managers[user], _ = r.Body["isTeamManager"].(bool)
 		return fakeapi.NoContent()
 	})
 	api.Handle("PUT /v1/teams/{id}/members/{userId}", func(r fakeapi.Request) fakeapi.Response {
@@ -74,6 +89,10 @@ func teamMemberFake(api *fakeapi.Server) *teamMembers {
 			return fakeapi.NotFound()
 		}
 		members.roles[r.PathValue("userId")], _ = r.Body["role"].(string)
+		// A request that leaves the flag out keeps it, as the API does.
+		if manages, sent := r.Body["isTeamManager"].(bool); sent {
+			members.managers[r.PathValue("userId")] = manages
+		}
 		return fakeapi.NoContent()
 	})
 	api.Handle("DELETE /v1/teams/{id}/members/{userId}", func(r fakeapi.Request) fakeapi.Response {
@@ -132,7 +151,8 @@ func TestTeamMemberIsAddedChangedImportedAndRemoved(t *testing.T) {
 						if role, _ := members.role(memberUser); role != "editor" {
 							return fmt.Errorf("stored role = %q, want editor", role)
 						}
-						if body := api.LastRequest(http.MethodPut, membersPath+"/"+memberUser).Body; len(body) != 1 || body["role"] != "editor" {
+						// The flag goes with every change, so the plan's false is what the member holds.
+						if body := api.LastRequest(http.MethodPut, membersPath+"/"+memberUser).Body; len(body) != 2 || body["role"] != "editor" || body["isTeamManager"] != false {
 							return fmt.Errorf("role change body = %v", body)
 						}
 						return nil
@@ -151,6 +171,78 @@ func TestTeamMemberIsAddedChangedImportedAndRemoved(t *testing.T) {
 				return fmt.Errorf("member still in the team after destroy")
 			}
 			return nil
+		},
+	})
+}
+
+func teamManagerConfig(api *fakeapi.Server, manages bool) string {
+	return api.ProviderBlock() + fmt.Sprintf(`
+resource "costfluent_team_member" "m" {
+  team_id         = %q
+  user_id         = %q
+  role            = "viewer"
+  is_team_manager = %t
+}
+`, memberTeam, memberUser, manages)
+}
+
+// A member added as the team's manager, revoked, made manager outside Terraform and set back.
+func TestTeamMemberManagerFlagIsSentReadAndSetBack(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	members := teamMemberFake(api)
+	membersPath := "/v1/teams/" + memberTeam + "/members"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: teamManagerConfig(api, true),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_team_member.m", "is_team_manager", "true"),
+					func(*terraform.State) error {
+						if add := api.LastRequest(http.MethodPost, membersPath); add.Body["isTeamManager"] != true {
+							return fmt.Errorf("add body = %s", add.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: teamManagerConfig(api, false),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("costfluent_team_member.m", plancheck.ResourceActionUpdate),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_team_member.m", "is_team_manager", "false"),
+					func(*terraform.State) error {
+						if members.manages(memberUser) {
+							return fmt.Errorf("the member still manages the team")
+						}
+						return nil
+					},
+				),
+			},
+			{
+				// Made manager in the console: the refresh reads it, and the apply sets it back.
+				PreConfig: func() { members.setManager(memberUser, true) },
+				Config:    teamManagerConfig(api, false),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("costfluent_team_member.m", plancheck.ResourceActionUpdate),
+				}},
+				Check: func(*terraform.State) error {
+					if members.manages(memberUser) {
+						return fmt.Errorf("the drift was not set back")
+					}
+					return nil
+				},
+			},
+			{
+				ResourceName:      "costfluent_team_member.m",
+				ImportState:       true,
+				ImportStateId:     memberTeam + ":" + memberUser,
+				ImportStateVerify: true,
+			},
 		},
 	})
 }

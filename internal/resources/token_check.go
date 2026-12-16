@@ -335,17 +335,29 @@ func replacedBy[V attr.Value, M any](
 	return false, diags
 }
 
-// sentWhenSet is a conditional call sent after a create when the string attribute at p is set, and
-// on an update when it changes.
-func sentWhenSet(p path.Path) func(context.Context, resource.ModifyPlanRequest, bool) (bool, diag.Diagnostics) {
+// sentWhenSet is a conditional call sent after a create when one of the string attributes at paths
+// is set, and on an update when one of them changes.
+func sentWhenSet(paths ...path.Path) func(context.Context, resource.ModifyPlanRequest, bool) (bool, diag.Diagnostics) {
 	return func(ctx context.Context, req resource.ModifyPlanRequest, creating bool) (bool, diag.Diagnostics) {
-		var plan, state types.String
-		diags := req.Plan.GetAttribute(ctx, p, &plan)
-		if creating || diags.HasError() {
-			return !plan.IsNull(), diags
+		var diags diag.Diagnostics
+		for _, p := range paths {
+			var plan, state types.String
+			diags.Append(req.Plan.GetAttribute(ctx, p, &plan)...)
+			if diags.HasError() {
+				return false, diags
+			}
+			if creating {
+				if !plan.IsNull() {
+					return true, diags
+				}
+				continue
+			}
+			diags.Append(req.State.GetAttribute(ctx, p, &state)...)
+			if diags.HasError() || !plan.Equal(state) {
+				return !diags.HasError(), diags
+			}
 		}
-		diags.Append(req.State.GetAttribute(ctx, p, &state)...)
-		return !plan.Equal(state), diags
+		return false, diags
 	}
 }
 

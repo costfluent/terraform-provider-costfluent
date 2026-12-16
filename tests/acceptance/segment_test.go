@@ -133,7 +133,7 @@ resource "costfluent_business_metric" "requests" {
   workspace_id  = costfluent_workspace.fixture.id
   name          = %q
   unit          = "request"
-  label_columns = ["team"]
+  label_columns = ["team", "cluster", "app"]
 }
 `, rName+" requests")
 
@@ -164,6 +164,30 @@ resource "costfluent_business_metric" "requests" {
 				),
 			},
 			{
+				// Joined on the cluster and a tag, each label read through a pattern; the API trims
+				// the tag key and the configured spelling stays in state.
+				Config: testAccSharedSegmentConfig(rName, `
+  split = {
+    method        = "metric"
+    metric_id     = costfluent_business_metric.requests.id
+    label_column  = "team"
+    label_pattern = "^([a-z]+)-"
+    join_keys = [
+      { field = "cluster", label_column = "cluster" },
+      { field = "tag", tag_key = " app", label_column = "app" },
+    ]
+    targets = [{ segment_id = costfluent_segment.checkout.id }]
+  }`) + metric,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.label_pattern", "^([a-z]+)-"),
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.join_keys.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.join_keys.0.field", "cluster"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.shared", "split.join_keys.0.tag_key"),
+					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.join_keys.1.tag_key", " app"),
+					testAccKeepsID("costfluent_segment.shared", &sharedID),
+				),
+			},
+			{
 				Config: testAccSharedSegmentConfig(rName, `
   split = {
     method  = "even"
@@ -172,6 +196,7 @@ resource "costfluent_business_metric" "requests" {
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr("costfluent_segment.shared", "split.method", "even"),
 					resource.TestCheckNoResourceAttr("costfluent_segment.shared", "split.metric_id"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.shared", "split.join_keys.#"),
 					resource.TestCheckNoResourceAttr("costfluent_segment.shared", "split.targets.0.match_values.#"),
 					testAccKeepsID("costfluent_segment.shared", &sharedID),
 				),

@@ -3,6 +3,7 @@ package costfluent
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 func TestCreateBusinessMetricReadsItBack(t *testing.T) {
@@ -138,6 +139,44 @@ func TestListBusinessMetricValuesNarrowsByDayAndPage(t *testing.T) {
 	wantQuery(t, (*got)[0], "workspaceId", "ws_1")
 	if len(page.Data) != 1 || page.Data[0].Amount != "3.00000000" || page.Data[0].Labels["region"] != "eu" {
 		t.Fatalf("decoded %+v", page)
+	}
+}
+
+func TestListBusinessMetricValuesByTheHourSendsTheGranularityAndDecodesEachHour(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"data":[{"date":"2026-09-01","hour":"2026-09-01T14:00:00Z","amount":"6.00000000","labels":{}}],"links":{}}`},
+		stub{200, `{"data":[],"links":{}}`},
+	)
+
+	page, err := c.ListBusinessMetricValues(context.Background(), "ws_1", "bmt_1", &BusinessMetricValuesOptions{
+		StartDate: "2026-09-01", Granularity: "hour",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, (*got)[0], "granularity", "hour")
+	want := time.Date(2026, 9, 1, 14, 0, 0, 0, time.UTC)
+	if len(page.Data) != 1 || page.Data[0].Hour == nil || !page.Data[0].Hour.Equal(want) {
+		t.Fatalf("decoded %+v", page)
+	}
+
+	if _, err := c.ListBusinessMetricValues(context.Background(), "ws_1", "bmt_1", &BusinessMetricValuesOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := (*got)[1].Query["granularity"]; sent {
+		t.Error("sent a granularity the caller left empty; the API lists days without one")
+	}
+}
+
+func TestBusinessMetricDecodesItsGranularity(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"id":"bmt_1","name":"Requests","unit":"request","labelColumns":[],"granularity":"hour"}`})
+
+	metric, err := c.GetBusinessMetric(context.Background(), "ws_1", "bmt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metric.Granularity != "hour" {
+		t.Fatalf("decoded %+v", metric)
 	}
 }
 

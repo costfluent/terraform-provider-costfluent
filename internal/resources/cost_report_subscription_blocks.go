@@ -8,12 +8,14 @@ import (
 	"strings"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/costfluent"
+	"github.com/costfluent/terraform-provider-costfluent/internal/validators"
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -37,19 +39,23 @@ const (
 var (
 	subscriptionWeekdays     = []string{"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"}
 	subscriptionWeeksOfMonth = []string{"first", "second", "third", "fourth", "last"}
-	// subscriptionBlockKinds are the kinds the API writes; a savings block waits for its own writer.
-	subscriptionBlockKinds     = []string{"summary", "topGroups", "changes", "alerts", "text", "divider"}
+	subscriptionBlockKinds   = []string{
+		costfluent.SubscriptionBlockSummary, costfluent.SubscriptionBlockTopGroups, costfluent.SubscriptionBlockChanges,
+		costfluent.SubscriptionBlockAlerts, costfluent.SubscriptionBlockText, costfluent.SubscriptionBlockDivider,
+		costfluent.SubscriptionBlockSavings,
+	}
 	subscriptionDirections     = []string{"both", "increases", "decreases"}
 	subscriptionLayouts        = []string{"tree", "table"}
 	subscriptionBlockAttrTypes = map[string]attr.Type{
-		"kind":        types.StringType,
-		"limit":       types.Int64Type,
-		"group_by":    types.ListType{ElemType: types.ObjectType{AttrTypes: costReportGroupingAttrTypes}},
-		"min_amount":  types.StringType,
-		"min_percent": types.StringType,
-		"direction":   types.StringType,
-		"layout":      types.StringType,
-		"text":        types.StringType,
+		"kind":            types.StringType,
+		"limit":           types.Int64Type,
+		"group_by":        types.ListType{ElemType: types.ObjectType{AttrTypes: costReportGroupingAttrTypes}},
+		"min_amount":      types.StringType,
+		"min_percent":     types.StringType,
+		"direction":       types.StringType,
+		"layout":          types.StringType,
+		"text":            types.StringType,
+		"savings_view_id": types.StringType,
 	}
 )
 
@@ -62,6 +68,8 @@ type CostReportSubscriptionBlockModel struct {
 	Direction  types.String `tfsdk:"direction"`
 	Layout     types.String `tfsdk:"layout"`
 	Text       types.String `tfsdk:"text"`
+	// SavingsViewID is a savings block's saved savings view.
+	SavingsViewID types.String `tfsdk:"savings_view_id"`
 }
 
 func subscriptionDaysSchema() map[string]schema.Attribute {
@@ -118,8 +126,9 @@ func subscriptionBlocksSchema() schema.ListNestedAttribute {
 								Validators:  []validator.String{stringvalidator.OneOfCaseInsensitive(costfluent.CostGroupDimensions()...)},
 							},
 							"key": schema.StringAttribute{
-								Optional:    true,
-								Description: "The tag key for Tag, the `id` of a `costfluent_virtual_tag` for VirtualTag.",
+								Optional: true,
+								Description: "The tag key for Tag, the `id` of a `costfluent_virtual_tag` for VirtualTag, the `id` of a " +
+									"`costfluent_allocation_lookup` and one of its column names, joined by a dot, for LookupColumn.",
 							},
 						},
 					},
@@ -149,6 +158,12 @@ func subscriptionBlocksSchema() schema.ListNestedAttribute {
 					Description: fmt.Sprintf("A text block's plain text, at most %d characters and %d lines, with the "+
 						"placeholders {report}, {subscription}, {period}, {total}, {change} and {dataThrough}.",
 						subscriptionMaxTextLength, subscriptionMaxTextLines),
+				},
+				"savings_view_id": schema.StringAttribute{
+					Optional: true,
+					Description: "A savings block's saved savings view of the subscription's workspace, whose open findings " +
+						"the delivery lists. Storing one needs a token with `viewSavingsItems` on the workspace.",
+					Validators: []validator.String{validators.TokenPrefix("svw_")},
 				},
 			},
 		},
@@ -191,7 +206,8 @@ func validateSubscriptionDays(model CostReportSubscriptionResourceModel, diags *
 }
 
 // validateSubscriptionBlocks refuses at plan the blocks the API refuses: an option of another kind,
-// a changes block without levels, a text block without text, and more than three changes blocks.
+// a changes block without levels, a text block without text, a savings block without its view, and
+// more than three changes blocks.
 func validateSubscriptionBlocks(ctx context.Context, list types.List, diags *diag.Diagnostics) {
 	if list.IsNull() || list.IsUnknown() {
 		return
@@ -207,13 +223,14 @@ func validateSubscriptionBlocks(ctx context.Context, list types.List, diags *dia
 		kind := block.Kind.ValueString()
 		limited := kind == "topGroups" || kind == "changes"
 		for attribute, foreign := range map[string]bool{
-			"limit":       !limited && !block.Limit.IsNull(),
-			"group_by":    kind != "changes" && !block.GroupBy.IsNull(),
-			"min_amount":  kind != "changes" && !block.MinAmount.IsNull(),
-			"min_percent": kind != "changes" && !block.MinPercent.IsNull(),
-			"direction":   kind != "changes" && !block.Direction.IsNull(),
-			"layout":      kind != "changes" && !block.Layout.IsNull(),
-			"text":        kind != "text" && !block.Text.IsNull(),
+			"limit":           !limited && !block.Limit.IsNull(),
+			"group_by":        kind != "changes" && !block.GroupBy.IsNull(),
+			"min_amount":      kind != "changes" && !block.MinAmount.IsNull(),
+			"min_percent":     kind != "changes" && !block.MinPercent.IsNull(),
+			"direction":       kind != "changes" && !block.Direction.IsNull(),
+			"layout":          kind != "changes" && !block.Layout.IsNull(),
+			"text":            kind != "text" && !block.Text.IsNull(),
+			"savings_view_id": kind != costfluent.SubscriptionBlockSavings && !block.SavingsViewID.IsNull(),
 		} {
 			if foreign {
 				diags.AddAttributeError(at.AtName(attribute), "Invalid block", fmt.Sprintf("A %s block takes no %s.", kind, attribute))
@@ -229,12 +246,46 @@ func validateSubscriptionBlocks(ctx context.Context, list types.List, diags *dia
 			if !block.Text.IsUnknown() {
 				validateSubscriptionText(block.Text, at.AtName("text"), diags)
 			}
+		case costfluent.SubscriptionBlockSavings:
+			if block.SavingsViewID.IsNull() {
+				diags.AddAttributeError(at.AtName("savings_view_id"), "Invalid block", "A savings block names its saved savings view.")
+			}
 		}
 	}
 	if changes > subscriptionMaxChangesBlocks {
 		diags.AddAttributeError(path.Root("blocks"), "Invalid blocks",
 			fmt.Sprintf("A delivery has at most %d changes blocks.", subscriptionMaxChangesBlocks))
 	}
+}
+
+// sentWithSavingsBlock is whether a create or update sends a savings block, whose saved view the API
+// reads only for a token that may view savings findings: on a create when the plan has one, and on
+// an update when the blocks change, which is when it sends them, and still have one. Blocks or a kind
+// not known until apply count as one.
+func sentWithSavingsBlock(ctx context.Context, req resource.ModifyPlanRequest, creating bool) (bool, diag.Diagnostics) {
+	var diags diag.Diagnostics
+	var planned, stored types.List
+	diags.Append(req.Plan.GetAttribute(ctx, path.Root("blocks"), &planned)...)
+	if diags.HasError() || planned.IsNull() {
+		return false, diags
+	}
+	if planned.IsUnknown() {
+		return true, diags
+	}
+	if !creating {
+		diags.Append(req.State.GetAttribute(ctx, path.Root("blocks"), &stored)...)
+		if diags.HasError() || planned.Equal(stored) {
+			return false, diags
+		}
+	}
+	var blocks []CostReportSubscriptionBlockModel
+	diags.Append(planned.ElementsAs(ctx, &blocks, true)...)
+	for _, block := range blocks {
+		if block.Kind.IsUnknown() || block.Kind.ValueString() == costfluent.SubscriptionBlockSavings {
+			return true, diags
+		}
+	}
+	return false, diags
 }
 
 func validateSubscriptionText(text types.String, at path.Path, diags *diag.Diagnostics) {
@@ -258,10 +309,11 @@ func subscriptionBlocksInput(ctx context.Context, list types.List) ([]costfluent
 	sent := make([]costfluent.CostReportSubscriptionBlock, 0, len(blocks))
 	for _, block := range blocks {
 		input := costfluent.CostReportSubscriptionBlock{
-			Kind:      block.Kind.ValueString(),
-			Direction: block.Direction.ValueString(),
-			Layout:    block.Layout.ValueString(),
-			Text:      block.Text.ValueString(),
+			Kind:          block.Kind.ValueString(),
+			Direction:     block.Direction.ValueString(),
+			Layout:        block.Layout.ValueString(),
+			Text:          block.Text.ValueString(),
+			SavingsViewID: block.SavingsViewID.ValueString(),
 		}
 		if !block.Limit.IsNull() && !block.Limit.IsUnknown() {
 			limit := int(block.Limit.ValueInt64())
@@ -307,14 +359,18 @@ func subscriptionBlocksList(ctx context.Context, prior types.List, blocks []cost
 	models := make([]CostReportSubscriptionBlockModel, len(blocks))
 	for i, block := range blocks {
 		model := CostReportSubscriptionBlockModel{
-			Kind:       types.StringValue(block.Kind),
-			Limit:      types.Int64Null(),
-			GroupBy:    types.ListNull(types.ObjectType{AttrTypes: costReportGroupingAttrTypes}),
-			MinAmount:  types.StringNull(),
-			MinPercent: types.StringNull(),
-			Direction:  types.StringNull(),
-			Layout:     types.StringNull(),
-			Text:       types.StringNull(),
+			Kind:          types.StringValue(block.Kind),
+			Limit:         types.Int64Null(),
+			GroupBy:       types.ListNull(types.ObjectType{AttrTypes: costReportGroupingAttrTypes}),
+			MinAmount:     types.StringNull(),
+			MinPercent:    types.StringNull(),
+			Direction:     types.StringNull(),
+			Layout:        types.StringNull(),
+			Text:          types.StringNull(),
+			SavingsViewID: types.StringNull(),
+		}
+		if block.SavingsViewID != "" {
+			model.SavingsViewID = types.StringValue(block.SavingsViewID)
 		}
 		var was *CostReportSubscriptionBlockModel
 		switch {

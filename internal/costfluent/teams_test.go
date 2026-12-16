@@ -22,7 +22,8 @@ func TestCreateTeamReturnsTheTeamWithoutAReadBack(t *testing.T) {
 func TestCreateAndUpdateTeamSendDescriptionAndVisibilityOnlyWhenSet(t *testing.T) {
 	c, got := testClient(t,
 		stub{201, `{"id":"team_1","name":"Payments","description":"Runs checkout","visibility":"members"}`},
-		stub{200, `{"id":"team_1","name":"Payments team","description":"Runs checkout","visibility":"members"}`})
+		stub{200, `{"id":"team_1","name":"Payments team","description":"Runs checkout","visibility":"members"}`},
+		stub{200, `{"id":"team_1","name":"Payments team","description":null,"visibility":"members"}`})
 	ctx := context.Background()
 	description := "Runs checkout"
 
@@ -44,18 +45,129 @@ func TestCreateAndUpdateTeamSendDescriptionAndVisibilityOnlyWhenSet(t *testing.T
 			t.Fatalf("an update leaving %s unset sent it, so it would change it: %v", key, (*got)[1].Body)
 		}
 	}
+
+	empty := ""
+	if _, err := c.UpdateTeam(ctx, "team_1", &UpdateTeamInput{Name: "Payments team", Description: &empty}); err != nil {
+		t.Fatal(err)
+	}
+	if sent, ok := (*got)[2].Body["description"]; !ok || sent != "" {
+		t.Fatalf("an update clearing the description must send it empty, sent %v", (*got)[2].Body)
+	}
+}
+
+// A nil channel list keeps the team's and an empty one clears them, so the two must reach the wire
+// differently.
+func TestUpdateTeamSendsAnomalyChannelsOnlyWhenSetAndAnEmptyListToClear(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"id":"team_1","name":"Platform"}`},
+		stub{200, `{"id":"team_1","name":"Platform"}`},
+		stub{200, `{"id":"team_1","name":"Platform"}`})
+	ctx := context.Background()
+
+	if _, err := c.UpdateTeam(ctx, "team_1", &UpdateTeamInput{Name: "Platform"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, sent := (*got)[0].Body["anomalyAppIds"]; sent {
+		t.Fatalf("an update leaving the channels unset sent them, so it would change them: %v", (*got)[0].Body)
+	}
+
+	channels := []string{"app_1"}
+	if _, err := c.UpdateTeam(ctx, "team_1", &UpdateTeamInput{Name: "Platform", AnomalyAppIDs: &channels}); err != nil {
+		t.Fatal(err)
+	}
+	if sent, ok := (*got)[1].Body["anomalyAppIds"].([]any); !ok || len(sent) != 1 || sent[0] != "app_1" {
+		t.Fatalf("sent %v", (*got)[1].Body)
+	}
+
+	none := []string{}
+	if _, err := c.UpdateTeam(ctx, "team_1", &UpdateTeamInput{Name: "Platform", AnomalyAppIDs: &none}); err != nil {
+		t.Fatal(err)
+	}
+	if sent, ok := (*got)[2].Body["anomalyAppIds"].([]any); !ok || len(sent) != 0 {
+		t.Fatalf("an update clearing the channels must send an empty list, sent %v", (*got)[2].Body)
+	}
 }
 
 func TestGetTeamDecodesMembersAndAccess(t *testing.T) {
 	c, _ := testClient(t, stub{200, `{"id":"team_1","name":"Platform","members":[{"userId":"usr_1","email":"a@b.example",
-		"firstName":"A","lastName":"B","role":"editor"}],"workspaceAccess":[{"workspaceId":"wsp_1","workspaceName":"Prod","accessLevel":"canEdit"}]}`})
+		"firstName":"A","lastName":"B","role":"editor","isTeamManager":true},{"userId":"usr_2","email":"c@d.example",
+		"firstName":"C","lastName":"D","role":"viewer","isTeamManager":false}],"workspaceAccess":[{"workspaceId":"wsp_1","workspaceName":"Prod","accessLevel":"canEdit",
+		"defaultSavedFilterId":"flt_1","defaultCostAmount":"billed"}]}`})
 
 	team, err := c.GetTeam(context.Background(), "team_1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(team.Members) != 1 || team.Members[0].Role != "editor" || team.WorkspaceAccess[0].AccessLevel != "canEdit" {
+	if len(team.Members) != 2 || team.Members[0].Role != "editor" || team.WorkspaceAccess[0].AccessLevel != "canEdit" {
 		t.Fatalf("decoded %+v", team)
+	}
+	if !team.Members[0].IsTeamManager || team.Members[1].IsTeamManager {
+		t.Fatalf("managers decoded as %+v", team.Members)
+	}
+	grant := team.WorkspaceAccess[0]
+	if grant.DefaultSavedFilterID == nil || *grant.DefaultSavedFilterID != "flt_1" || grant.DefaultCostAmount == nil || *grant.DefaultCostAmount != "billed" {
+		t.Fatalf("report defaults decoded as %+v", grant)
+	}
+}
+
+func TestTeamMemberManagerFlagIsSentOnlyWhenSet(t *testing.T) {
+	c, got := testClient(t, stub{204, ``}, stub{204, ``}, stub{204, ``}, stub{204, ``})
+	ctx := context.Background()
+
+	if err := c.AddTeamMember(ctx, "team_1", &AddTeamMemberInput{UserID: "usr_1", Role: "viewer", IsTeamManager: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AddTeamMember(ctx, "team_1", &AddTeamMemberInput{UserID: "usr_2", Role: "viewer"}); err != nil {
+		t.Fatal(err)
+	}
+	revoked := false
+	if err := c.UpdateTeamMember(ctx, "team_1", "usr_1", &UpdateTeamMemberInput{Role: "viewer", IsTeamManager: &revoked}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.UpdateTeamMember(ctx, "team_1", "usr_2", &UpdateTeamMemberInput{Role: "editor"}); err != nil {
+		t.Fatal(err)
+	}
+
+	wantBody(t, (*got)[0], "isTeamManager", true)
+	if _, sent := (*got)[1].Body["isTeamManager"]; sent {
+		t.Errorf("a plain add sent isTeamManager: %v", (*got)[1].Body)
+	}
+	wantBody(t, (*got)[2], "isTeamManager", false)
+	if _, sent := (*got)[3].Body["isTeamManager"]; sent {
+		t.Errorf("a role change sent isTeamManager, which would change it: %v", (*got)[3].Body)
+	}
+}
+
+func TestSetTeamReportDefaults(t *testing.T) {
+	c, got := testClient(t,
+		stub{200, `{"workspaceId":"wsp_1","workspaceName":"Prod","accessLevel":"canView","defaultSavedFilterId":"flt_1","defaultCostAmount":"billed"}`},
+		stub{200, `{"workspaceId":"wsp_1","workspaceName":"Prod","accessLevel":"canView","defaultSavedFilterId":null,"defaultCostAmount":null}`},
+	)
+	ctx := context.Background()
+
+	filter, amount := "flt_1", "billed"
+	set, err := c.SetTeamReportDefaults(ctx, "team_1", "wsp_1", &SetTeamReportDefaultsInput{SavedFilterID: &filter, CostAmount: &amount})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "PUT", "/v1/teams/team_1/workspaces/wsp_1/report-defaults")
+	wantBody(t, (*got)[0], "savedFilterId", "flt_1")
+	wantBody(t, (*got)[0], "costAmount", "billed")
+	if set.DefaultSavedFilterID == nil || *set.DefaultSavedFilterID != "flt_1" || set.DefaultCostAmount == nil || *set.DefaultCostAmount != "billed" {
+		t.Fatalf("decoded %+v", set)
+	}
+
+	cleared, err := c.SetTeamReportDefaults(ctx, "team_1", "wsp_1", &SetTeamReportDefaultsInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"savedFilterId", "costAmount"} {
+		if value, sent := (*got)[1].Body[field]; !sent || value != nil {
+			t.Fatalf("clear sent %v, want an explicit null %s", (*got)[1].Body, field)
+		}
+	}
+	if cleared.DefaultSavedFilterID != nil || cleared.DefaultCostAmount != nil {
+		t.Fatalf("cleared grant %+v", cleared)
 	}
 }
 

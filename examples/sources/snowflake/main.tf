@@ -1,6 +1,7 @@
 # Snowflake: a role, an X-Small warehouse under a monthly resource monitor of 20 credits, the key-pair
-# service user COSTFLUENT, the organization's billing application role, and the connection. Apply it
-# in the organization account, as a user holding the ACCOUNTADMIN and GLOBALORGADMIN roles.
+# service user COSTFLUENT, the organization's billing and usage viewer application roles, and the
+# connection. Apply it in the organization account, as a user holding the ACCOUNTADMIN and
+# GLOBALORGADMIN roles.
 # Written against the snowflakedb/snowflake provider 2.24, its documentation read on 2026-11-27.
 # The vendor credential and the connection's credentials land in Terraform state: keep state in an
 # encrypted backend with restricted access.
@@ -103,11 +104,20 @@ resource "snowflake_grant_account_role" "user" {
   user_name = snowflake_service_user.costfluent.name
 }
 
-# In an account with ORGADMIN enabled instead of an organization account, grant the database role
-# "SNOWFLAKE"."ORGANIZATION_BILLING_VIEWER" with snowflake_grant_database_role as ACCOUNTADMIN.
+# In an account with ORGADMIN enabled instead of an organization account, grant the database roles
+# "SNOWFLAKE"."ORGANIZATION_BILLING_VIEWER" and "SNOWFLAKE"."ORGANIZATION_USAGE_VIEWER" with
+# snowflake_grant_database_role as ACCOUNTADMIN.
 resource "snowflake_grant_application_role" "billing" {
   provider                 = snowflake.globalorgadmin
   application_role_name    = "\"SNOWFLAKE\".\"ORGANIZATION_BILLING_VIEWER\""
+  parent_account_role_name = snowflake_account_role.costfluent.name
+}
+
+# Reads WAREHOUSE_METERING_HISTORY, so Costfluent shows warehouse cost per warehouse. Without it the
+# connection still works, and each day's warehouse cost stays one line per account.
+resource "snowflake_grant_application_role" "usage" {
+  provider                 = snowflake.globalorgadmin
+  application_role_name    = "\"SNOWFLAKE\".\"ORGANIZATION_USAGE_VIEWER\""
   parent_account_role_name = snowflake_account_role.costfluent.name
 }
 
@@ -120,7 +130,12 @@ resource "costfluent_provider" "snowflake" {
     private_key = tls_private_key.costfluent.private_key_pem_pkcs8
   }
 
-  depends_on = [snowflake_grant_account_role.user, snowflake_grant_application_role.billing, snowflake_grant_privileges_to_account_role.warehouse]
+  depends_on = [
+    snowflake_grant_account_role.user,
+    snowflake_grant_application_role.billing,
+    snowflake_grant_application_role.usage,
+    snowflake_grant_privileges_to_account_role.warehouse,
+  ]
 }
 
 resource "costfluent_workspace_provider" "snowflake" {

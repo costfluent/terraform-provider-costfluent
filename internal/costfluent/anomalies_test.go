@@ -41,7 +41,7 @@ func TestListAnomaliesDecodesTheAttribution(t *testing.T) {
 			{"accountId":"111111111111","resourceId":"i-0abc","increase":"412.00000000"},
 			{"accountId":null,"resourceId":"bucket-logs","increase":"3.25000000"}],
 		"attributedSku":"EUC1-BoxUsage:m7i.4xlarge","skuContributors":[
-			{"sku":"EUC1-BoxUsage:m7i.4xlarge","increase":"412.00000000"}]}]}`})
+			{"sku":"EUC1-BoxUsage:m7i.4xlarge","increase":"412.00000000"}],"ownerSegmentId":"seg_1"}]}`})
 
 	list, err := c.ListAnomalies(context.Background(), nil)
 	if err != nil {
@@ -60,6 +60,9 @@ func TestListAnomaliesDecodesTheAttribution(t *testing.T) {
 	if len(a.SkuContributors) != 1 || a.SkuContributors[0].Sku != "EUC1-BoxUsage:m7i.4xlarge" || a.SkuContributors[0].Increase != "412.00000000" {
 		t.Fatalf("decoded SKU contributors %+v", a.SkuContributors)
 	}
+	if a.OwnerSegmentID == nil || *a.OwnerSegmentID != "seg_1" {
+		t.Fatalf("decoded owner %v", a.OwnerSegmentID)
+	}
 }
 
 // An anomaly read from a stack that predates the attribution decodes with none.
@@ -74,7 +77,7 @@ func TestListAnomaliesWithoutTheAttributionDecodesNone(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := list.Data[0]
-	if a.AttributedResourceID != nil || a.AttributedSku != nil || len(a.Contributors) != 0 || len(a.SkuContributors) != 0 {
+	if a.AttributedResourceID != nil || a.AttributedSku != nil || len(a.Contributors) != 0 || len(a.SkuContributors) != 0 || a.OwnerSegmentID != nil {
 		t.Fatalf("decoded %+v", a)
 	}
 }

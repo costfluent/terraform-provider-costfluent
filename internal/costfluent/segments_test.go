@@ -2,6 +2,7 @@ package costfluent
 
 import (
 	"context"
+	"reflect"
 	"testing"
 )
 
@@ -95,6 +96,64 @@ func TestCreateSharedSegmentSendsAMetricSplit(t *testing.T) {
 	if segment.Split == nil || segment.Split.MetricID != "bmt_1" || segment.Split.LabelColumn != "team" ||
 		len(segment.Split.Targets[0].MatchValues) != 2 || segment.Split.Targets[1].MatchPattern != "^data-" {
 		t.Fatalf("decoded %+v", segment.Split)
+	}
+}
+
+// A metric split sends its label pattern and join keys, a tag key only on a tag join, and reads
+// them back.
+func TestCreateSharedSegmentSendsAJoinedMetricSplit(t *testing.T) {
+	c, got := testClient(t, stub{201, `{"id":"seg_3","isShared":true,"label":"Cluster","split":{"method":"metric",
+		"metricId":"bmt_1","labelColumn":"team","labelPattern":"^([a-z]+)-","joinKeys":[
+		{"field":"nodePool","tagKey":null,"labelColumn":"pool"},{"field":"tag","tagKey":"app","labelColumn":"app"}],
+		"targets":[{"segmentId":"seg_1","percent":null,"matchValues":[],"matchPattern":null}]},
+		"createdAt":"2026-10-20T00:00:00Z"}`})
+
+	segment, err := c.CreateSegment(context.Background(), &CreateSegmentInput{
+		WorkspaceID: "ws_1", IsShared: true, Label: "Cluster",
+		Split: &SegmentSplit{Method: SegmentSplitMetric, MetricID: "bmt_1", LabelColumn: "team", LabelPattern: "^([a-z]+)-",
+			JoinKeys: []SegmentSplitJoinKey{
+				{Field: SegmentSplitJoinNodePool, LabelColumn: "pool"},
+				{Field: SegmentSplitJoinTag, TagKey: "app", LabelColumn: "app"},
+			},
+			Targets: []SegmentSplitTarget{{SegmentID: "seg_1"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	split, _ := (*got)[0].Body["split"].(map[string]any)
+	keys, _ := split["joinKeys"].([]any)
+	if split["labelPattern"] != "^([a-z]+)-" || len(keys) != 2 {
+		t.Fatalf("sent split %v", split)
+	}
+	pool, _ := keys[0].(map[string]any)
+	if _, sent := pool["tagKey"]; sent || pool["field"] != "nodePool" || pool["labelColumn"] != "pool" {
+		t.Fatalf("sent node pool key %v", pool)
+	}
+	if tag, _ := keys[1].(map[string]any); tag["field"] != "tag" || tag["tagKey"] != "app" {
+		t.Fatalf("sent tag key %v", tag)
+	}
+	want := []SegmentSplitJoinKey{{Field: "nodePool", LabelColumn: "pool"}, {Field: "tag", TagKey: "app", LabelColumn: "app"}}
+	if segment.Split == nil || segment.Split.LabelPattern != "^([a-z]+)-" || !reflect.DeepEqual(segment.Split.JoinKeys, want) {
+		t.Fatalf("decoded %+v", segment.Split)
+	}
+}
+
+// A metric split without a pattern or join keys sends neither.
+func TestMetricSplitWithoutJoinKeysSendsNeither(t *testing.T) {
+	c, got := testClient(t, stub{201, `{"id":"seg_3","isShared":true,"label":"Cluster","split":null,"createdAt":"2026-10-20T00:00:00Z"}`})
+
+	if _, err := c.CreateSegment(context.Background(), &CreateSegmentInput{
+		WorkspaceID: "ws_1", IsShared: true, Label: "Cluster",
+		Split: &SegmentSplit{Method: SegmentSplitMetric, MetricID: "bmt_1", LabelColumn: "team",
+			Targets: []SegmentSplitTarget{{SegmentID: "seg_1"}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	split, _ := (*got)[0].Body["split"].(map[string]any)
+	for _, absent := range []string{"labelPattern", "joinKeys"} {
+		if _, sent := split[absent]; sent {
+			t.Fatalf("sent %s: %v", absent, split)
+		}
 	}
 }
 

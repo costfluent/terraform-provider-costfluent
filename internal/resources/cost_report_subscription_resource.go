@@ -56,10 +56,11 @@ type CostReportSubscriptionResourceModel struct {
 
 func NewCostReportSubscriptionResource() resource.Resource {
 	return &CostReportSubscriptionResource{managed{name: "cost_report_subscription", needs: Needs{
-		Create: []costfluent.Capability{costfluent.CapabilityManageCostReportSubscriptions, costfluent.CapabilityViewCostReportSubscriptions},
-		Read:   []costfluent.Capability{costfluent.CapabilityViewCostReportSubscriptions},
-		Update: []costfluent.Capability{costfluent.CapabilityManageCostReportSubscriptions, costfluent.CapabilityViewCostReportSubscriptions},
-		Delete: []costfluent.Capability{costfluent.CapabilityManageCostReportSubscriptions},
+		Create:      []costfluent.Capability{costfluent.CapabilityManageCostReportSubscriptions, costfluent.CapabilityViewCostReportSubscriptions},
+		Read:        []costfluent.Capability{costfluent.CapabilityViewCostReportSubscriptions},
+		Update:      []costfluent.Capability{costfluent.CapabilityManageCostReportSubscriptions, costfluent.CapabilityViewCostReportSubscriptions},
+		Delete:      []costfluent.Capability{costfluent.CapabilityManageCostReportSubscriptions},
+		Conditional: []Conditional{{Capability: costfluent.CapabilityViewSavingsItems, Sent: sentWithSavingsBlock}},
 	}}}
 }
 

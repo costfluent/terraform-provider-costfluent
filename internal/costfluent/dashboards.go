@@ -26,6 +26,9 @@ type Dashboard struct {
 	Tags []string `json:"tags"`
 	// OwnerID is the member answerable for it; nil when none is named.
 	OwnerID *string `json:"ownerId,omitempty"`
+	// Restricted is true when only the principals its access list names reach it
+	// (GetDashboardAccess).
+	Restricted bool `json:"restricted"`
 	// Context is the comparison and grouping the dashboard lends its report widgets.
 	Context   DashboardContext `json:"context"`
 	Widgets   []Widget         `json:"widgets"`
@@ -37,20 +40,21 @@ type Dashboard struct {
 
 func (d *Dashboard) setETag(etag string) { d.ETag = etag }
 
-// DashboardContext is the comparison and grouping a dashboard lends its report widgets: the
-// comparison every report widget without its own reads, the grouping only the widgets whose
-// UseDashboardGrouping is true. A write naming a context replaces both members whole, so a nil
-// member clears it.
+// DashboardContext is the comparison, grouping and amount a dashboard lends its report widgets:
+// the comparison every report widget without its own reads, the grouping only the widgets whose
+// UseDashboardGrouping is true, and the amount every report widget reads in place of its report's.
+// A write naming a context replaces every member whole, so a nil member clears it.
 type DashboardContext struct {
 	// ComparisonMode is "previousPeriod" or "samePeriodLastYear"; nil compares nothing.
 	ComparisonMode *string `json:"comparisonMode,omitempty"`
 	// GroupBy is up to four slots as a cost report's GroupBy takes them; empty for none.
 	GroupBy []Grouping `json:"groupBy,omitempty"`
+	// Amount is "billed", "effective", "list" or "contracted"; nil reads each report's own.
+	Amount *string `json:"amount,omitempty"`
 }
 
-// Widget types, spelled the same by a create and a read. WidgetTypeBudget is read only: the API
-// refuses to create a budget widget until a release that reads one is everywhere, and reads it
-// with no report, display or content.
+// Widget types, spelled the same by a create and a read. A budget widget names its budget in
+// BudgetID and has no report, display, content or options.
 const (
 	WidgetTypeCostReport = "costReport"
 	WidgetTypeText       = "text"
@@ -72,6 +76,9 @@ type Widget struct {
 	// CostReportID is the report a report widget renders; nil on a text or budget widget or once
 	// the report is deleted.
 	CostReportID *string `json:"costReportId,omitempty"`
+	// BudgetID is the budget a budget widget shows; nil on a report or text widget or once the
+	// budget is deleted.
+	BudgetID *string `json:"budgetId,omitempty"`
 	// Display is how a report widget draws its report; nil on a text or budget widget.
 	Display *string `json:"display,omitempty"`
 	// Content is a text widget's words; nil on a report or budget widget.
@@ -121,7 +128,8 @@ type WidgetRange struct {
 	// StartDate and EndDate are the days of a custom window, as YYYY-MM-DD.
 	StartDate *string `json:"startDate,omitempty"`
 	EndDate   *string `json:"endDate,omitempty"`
-	// DateBin is "day", "week", "month", "quarter" or "cumulative".
+	// DateBin is "hour", "day", "week", "month", "quarter" or "cumulative"; "hour" reads the UTC
+	// hours of the connections that keep hourly cost.
 	DateBin *string `json:"dateBin,omitempty"`
 	// ComparisonMode is "previousPeriod" or "samePeriodLastYear", which turns the widget's comparison on.
 	ComparisonMode *string `json:"comparisonMode,omitempty"`
@@ -394,10 +402,12 @@ func (c *Client) GetDashboardWidgetData(ctx context.Context, workspaceID, dashbo
 
 // CreateDashboardWidgetInput adds a widget to a dashboard. A report widget (Type empty or
 // WidgetTypeCostReport) names CostReportID and may set Display, which defaults to chart; a text
-// widget (WidgetTypeText) sets Content, at most 10,000 characters, and neither of the others.
+// widget (WidgetTypeText) sets Content, at most 10,000 characters, and neither of the others; a
+// budget widget (WidgetTypeBudget) names BudgetID alone.
 type CreateDashboardWidgetInput struct {
 	Type         string         `json:"type,omitempty"`
 	CostReportID *string        `json:"costReportId,omitempty"`
+	BudgetID     *string        `json:"budgetId,omitempty"`
 	Display      *string        `json:"display,omitempty"`
 	Content      *string        `json:"content,omitempty"`
 	Title        string         `json:"title"`

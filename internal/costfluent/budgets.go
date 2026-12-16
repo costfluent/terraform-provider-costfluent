@@ -42,6 +42,14 @@ type Budget struct {
 	SegmentID *string `json:"segmentId,omitempty"`
 	// CostReportID is the saved cost report the budget measures, if any. Exclusive with SegmentID.
 	CostReportID *string `json:"costReportId,omitempty"`
+	// CostAmount is the cost a workspace or segment cost budget counts, one of the Amount constants,
+	// AmountEffective when none was chosen; nil on a budget over a saved cost report, which counts its
+	// report's amount, and on a usage budget.
+	CostAmount *string `json:"costAmount,omitempty"`
+	// AmountUnstated, on a budget counting AmountList or AmountContracted, names each provider whose
+	// rows this period state no such amount, with their effective cost, which CurrentSpend leaves out.
+	// GetBudget fills it; a list, a create and an update leave it empty.
+	AmountUnstated []ProviderUnstatedCost `json:"amountUnstated,omitempty"`
 	// CurrentSpend, BudgetedToDate, ProjectedSpend and PercentUsed are unset when the API sends
 	// them as null: the spend is not computed, or, for all but CurrentSpend, there is no current
 	// period. They are left out when written rather than written as an empty amount or 0, which
@@ -252,6 +260,9 @@ type CreateBudgetInput struct {
 	Lines []BudgetLineInput `json:"lines,omitempty"`
 	// CarryOn false ends the budget with its last stored period; nil carries the last amount on.
 	CarryOn *bool `json:"carryOn,omitempty"`
+	// CostAmount is the cost a workspace or segment cost budget counts, one of the Amount constants,
+	// AmountEffective when nil. The API refuses it on a budget over CostReportID and on a usage budget.
+	CostAmount *string `json:"costAmount,omitempty"`
 }
 
 // CreateBudget creates a new budget
@@ -300,6 +311,11 @@ type UpdateBudgetInput struct {
 	ClearSplit bool               `json:"clearSplit,omitempty"`
 	// CarryOn sets whether the last amount carries on after the last stored period; nil leaves it.
 	CarryOn *bool `json:"carryOn,omitempty"`
+	// CostAmount sets the cost a workspace or segment cost budget counts, one of the Amount
+	// constants, AmountEffective returning it to the default; nil leaves it. The API refuses it on a
+	// budget over a saved cost report and on a usage budget, and clears it when CostReportID moves the
+	// budget onto a report.
+	CostAmount *string `json:"costAmount,omitempty"`
 }
 
 // UpdateBudget updates an existing budget

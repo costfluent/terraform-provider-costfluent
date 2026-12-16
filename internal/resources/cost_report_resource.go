@@ -3,6 +3,7 @@ package resources
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -75,20 +76,27 @@ var costReportGroupingAttrTypes = map[string]attr.Type{
 }
 
 type CostReportSettingsModel struct {
-	Amortize            types.Bool   `tfsdk:"amortize"`
-	Amount              types.String `tfsdk:"amount"`
-	IncludeCredits      types.Bool   `tfsdk:"include_credits"`
-	IncludeRefunds      types.Bool   `tfsdk:"include_refunds"`
-	IncludeTax          types.Bool   `tfsdk:"include_tax"`
-	ShowForecast        types.Bool   `tfsdk:"show_forecast"`
-	CompareToLastPeriod types.Bool   `tfsdk:"compare_to_last_period"`
-	Measure             types.String `tfsdk:"measure"`
-	UnitCostMetricID    types.String `tfsdk:"unit_cost_metric_id"`
-	UnitCostLabelFilter types.List   `tfsdk:"unit_cost_label_filter"`
-	UnitCostCalculation types.String `tfsdk:"unit_cost_calculation"`
-	UnitCostScale       types.Int64  `tfsdk:"unit_cost_scale"`
-	ComparisonMode      types.String `tfsdk:"comparison_mode"`
-	IncludeEstimates    types.Bool   `tfsdk:"include_estimates"`
+	Amortize                   types.Bool   `tfsdk:"amortize"`
+	Amount                     types.String `tfsdk:"amount"`
+	IncludeCredits             types.Bool   `tfsdk:"include_credits"`
+	IncludeRefunds             types.Bool   `tfsdk:"include_refunds"`
+	IncludeTax                 types.Bool   `tfsdk:"include_tax"`
+	ShowForecast               types.Bool   `tfsdk:"show_forecast"`
+	CompareToLastPeriod        types.Bool   `tfsdk:"compare_to_last_period"`
+	Measure                    types.String `tfsdk:"measure"`
+	UnitCostMetricID           types.String `tfsdk:"unit_cost_metric_id"`
+	UnitCostLabelFilter        types.List   `tfsdk:"unit_cost_label_filter"`
+	UnitCostCalculation        types.String `tfsdk:"unit_cost_calculation"`
+	UnitCostScale              types.Int64  `tfsdk:"unit_cost_scale"`
+	ComparisonMode             types.String `tfsdk:"comparison_mode"`
+	IncludeEstimates           types.Bool   `tfsdk:"include_estimates"`
+	ShowChangePoints           types.Bool   `tfsdk:"show_change_points"`
+	ChangePointsIgnoreWeekends types.Bool   `tfsdk:"change_points_ignore_weekends"`
+	Series                     types.List   `tfsdk:"series"`
+	Formula                    types.String `tfsdk:"formula"`
+	ForecastByGroup            types.Bool   `tfsdk:"forecast_by_group"`
+	UnitCostTargetMin          types.String `tfsdk:"unit_cost_target_min"`
+	UnitCostTargetMax          types.String `tfsdk:"unit_cost_target_max"`
 }
 
 type CostReportUnitCostLabelModel struct {
@@ -106,7 +114,7 @@ func NewCostReportResource() resource.Resource {
 		Create:      []costfluent.Capability{costfluent.CapabilityCreateCostReport, costfluent.CapabilityViewCostReports},
 		Read:        []costfluent.Capability{costfluent.CapabilityViewCostReports},
 		Update:      []costfluent.Capability{costfluent.CapabilityUpdateCostReport, costfluent.CapabilityViewCostReports},
-		Delete:      []costfluent.Capability{costfluent.CapabilityDeleteCostReport},
+		Delete:      []costfluent.Capability{costfluent.CapabilityDeleteCostReport, costfluent.CapabilityViewCostReports},
 		Conditional: []Conditional{{Capability: costfluent.CapabilityViewCosts, Sent: sentForCQL(path.MatchRoot("filter"))}},
 	}}}
 }
@@ -170,9 +178,10 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"Left out, the report keeps its axis while its chart can draw it and draws by date otherwise.",
 			},
 			"date_bin": schema.StringAttribute{
-				Optional:    true,
-				Computed:    true,
-				Description: "Bucket size the cost is grouped into over time.",
+				Optional: true,
+				Computed: true,
+				Description: "Bucket size the cost is grouped into over time: `hour` (the UTC hours of the connections " +
+					"that keep hourly cost), `day`, `week`, `month`, `quarter` or `cumulative`.",
 			},
 			"date_interval": schema.StringAttribute{
 				Optional: true,
@@ -245,9 +254,11 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 						},
 						"key": schema.StringAttribute{
 							Optional: true,
-							Description: fmt.Sprintf("What the dimension needs to name a group, and only Tag and "+
-								"VirtualTag take one: the tag key, at most %d characters, for Tag; the `id` of a "+
-								"`costfluent_virtual_tag`, not its `key`, for VirtualTag.", costReportMaxGroupingKeyLength),
+							Description: fmt.Sprintf("What the dimension needs to name a group, and only Tag, "+
+								"VirtualTag and LookupColumn take one: the tag key, at most %d characters, for Tag; the "+
+								"`id` of a `costfluent_virtual_tag`, not its `key`, for VirtualTag; the `id` of a "+
+								"`costfluent_allocation_lookup` and one of its column names, joined by a dot, for "+
+								"LookupColumn.", costReportMaxGroupingKeyLength),
 						},
 					},
 				},
@@ -258,7 +269,8 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 				Description: "What the report counts and what it charts beside it. `amount` (or `amortize`), `include_credits`, " +
 					"`include_refunds` and `include_tax` decide which money the report counts; `measure` chooses whether it " +
 					"charts that cost, a usage or a count; `show_forecast`, `compare_to_last_period` and `comparison_mode` " +
-					"draw a forecast and a comparison beside it, and the `unit_cost_*` settings a unit cost, none of which " +
+					"draw a forecast and a comparison beside it, `show_change_points` marks where the total moved to a new " +
+					"level, and the `unit_cost_*` settings a unit cost, none of which " +
 					"changes the money counted. A setting left out takes the workspace's report default on create and keeps " +
 					"the report's own on update, and a comparison window set in the app is kept.",
 				Attributes: map[string]schema.Attribute{
@@ -295,11 +307,60 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 							"data read through the API stays billed cost whatever it says. Left out, a new report takes " +
 							"the workspace's default, on unless turned off, and an update keeps the report's own.",
 					},
+					"show_change_points": schema.BoolAttribute{
+						Optional: true,
+						Computed: true,
+						Description: "Whether the report marks where its total per period moved to a new level and stayed " +
+							"there, at most five, on its chart and in its data. Left out, a new report has them off and " +
+							"an update keeps the report's own.",
+					},
+					"change_points_ignore_weekends": schema.BoolAttribute{
+						Optional: true,
+						Computed: true,
+						Description: "Whether change points leave Saturdays and Sundays out of a daily report, so a " +
+							"workload that sleeps at weekends is no change. True needs `show_change_points`, and " +
+							"turning change points off turns this off with them. Left out, a new report has it off " +
+							"and an update keeps the report's own.",
+					},
+					"forecast_by_group": schema.BoolAttribute{
+						Optional: true,
+						Computed: true,
+						Description: "Whether a `line` chart grouped by at least one dimension forecasts each group it " +
+							"draws, the remainder none, from that group's own history, so the groups need not add up " +
+							"to the total's forecast. True needs `show_forecast`, and turning the forecast off turns " +
+							"this off with it. Any other chart keeps it and draws the total's forecast. Left out, a " +
+							"new report has it off and an update keeps the report's own.",
+					},
+					// Not computed: the API takes the band as sent with the unit cost metric, so a bound
+					// left out of the configuration is open, not the report's own.
+					"unit_cost_target_min": schema.StringAttribute{
+						Optional: true,
+						Description: "The low end of the unit cost's target band, as a decimal string (\"0.05\"), in " +
+							"the figure's terms: a cost per `unit_cost_scale` units of the metric for `perUnit`, never " +
+							"below zero, or a gross margin in percent for `grossMargin`, which may be below zero. Needs " +
+							"`unit_cost_metric_id`; `metricValue` takes no band. Unset leaves the low end open.",
+						Validators: []validator.String{signedDecimal()},
+					},
+					"unit_cost_target_max": schema.StringAttribute{
+						Optional: true,
+						Description: "The high end of the unit cost's target band, at least `unit_cost_target_min`, " +
+							"in the same terms. Unset leaves the high end open.",
+						Validators: []validator.String{signedDecimal()},
+					},
+					"series": costReportSeriesSchema(),
+					"formula": schema.StringAttribute{
+						Optional: true,
+						Description: "What the report charts over its own cost, `A`, and its `series`, such as " +
+							"`(A + B) / C` or `(A - B) / B`: the letters, numbers, `+`, `-`, `*`, `/` and parentheses. " +
+							"A bin whose figure has no reading, such as a zero divisor, has none rather than zero. " +
+							"Not beside `unit_cost_metric_id`. Unset charts the report's own cost.",
+						Validators: []validator.String{stringvalidator.LengthBetween(1, 200)},
+					},
 					"measure": schema.StringAttribute{
 						Optional: true,
 						Computed: true,
 						Description: "What the report charts: `cost`, `usage` (the consumed quantity, each unit apart) or " +
-							"`count` (distinct resources). A count has no `Cumulative` date bin. Defaults to `cost`.",
+							"`count` (distinct resources). A count has no `cumulative` date bin. Defaults to `cost`.",
 						Validators: []validator.String{
 							stringvalidator.OneOf(costfluent.MeasureCost, costfluent.MeasureUsage, costfluent.MeasureCount),
 						},
@@ -307,7 +368,7 @@ func (r *CostReportResource) Schema(_ context.Context, _ resource.SchemaRequest,
 					"unit_cost_metric_id": schema.StringAttribute{
 						Optional: true,
 						Description: "A `costfluent_business_metric` of the report's workspace to chart beside the report, " +
-							"bin by bin, as `unit_cost_calculation` says. Needs a date bin other than `Cumulative` and a " +
+							"bin by bin, as `unit_cost_calculation` says. Needs a date bin other than `cumulative` and a " +
 							"measure the calculation charts. Unset charts the measure alone and returns the calculation " +
 							"and scale to `perUnit` and `1`.",
 						Validators: []validator.String{
@@ -426,10 +487,14 @@ const (
 	costReportMaxGroupingKeyLength = 142
 	costReportMaxLabelFilterValues = 100
 
-	groupingDimensionTag        = "Tag"
-	groupingDimensionVirtualTag = "VirtualTag"
-	virtualTagIDPrefix          = "vtag_"
-	virtualTagIDPayloadLength   = 22
+	groupingDimensionTag          = "Tag"
+	groupingDimensionVirtualTag   = "VirtualTag"
+	groupingDimensionLookupColumn = "LookupColumn"
+	virtualTagIDPrefix            = "vtag_"
+	publicIDPayloadLength         = 22
+	lookupIDPrefix                = "alk_"
+	// The API's limit on a lookup table's column name.
+	lookupMaxColumnNameLength = 64
 )
 
 // ValidateConfig refuses at plan the grouping slots and unit cost label filters the API refuses at
@@ -445,10 +510,16 @@ func (r *CostReportResource) ValidateConfig(ctx context.Context, req resource.Va
 		UnhandledNullAsEmpty: true, UnhandledUnknownAsEmpty: true,
 	})...)
 	validateUnitCostLabelFilter(ctx, settings.UnitCostLabelFilter, path.Root("settings").AtName("unit_cost_label_filter"), &resp.Diagnostics)
+	validateCostReportSeries(ctx, settings.Series, path.Root("settings").AtName("series"), &resp.Diagnostics)
+	if !settings.Formula.IsNull() && !settings.UnitCostMetricID.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("settings").AtName("formula"), "Invalid cost report settings",
+			"A report charts a formula or a unit cost, not both: remove formula or unit_cost_metric_id.")
+	}
 }
 
-// validateCostReportGrouping holds each slot to the API's rules: Tag and VirtualTag name a key, a
-// VirtualTag one shaped as a virtual tag id, no other dimension one, and no dimension and key twice,
+// validateCostReportGrouping holds each slot to the API's rules: Tag, VirtualTag and LookupColumn
+// name a key, a VirtualTag one shaped as a virtual tag id and a LookupColumn one as a lookup table's
+// id and column, no other dimension one, and no dimension and key twice,
 // which also keeps Segment to one slot. The API reads the dimension ignoring case, the key as written
 // and an empty key as none.
 func validateCostReportGrouping(ctx context.Context, list types.List, diags *diag.Diagnostics) {
@@ -480,10 +551,12 @@ func validateCostReportGrouping(ctx context.Context, list types.List, diags *dia
 }
 
 func groupingKeyProblem(dimension, key string) string {
-	keyed := dimension == groupingDimensionTag || dimension == groupingDimensionVirtualTag
+	keyed := dimension == groupingDimensionTag || dimension == groupingDimensionVirtualTag ||
+		dimension == groupingDimensionLookupColumn
 	switch {
 	case !keyed && key != "":
-		return fmt.Sprintf("only %s and %s take a key; %s does not", groupingDimensionTag, groupingDimensionVirtualTag, dimension)
+		return fmt.Sprintf("only %s, %s and %s take a key; %s does not",
+			groupingDimensionTag, groupingDimensionVirtualTag, groupingDimensionLookupColumn, dimension)
 	case !keyed:
 		return ""
 	case strings.TrimSpace(key) == "":
@@ -493,16 +566,33 @@ func groupingKeyProblem(dimension, key string) string {
 	case dimension == groupingDimensionVirtualTag && !isVirtualTagID(key):
 		return fmt.Sprintf("grouping by %s names the virtual tag's id (%s...), not its key %q",
 			groupingDimensionVirtualTag, virtualTagIDPrefix, key)
+	case dimension == groupingDimensionLookupColumn && !isLookupColumn(key):
+		return fmt.Sprintf("grouping by %s names a lookup table's id and one of its columns, joined by a dot "+
+			"(%s....team), not %q", groupingDimensionLookupColumn, lookupIDPrefix, key)
 	}
 	return ""
+}
+
+// isLookupColumn is whether key is a lookup table's id, a dot and a column name the API takes: the
+// id ends at the first dot, since it holds none and a column name may.
+func isLookupColumn(key string) bool {
+	id, column, found := strings.Cut(key, ".")
+	return found && isPublicID(id, lookupIDPrefix) && strings.TrimSpace(column) != "" &&
+		utf16Length(column) <= lookupMaxColumnNameLength
 }
 
 // isVirtualTagID is whether id has the case-sensitive prefix and the base64url payload of a
 // virtual tag id. The API also requires the payload's last character to be the canonical spelling
 // of its GUID, which this leaves to the API.
 func isVirtualTagID(id string) bool {
-	payload, prefixed := strings.CutPrefix(id, virtualTagIDPrefix)
-	if !prefixed || len(payload) != virtualTagIDPayloadLength {
+	return isPublicID(id, virtualTagIDPrefix)
+}
+
+// isPublicID is whether id has the case-sensitive prefix and a base64url payload of a public id's
+// length.
+func isPublicID(id, prefix string) bool {
+	payload, prefixed := strings.CutPrefix(id, prefix)
+	if !prefixed || len(payload) != publicIDPayloadLength {
 		return false
 	}
 	for _, c := range payload {
@@ -719,6 +809,7 @@ func (r *CostReportResource) Update(ctx context.Context, req resource.UpdateRequ
 	input.ClearSavedFilter = plan.SavedFilterID.IsNull() && !state.SavedFilterID.IsNull()
 	input.ClearStartDate = plan.StartDate.IsNull() && !state.StartDate.IsNull()
 	input.ClearEndDate = plan.EndDate.IsNull() && !state.EndDate.IsNull()
+	removeUnconfiguredSeries(ctx, plan.Settings, state.Settings, input.Settings, &resp.Diagnostics)
 
 	if resp.Diagnostics.HasError() {
 		return
@@ -748,8 +839,15 @@ func (r *CostReportResource) Update(ctx context.Context, req resource.UpdateRequ
 		}
 	}
 
-	report, err := r.client.UpdateCostReport(
-		ctx, state.WorkspaceID.ValueString(), state.ID.ValueString(), input, version)
+	workspaceID, id := state.WorkspaceID.ValueString(), state.ID.ValueString()
+	var report *costfluent.CostReport
+	err := retryWhenUnchanged(version, func(condition costfluent.RequestOption) error {
+		var err error
+		report, err = r.client.UpdateCostReport(ctx, workspaceID, id, input, condition)
+		return err
+	}, func() (string, bool, error) {
+		return r.readUnchanged(ctx, workspaceID, id, state, &resp.Diagnostics)
+	})
 	if changedOutsideTerraform(err, &resp.Diagnostics, "Cost report", false) {
 		return
 	}
@@ -825,6 +923,25 @@ func resetByReplacingItsMetric(
 	return false, diags
 }
 
+// readUnchanged reads the report again for retryWhenUnchanged: its version, and whether it reads as
+// before does in everything Terraform manages. Restricting the report or changing who it is shared
+// with moves its version without changing any of that.
+func (r *CostReportResource) readUnchanged(
+	ctx context.Context, workspaceID, id string, before CostReportResourceModel, diags *diag.Diagnostics,
+) (string, bool, error) {
+	report, err := r.client.GetCostReport(ctx, workspaceID, id)
+	if err != nil {
+		return "", false, err
+	}
+	read := before
+	if d := mapCostReportToModel(ctx, r.client, report, &read); d.HasError() {
+		diags.Append(d...)
+		return "", false, errNotCompared
+	}
+	read.UpdatedAt = before.UpdatedAt
+	return report.ETag, sameAttributes(read, before), nil
+}
+
 func (r *CostReportResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state CostReportResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -832,7 +949,12 @@ func (r *CostReportResource) Delete(ctx context.Context, req resource.DeleteRequ
 		return
 	}
 
-	err := r.client.DeleteCostReport(ctx, state.WorkspaceID.ValueString(), state.ID.ValueString(), ifMatch(ctx, req.Private, &resp.Diagnostics))
+	workspaceID, id := state.WorkspaceID.ValueString(), state.ID.ValueString()
+	err := retryWhenUnchanged(ifMatch(ctx, req.Private, &resp.Diagnostics), func(condition costfluent.RequestOption) error {
+		return r.client.DeleteCostReport(ctx, workspaceID, id, condition)
+	}, func() (string, bool, error) {
+		return r.readUnchanged(ctx, workspaceID, id, state, &resp.Diagnostics)
+	})
 	if costfluent.IsNotFound(err) || changedOutsideTerraform(err, &resp.Diagnostics, "Cost report", true) {
 		return
 	}
@@ -948,6 +1070,13 @@ func upgradeCostReportStateV0(ctx context.Context, req resource.UpgradeStateRequ
 		attrs["unit_cost_scale"] = types.Int64Null()
 		attrs["comparison_mode"] = types.StringNull()
 		attrs["include_estimates"] = types.BoolNull()
+		attrs["show_change_points"] = types.BoolNull()
+		attrs["change_points_ignore_weekends"] = types.BoolNull()
+		attrs["series"] = types.ListNull(costReportSeriesType)
+		attrs["formula"] = types.StringNull()
+		attrs["forecast_by_group"] = types.BoolNull()
+		attrs["unit_cost_target_min"] = types.StringNull()
+		attrs["unit_cost_target_max"] = types.StringNull()
 		settings, diags = types.ObjectValue(costReportSettingsAttrTypes, attrs)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
@@ -1044,20 +1173,27 @@ func applyCostReportOptionals(
 		// A flag left out of the configuration is not sent, so a new report takes the workspace's
 		// default for it and an update keeps the report's own.
 		optionals.Settings = &costfluent.CostReportSettingsInput{
-			Amortize:            knownBoolAttr(settings.Amortize),
-			Amount:              settings.Amount.ValueString(),
-			IncludeCredits:      knownBoolAttr(settings.IncludeCredits),
-			IncludeRefunds:      knownBoolAttr(settings.IncludeRefunds),
-			IncludeTax:          knownBoolAttr(settings.IncludeTax),
-			ShowForecast:        knownBoolAttr(settings.ShowForecast),
-			CompareToLastPeriod: knownBoolAttr(settings.CompareToLastPeriod),
-			Measure:             settings.Measure.ValueString(),
-			UnitCostMetricID:    knownString(settings.UnitCostMetricID),
-			UnitCostLabelFilter: unitCostLabelFilter(ctx, settings.UnitCostLabelFilter, diags),
-			UnitCostCalculation: settings.UnitCostCalculation.ValueString(),
-			UnitCostScale:       knownInt(settings.UnitCostScale),
-			ComparisonMode:      settings.ComparisonMode.ValueString(),
-			IncludeEstimates:    knownBoolAttr(settings.IncludeEstimates),
+			Amortize:                   knownBoolAttr(settings.Amortize),
+			Amount:                     settings.Amount.ValueString(),
+			IncludeCredits:             knownBoolAttr(settings.IncludeCredits),
+			IncludeRefunds:             knownBoolAttr(settings.IncludeRefunds),
+			IncludeTax:                 knownBoolAttr(settings.IncludeTax),
+			ShowForecast:               knownBoolAttr(settings.ShowForecast),
+			CompareToLastPeriod:        knownBoolAttr(settings.CompareToLastPeriod),
+			Measure:                    settings.Measure.ValueString(),
+			UnitCostMetricID:           knownString(settings.UnitCostMetricID),
+			UnitCostLabelFilter:        unitCostLabelFilter(ctx, settings.UnitCostLabelFilter, diags),
+			UnitCostCalculation:        settings.UnitCostCalculation.ValueString(),
+			UnitCostScale:              knownInt(settings.UnitCostScale),
+			ComparisonMode:             settings.ComparisonMode.ValueString(),
+			IncludeEstimates:           knownBoolAttr(settings.IncludeEstimates),
+			ShowChangePoints:           knownBoolAttr(settings.ShowChangePoints),
+			ChangePointsIgnoreWeekends: knownBoolAttr(settings.ChangePointsIgnoreWeekends),
+			Series:                     costReportSeriesInput(ctx, settings.Series, diags),
+			Formula:                    knownString(settings.Formula),
+			ForecastByGroup:            knownBoolAttr(settings.ForecastByGroup),
+			UnitCostTargetMin:          knownDecimal(settings.UnitCostTargetMin),
+			UnitCostTargetMax:          knownDecimal(settings.UnitCostTargetMax),
 		}
 	}
 
@@ -1117,20 +1253,27 @@ func mapCostReportToModel(
 		diags.Append(model.Settings.As(ctx, &prior, basetypes.ObjectAsOptions{})...)
 	}
 	settings, settingDiags := types.ObjectValueFrom(ctx, costReportSettingsAttrTypes, CostReportSettingsModel{
-		Amortize:            types.BoolValue(report.Settings.Amortize),
-		Amount:              types.StringValue(report.Settings.Amount),
-		IncludeCredits:      types.BoolValue(report.Settings.IncludeCredits),
-		IncludeRefunds:      types.BoolValue(report.Settings.IncludeRefunds),
-		IncludeTax:          types.BoolValue(report.Settings.IncludeTax),
-		ShowForecast:        types.BoolValue(report.Settings.ShowForecast),
-		CompareToLastPeriod: types.BoolValue(report.Settings.CompareToLastPeriod),
-		Measure:             types.StringValue(report.Settings.Measure),
-		UnitCostMetricID:    types.StringPointerValue(report.Settings.UnitCostMetricID),
-		UnitCostLabelFilter: unitCostLabelList(ctx, prior.UnitCostLabelFilter, report.Settings.UnitCostLabelFilter, &diags),
-		UnitCostCalculation: types.StringValue(report.Settings.UnitCostCalculation),
-		UnitCostScale:       types.Int64Value(int64(report.Settings.UnitCostScale)),
-		ComparisonMode:      types.StringValue(report.Settings.ComparisonMode),
-		IncludeEstimates:    types.BoolValue(report.Settings.IncludeEstimates),
+		Amortize:                   types.BoolValue(report.Settings.Amortize),
+		Amount:                     types.StringValue(report.Settings.Amount),
+		IncludeCredits:             types.BoolValue(report.Settings.IncludeCredits),
+		IncludeRefunds:             types.BoolValue(report.Settings.IncludeRefunds),
+		IncludeTax:                 types.BoolValue(report.Settings.IncludeTax),
+		ShowForecast:               types.BoolValue(report.Settings.ShowForecast),
+		CompareToLastPeriod:        types.BoolValue(report.Settings.CompareToLastPeriod),
+		Measure:                    types.StringValue(report.Settings.Measure),
+		UnitCostMetricID:           types.StringPointerValue(report.Settings.UnitCostMetricID),
+		UnitCostLabelFilter:        unitCostLabelList(ctx, prior.UnitCostLabelFilter, report.Settings.UnitCostLabelFilter, &diags),
+		UnitCostCalculation:        types.StringValue(report.Settings.UnitCostCalculation),
+		UnitCostScale:              types.Int64Value(int64(report.Settings.UnitCostScale)),
+		ComparisonMode:             types.StringValue(report.Settings.ComparisonMode),
+		IncludeEstimates:           types.BoolValue(report.Settings.IncludeEstimates),
+		ShowChangePoints:           types.BoolValue(report.Settings.ShowChangePoints),
+		ChangePointsIgnoreWeekends: types.BoolValue(report.Settings.ChangePointsIgnoreWeekends),
+		Series:                     costReportSeriesList(ctx, client, prior.Series, report.Settings.Series, &diags),
+		Formula:                    types.StringPointerValue(report.Settings.Formula),
+		ForecastByGroup:            types.BoolValue(report.Settings.ForecastByGroup),
+		UnitCostTargetMin:          keptBound(prior.UnitCostTargetMin, report.Settings.UnitCostTargetMin),
+		UnitCostTargetMax:          keptBound(prior.UnitCostTargetMax, report.Settings.UnitCostTargetMax),
 	})
 	diags.Append(settingDiags...)
 	model.Settings = settings
@@ -1276,18 +1419,50 @@ func knownInt(value types.Int64) *int {
 }
 
 var costReportSettingsAttrTypes = map[string]attr.Type{
-	"amortize":               types.BoolType,
-	"amount":                 types.StringType,
-	"include_credits":        types.BoolType,
-	"include_refunds":        types.BoolType,
-	"include_tax":            types.BoolType,
-	"show_forecast":          types.BoolType,
-	"compare_to_last_period": types.BoolType,
-	"measure":                types.StringType,
-	"unit_cost_metric_id":    types.StringType,
-	"unit_cost_label_filter": types.ListType{ElemType: types.ObjectType{AttrTypes: costReportUnitCostLabelAttrTypes}},
-	"unit_cost_calculation":  types.StringType,
-	"unit_cost_scale":        types.Int64Type,
-	"comparison_mode":        types.StringType,
-	"include_estimates":      types.BoolType,
+	"amortize":                      types.BoolType,
+	"amount":                        types.StringType,
+	"include_credits":               types.BoolType,
+	"include_refunds":               types.BoolType,
+	"include_tax":                   types.BoolType,
+	"show_forecast":                 types.BoolType,
+	"compare_to_last_period":        types.BoolType,
+	"measure":                       types.StringType,
+	"unit_cost_metric_id":           types.StringType,
+	"unit_cost_label_filter":        types.ListType{ElemType: types.ObjectType{AttrTypes: costReportUnitCostLabelAttrTypes}},
+	"unit_cost_calculation":         types.StringType,
+	"unit_cost_scale":               types.Int64Type,
+	"comparison_mode":               types.StringType,
+	"include_estimates":             types.BoolType,
+	"show_change_points":            types.BoolType,
+	"change_points_ignore_weekends": types.BoolType,
+	"series":                        types.ListType{ElemType: costReportSeriesType},
+	"formula":                       types.StringType,
+	"unit_cost_target_min":          types.StringType,
+	"unit_cost_target_max":          types.StringType,
+	"forecast_by_group":             types.BoolType,
+}
+
+// knownDecimal is a configured decimal as the API takes it; nil while it is unset or unknown.
+func knownDecimal(value types.String) *costfluent.Decimal {
+	if value.IsNull() || value.IsUnknown() {
+		return nil
+	}
+	d := costfluent.Decimal(value.ValueString())
+	return &d
+}
+
+// keptBound is a target bound for state: the configured spelling while the API answers the same
+// number at its eight decimals, and null when it answers none.
+func keptBound(prior types.String, answered *costfluent.Decimal) types.String {
+	if answered == nil {
+		return types.StringNull()
+	}
+	return keepDecimal(prior, *answered)
+}
+
+// signedDecimalPattern is a decimal as the API takes one, below zero too: digits and at most eight decimals.
+var signedDecimalPattern = regexp.MustCompile(`^-?[0-9]+(\.[0-9]{1,8})?$`)
+
+func signedDecimal() validator.String {
+	return stringvalidator.RegexMatches(signedDecimalPattern, "must be a decimal with at most eight decimals, such as 0.05 or -10")
 }

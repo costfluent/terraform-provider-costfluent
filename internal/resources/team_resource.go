@@ -34,7 +34,9 @@ type TeamResourceModel struct {
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
 	Visibility  types.String `tfsdk:"visibility"`
-	CreatedAt   types.String `tfsdk:"created_at"`
+	// AnomalyAppIDs are the channels an anomaly of the team's segments goes to when the segment names none.
+	AnomalyAppIDs types.Set    `tfsdk:"anomaly_app_ids"`
+	CreatedAt     types.String `tfsdk:"created_at"`
 }
 
 // teamDescription is a description the API stores as sent: it trims the whitespace .NET's
@@ -102,6 +104,9 @@ func (r *TeamResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
+			"anomaly_app_ids": anomalyAppIDsAttribute("The notification channels an anomaly goes to when most of its " +
+				"increase is one of the team's segments and that segment names none of its own, beside the " +
+				"workspace's channels."),
 			"created_at": schema.StringAttribute{
 				Computed:    true,
 				Description: "Creation timestamp.",
@@ -121,15 +126,17 @@ func (r *TeamResource) Create(ctx context.Context, req resource.CreateRequest, r
 	}
 
 	team, err := r.client.CreateTeam(ctx, &costfluent.CreateTeamInput{
-		Name:        plan.Name.ValueString(),
-		Description: plan.Description.ValueStringPointer(),
-		Visibility:  knownVisibility(plan.Visibility),
+		Name:          plan.Name.ValueString(),
+		Description:   plan.Description.ValueStringPointer(),
+		Visibility:    knownVisibility(plan.Visibility),
+		AnomalyAppIDs: plannedAnomalyAppIDs(ctx, plan.AnomalyAppIDs, &resp.Diagnostics),
 	})
 	if err != nil {
 		apidiag.AddError(&resp.Diagnostics, "Failed to create team", err)
 		return
 	}
 
+	// The create answers the team without its anomaly channels; they are the planned ones it stored.
 	mapTeamToModel(team.ID, team.Name, team.Description, team.Visibility, team.CreatedAt, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 	resp.Diagnostics.Append(setETag(ctx, resp.Private, team.ETag)...)
@@ -153,6 +160,7 @@ func (r *TeamResource) Read(ctx context.Context, req resource.ReadRequest, resp 
 	}
 
 	mapTeamToModel(team.ID, team.Name, team.Description, team.Visibility, team.CreatedAt, &state)
+	state.AnomalyAppIDs = anomalyAppIDsSet(team.AnomalyAppIDs, state.AnomalyAppIDs)
 	resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 	resp.Diagnostics.Append(setETag(ctx, resp.Private, team.ETag)...)
 }
@@ -171,9 +179,10 @@ func (r *TeamResource) Update(ctx context.Context, req resource.UpdateRequest, r
 		description = plan.Description.ValueString()
 	}
 	input := &costfluent.UpdateTeamInput{
-		Name:        plan.Name.ValueString(),
-		Description: &description,
-		Visibility:  knownVisibility(plan.Visibility),
+		Name:          plan.Name.ValueString(),
+		Description:   &description,
+		Visibility:    knownVisibility(plan.Visibility),
+		AnomalyAppIDs: changedAnomalyAppIDs(ctx, plan.AnomalyAppIDs, state.AnomalyAppIDs, &resp.Diagnostics),
 	}
 	team, err := r.client.UpdateTeam(ctx, state.ID.ValueString(), input, ifMatch(ctx, req.Private, &resp.Diagnostics))
 	if changedOutsideTerraform(err, &resp.Diagnostics, "Team", false) {

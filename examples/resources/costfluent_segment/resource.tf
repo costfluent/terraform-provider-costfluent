@@ -20,6 +20,9 @@ resource "costfluent_segment" "data_platform" {
   team_label  = "Data Platform"
   product     = "Ingestion"
   cost_centre = "CC-1002"
+
+  # An anomaly whose increase is mostly this segment's also goes to these channels.
+  anomaly_app_ids = ["app_7c1e9a4d2b6f08e35a9c41"]
 }
 
 # The workspace's unlabelled shared-cost bucket. It names no team, product or cost centre: its cost
@@ -63,6 +66,31 @@ resource "costfluent_segment" "api_gateway" {
     targets = [
       { segment_id = costfluent_segment.checkout_platform.id, match_values = ["checkout", "payments"] },
       { segment_id = costfluent_segment.data_platform.id, match_pattern = "^data-" },
+    ]
+  }
+}
+
+# A shared cluster split by a usage metric labelled by team, cluster and node pool. join_keys weigh
+# each cost row only by the usage of its own cluster and node pool, so a team that ran in one pool
+# is charged nothing of another, and label_pattern reads "checkout-eu" as "checkout". A row whose
+# group has no usage stays unallocated, and the coverage names that group.
+resource "costfluent_segment" "kubernetes" {
+  workspace_id = costfluent_workspace.production.id
+  is_shared    = true
+  label        = "Kubernetes"
+
+  split = {
+    method        = "metric"
+    metric_id     = "bmt_7c2d5e8f1a4b9c0d3e6f21"
+    label_column  = "team"
+    label_pattern = "^([a-z]+)-"
+    join_keys = [
+      { field = "cluster", label_column = "cluster" },
+      { field = "nodePool", label_column = "node_pool" },
+    ]
+    targets = [
+      { segment_id = costfluent_segment.checkout_platform.id, match_values = ["checkout"] },
+      { segment_id = costfluent_segment.data_platform.id, match_values = ["data"] },
     ]
   }
 }

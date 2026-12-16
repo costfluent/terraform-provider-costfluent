@@ -30,6 +30,9 @@ const (
 	costReportQuery  = "costs.provider = 'aws'"
 	costReportStored = `[{"field":"Provider","operator":"In","values":["aws"]}]`
 	costReportFolder = "fld_0000000000000000000007"
+	// The 22 characters after a virtual tag's or lookup table's prefix. A literal `key = "alk_...`
+	// with them reads to the secret scan's generic-api-key rule as a key, so the ids are built from it.
+	madeUpIDBody = "AbC-_09xyzAbC-_09xyzaQ"
 )
 
 // costReportFake serves /v1/cost-reports with the CostReportCreatedResponse and CostReportResponse
@@ -59,7 +62,7 @@ func costReportFake(api *fakeapi.Server) {
 				"settings": map[string]any{"amortize": true, "amount": "effective", "includeCredits": false, "includeRefunds": false,
 					"includeTax": false, "showForecast": false, "compareToLastPeriod": false, "measure": "cost",
 					"unitCostCalculation": "perUnit", "unitCostScale": 1, "comparisonMode": "previousPeriod",
-					"includeEstimates": true},
+					"includeEstimates": true, "showChangePoints": false, "changePointsIgnoreWeekends": false, "forecastByGroup": false},
 				"createdAt": "2026-10-05T09:00:00Z",
 			}
 			costReportApply(obj, body)
@@ -82,6 +85,25 @@ func costReportFake(api *fakeapi.Server) {
 	})
 }
 
+// normalizedSeries is the series as the API reads them back: a cost measure, no shift and no
+// label filter where a request names none, and an empty list where it names no series.
+func normalizedSeries(value any) []any {
+	list, _ := value.([]any)
+	out := make([]any, 0, len(list))
+	for _, item := range list {
+		sent, _ := item.(map[string]any)
+		series := map[string]any{"measure": "cost", "shift": float64(0), "metricLabelFilter": []any{}}
+		for k, v := range sent {
+			if v != nil {
+				series[k] = v
+			}
+		}
+		series["metricLabelFilter"] = normalizedLabelFilter(series["metricLabelFilter"])
+		out = append(out, series)
+	}
+	return out
+}
+
 func costReportApply(obj, body map[string]any) {
 	if sent, ok := body["settings"].(map[string]any); ok {
 		// An omitted flag keeps the default on create and the report's own on update; the unit
@@ -91,7 +113,7 @@ func costReportApply(obj, body map[string]any) {
 		if prior, ok := obj["settings"].(map[string]any); ok {
 			for k, v := range prior {
 				switch k {
-				case "unitCostMetricId", "unitCostLabelFilter", "comparisonStartDate", "comparisonEndDate":
+				case "unitCostMetricId", "unitCostLabelFilter", "unitCostTargetMin", "unitCostTargetMax", "comparisonStartDate", "comparisonEndDate":
 				default:
 					settings[k] = v
 				}
@@ -111,7 +133,27 @@ func costReportApply(obj, body map[string]any) {
 			// The amortize the stored amount reads keeps it, as an older client echoes it back.
 			settings["amount"] = map[bool]string{true: "effective", false: "billed"}[amortize]
 		}
+		// Turning change points off drops ignoring weekends with them, and the forecast off its split by group.
+		if settings["showChangePoints"] == false {
+			settings["changePointsIgnoreWeekends"] = false
+		}
+		if settings["showForecast"] == false {
+			settings["forecastByGroup"] = false
+		}
 		settings["unitCostLabelFilter"] = normalizedLabelFilter(settings["unitCostLabelFilter"])
+		// The target band reads back at eight decimals, as every amount does.
+		for _, bound := range []string{"unitCostTargetMin", "unitCostTargetMax"} {
+			if value, named := settings[bound]; named && value != nil {
+				settings[bound] = eightDecimals(value)
+			}
+		}
+		// A series and a formula are kept while a request leaves them out; an empty formula removes
+		// it, a unit cost metric removes one the request does not name, and each series reads back
+		// with its defaults.
+		if formula, _ := settings["formula"].(string); formula == "" || (sent["unitCostMetricId"] != nil && sent["formula"] == nil) {
+			delete(settings, "formula")
+		}
+		settings["series"] = normalizedSeries(settings["series"])
 		obj["settings"] = settings
 	}
 	for _, k := range []string{"title", "folderId", "chartType", "chartAxis", "dateBin", "dateInterval", "startDate", "endDate",
@@ -717,14 +759,19 @@ func TestCostReportRefusesAGroupingTheAPIRefusesAtPlan(t *testing.T) {
 		"VirtualTag id of 26 characters":       {`[{ dimension = "VirtualTag", key = "vtag_` + strings.Repeat("A", 21) + `" }]`, `group_by\[0\]: grouping by VirtualTag names the virtual\s+tag's id`},
 		"VirtualTag id of 28 characters":       {`[{ dimension = "VirtualTag", key = "vtag_` + strings.Repeat("A", 23) + `" }]`, `group_by\[0\]: grouping by VirtualTag names the virtual\s+tag's id`},
 		"VirtualTag id with a dot":             {`[{ dimension = "VirtualTag", key = "vtag_` + strings.Repeat("A", 10) + "." + strings.Repeat("A", 11) + `" }]`, `group_by\[0\]: grouping by VirtualTag names the virtual\s+tag's id`},
+		"LookupColumn without a key":           {`[{ dimension = "LookupColumn" }]`, `group_by\[0\]:\s+grouping\s+by\s+LookupColumn\s+needs\s+the\s+key`},
+		"LookupColumn naming only a column":    {`[{ dimension = "LookupColumn", key = "team" }]`, `group_by\[0\]:\s+grouping\s+by\s+LookupColumn\s+names\s+a\s+lookup\s+table's\s+id`},
+		"LookupColumn naming only a table":     {`[{ dimension = "LookupColumn", key = "alk_` + madeUpIDBody + `" }]`, `group_by\[0\]:\s+grouping\s+by\s+LookupColumn\s+names\s+a\s+lookup\s+table's\s+id`},
+		"LookupColumn with an empty column":    {`[{ dimension = "LookupColumn", key = "alk_` + madeUpIDBody + `." }]`, `group_by\[0\]:\s+grouping\s+by\s+LookupColumn\s+names\s+a\s+lookup\s+table's\s+id`},
+		"LookupColumn with a virtual tag's id": {`[{ dimension = "LookupColumn", key = "vtag_` + madeUpIDBody + `.team" }]`, `group_by\[0\]:\s+grouping\s+by\s+LookupColumn\s+names\s+a\s+lookup\s+table's\s+id`},
 		"Tag with a tab key":                   {`[{ dimension = "Tag", key = "\t" }]`, `group_by\[0\]: grouping by Tag needs the key it groups on`},
 		"Tag with a no-break space key":        {`[{ dimension = "Tag", key = "\u00a0" }]`, `group_by\[0\]: grouping by Tag needs the key it groups on`},
 		"Tag with an ideographic space key":    {`[{ dimension = "Tag", key = "\u3000" }]`, `group_by\[0\]: grouping by Tag needs the key it groups on`},
 		"a padded Tag key over the limit":      {`[{ dimension = "Tag", key = " ` + strings.Repeat("k", 142) + `" }]`, `group_by\[0\]: a grouping key is at most 142\s+characters`},
-		"a blank key on another dimension":     {`[{ dimension = "ServiceName", key = " " }]`, `group_by\[0\]: only Tag and VirtualTag take a key;\s+ServiceName does not`},
-		"key on another dimension":             {`[{ dimension = "ServiceName", key = "team" }]`, `group_by\[0\]: only Tag and VirtualTag take a key;\s+ServiceName does not`},
-		"key on Segment":                       {`[{ dimension = "Segment", key = "team" }]`, `group_by\[0\]: only Tag and VirtualTag take a key;\s+Segment`},
-		"key on an unknown dimension":          {`[{ dimension = "Colour", key = "team" }]`, `group_by\[0\]: only Tag and VirtualTag take a key;\s+Colour does not`},
+		"a blank key on another dimension":     {`[{ dimension = "ServiceName", key = " " }]`, `group_by\[0\]: only\s+Tag,\s+VirtualTag\s+and\s+LookupColumn\s+take\s+a\s+key;\s+ServiceName\s+does\s+not`},
+		"key on another dimension":             {`[{ dimension = "ServiceName", key = "team" }]`, `group_by\[0\]: only\s+Tag,\s+VirtualTag\s+and\s+LookupColumn\s+take\s+a\s+key;\s+ServiceName\s+does\s+not`},
+		"key on Segment":                       {`[{ dimension = "Segment", key = "team" }]`, `group_by\[0\]: only\s+Tag,\s+VirtualTag\s+and\s+LookupColumn\s+take\s+a\s+key;\s+Segment`},
+		"key on an unknown dimension":          {`[{ dimension = "Colour", key = "team" }]`, `group_by\[0\]: only\s+Tag,\s+VirtualTag\s+and\s+LookupColumn\s+take\s+a\s+key;\s+Colour\s+does\s+not`},
 		"the same slot twice":                  {`[{ dimension = "Tag", key = "team" }, { dimension = "tag", key = "team" }]`, `group_by\[1\] repeats group_by\[0\]`},
 		"a dimension twice":                    {`[{ dimension = "ServiceName" }, { dimension = "serviceName" }]`, `group_by\[1\] repeats group_by\[0\]`},
 		"a dimension three times":              {`[{ dimension = "Provider" }, { dimension = "provider" }, { dimension = "PROVIDER" }]`, `group_by\[2\] repeats group_by\[0\]`},
@@ -775,7 +822,8 @@ func TestCostReportTakesTheGroupingsTheAPITakes(t *testing.T) {
 		"a key of 142 code units":            `[{ dimension = "Tag", key = "` + strings.Repeat("é", 142) + `" }]`,
 		"an empty key on ServiceName":        `[{ dimension = "ServiceName", key = "" }, { dimension = "Tag", key = "team" }]`,
 		"a virtual tag's id unknown at plan": `[{ dimension = "VirtualTag", key = costfluent_virtual_tag.t.id }]`,
-		"a well-formed virtual tag id":       `[{ dimension = "VirtualTag", key = "vtag_AbC-_09xyzAbC-_09xyzaQ" }]`,
+		"a well-formed virtual tag id":       `[{ dimension = "VirtualTag", key = "vtag_` + madeUpIDBody + `" }]`,
+		"a lookup table's column":            `[{ dimension = "LookupColumn", key = "alk_` + madeUpIDBody + `.team.eu" }]`,
 		"a dimension unknown at plan":        `[{ dimension = terraform_data.d.output, key = "team" }]`,
 		"the grouping unknown at plan":       `terraform_data.g.output`,
 	}
@@ -1824,6 +1872,133 @@ func TestCostReportEstimatesAreSentAndKept(t *testing.T) {
 	})
 }
 
+// Change points are off until set; both switches are sent and read back, and turning change points
+// off with ignoring weekends left out reads both off and plans nothing after.
+func TestCostReportChangePointsAreSentAndReadBack(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	withSettings := func(title, settings string) string {
+		return costReportConfig(api, fmt.Sprintf("  title    = %q\n  settings = {\n    include_tax = true\n%s  }\n",
+			title, settings))
+	}
+	sent := func(method, key string, want any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := "/v1/cost-reports"
+			if method == http.MethodPut {
+				path += "/" + costReportOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			settings, _ := request.Body["settings"].(map[string]any)
+			if value, present := settings[key]; value != want || (want == nil && present) {
+				return fmt.Errorf("sent %s %v, want %v: %s", key, value, want, request.Raw)
+			}
+			return nil
+		}
+	}
+	on := "    show_change_points = true\n    change_points_ignore_weekends = true\n"
+	off := "    show_change_points = false\n"
+	const name = "costfluent_cost_report.r"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: withSettings("Plain", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.show_change_points", "false"),
+					resource.TestCheckResourceAttr(name, "settings.change_points_ignore_weekends", "false"),
+					sent(http.MethodPost, "showChangePoints", nil),
+				),
+			},
+			{
+				Config: withSettings("Changes marked", on),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.show_change_points", "true"),
+					resource.TestCheckResourceAttr(name, "settings.change_points_ignore_weekends", "true"),
+					sent(http.MethodPut, "showChangePoints", true),
+					sent(http.MethodPut, "changePointsIgnoreWeekends", true),
+				),
+			},
+			{Config: withSettings("Changes marked", on), PlanOnly: true},
+			{
+				Config: withSettings("Changes unmarked", off),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.show_change_points", "false"),
+					resource.TestCheckResourceAttr(name, "settings.change_points_ignore_weekends", "false"),
+					sent(http.MethodPut, "showChangePoints", false),
+					sent(http.MethodPut, "changePointsIgnoreWeekends", nil),
+				),
+			},
+			{Config: withSettings("Changes unmarked", off), PlanOnly: true},
+		},
+	})
+}
+
+// The forecast per group is off until set, sent and read back, kept by an update that leaves it out,
+// and read off once the forecast is turned off, planning nothing after each step.
+func TestCostReportForecastByGroupIsSentAndReadBack(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	withSettings := func(title, settings string) string {
+		return costReportConfig(api, fmt.Sprintf("  title    = %q\n  settings = {\n    include_tax = true\n%s  }\n",
+			title, settings))
+	}
+	sent := func(method string, want any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := "/v1/cost-reports"
+			if method == http.MethodPut {
+				path += "/" + costReportOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			settings, _ := request.Body["settings"].(map[string]any)
+			if value, present := settings["forecastByGroup"]; value != want || (want == nil && present) {
+				return fmt.Errorf("sent forecastByGroup %v, want %v: %s", value, want, request.Raw)
+			}
+			return nil
+		}
+	}
+	on := "    show_forecast = true\n    forecast_by_group = true\n"
+	const name = "costfluent_cost_report.r"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: withSettings("Plain", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.forecast_by_group", "false"),
+					sent(http.MethodPost, nil),
+				),
+			},
+			{
+				Config: withSettings("Each group", on),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.forecast_by_group", "true"),
+					sent(http.MethodPut, true),
+				),
+			},
+			{Config: withSettings("Each group", on), PlanOnly: true},
+			{
+				Config: withSettings("Kept", "    show_forecast = true\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.forecast_by_group", "true"),
+					sent(http.MethodPut, nil),
+				),
+			},
+			{
+				Config: withSettings("No forecast", "    show_forecast = false\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.forecast_by_group", "false"),
+					sent(http.MethodPut, nil),
+				),
+			},
+			{Config: withSettings("No forecast", "    show_forecast = false\n"), PlanOnly: true},
+		},
+	})
+}
+
 func TestCostReportRefusesAnUnknownComparisonMode(t *testing.T) {
 	t.Parallel()
 	api := fakeapi.New(t)
@@ -2542,5 +2717,193 @@ func TestCostReportSavedFilterIsSentKeptAndCleared(t *testing.T) {
 			},
 			{Config: costReportConfig(api, "  title = \"EC2, renamed\"\n"), PlanOnly: true},
 		},
+	})
+}
+
+// Series and a formula are sent as configured and read back as configured, with the fields left
+// unset staying unset; removing them from the configuration sends an empty list and formula, which
+// remove them from the report, and plans nothing after.
+func TestCostReportSeriesAndFormulaAreSentReadBackAndRemoved(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	withSettings := func(title, settings string) string {
+		return costReportConfig(api, fmt.Sprintf("  title    = %q\n  settings = {\n    include_tax = true\n%s  }\n",
+			title, settings))
+	}
+	sentSettings := func(method string) map[string]any {
+		path := "/v1/cost-reports"
+		if method == http.MethodPut {
+			path += "/" + costReportOnlyID(t, api)
+		}
+		settings, _ := api.LastRequest(method, path).Body["settings"].(map[string]any)
+		return settings
+	}
+	lettered := func(shift int) string {
+		return fmt.Sprintf(`    series = [
+      { letter = "B", kind = "cost", shift = %d },
+      { letter = "C", kind = "metric", metric_id = "bmt_1", metric_label_filter = [{ key = "region", values = ["eu"] }] },
+      { letter = "D", kind = "budget", budget_id = "bud_1" },
+    ]
+    formula = "(A - B) / C"
+`, shift)
+	}
+	const name = "costfluent_cost_report.r"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: withSettings("Day over day", lettered(1)),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.formula", "(A - B) / C"),
+					resource.TestCheckResourceAttr(name, "settings.series.#", "3"),
+					resource.TestCheckResourceAttr(name, "settings.series.0.shift", "1"),
+					resource.TestCheckResourceAttr(name, "settings.series.2.budget_id", "bud_1"),
+					resource.TestCheckNoResourceAttr(name, "settings.series.2.shift"),
+					resource.TestCheckNoResourceAttr(name, "settings.series.0.measure"),
+					resource.TestCheckNoResourceAttr(name, "settings.series.1.shift"),
+					resource.TestCheckResourceAttr(name, "settings.series.1.metric_label_filter.0.values.0", "eu"),
+					func(*terraform.State) error {
+						settings := sentSettings(http.MethodPost)
+						series, _ := settings["series"].([]any)
+						if settings["formula"] != "(A - B) / C" || len(series) != 3 {
+							return fmt.Errorf("sent %v", settings)
+						}
+						metric, _ := series[1].(map[string]any)
+						if _, sent := metric["shift"]; sent || metric["metricId"] != "bmt_1" {
+							return fmt.Errorf("sent %v, want the metric series without a shift", metric)
+						}
+						budget, _ := series[2].(map[string]any)
+						if _, sent := budget["metricId"]; sent || budget["kind"] != "budget" || budget["budgetId"] != "bud_1" {
+							return fmt.Errorf("sent %v, want the budget series naming its budget alone", budget)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: withSettings("Day over day", lettered(1)), PlanOnly: true},
+			{
+				Config: withSettings("Week over week", lettered(7)),
+				Check:  resource.TestCheckResourceAttr(name, "settings.series.0.shift", "7"),
+			},
+			{
+				Config: withSettings("Plain", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "settings.formula"),
+					resource.TestCheckNoResourceAttr(name, "settings.series.#"),
+					func(*terraform.State) error {
+						settings := sentSettings(http.MethodPut)
+						if series, ok := settings["series"].([]any); !ok || len(series) != 0 || settings["formula"] != "" {
+							return fmt.Errorf("sent %v, want an empty series list and formula", settings)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: withSettings("Plain", ""), PlanOnly: true},
+		},
+	})
+}
+
+// The plan refuses series the API would refuse at apply: a letter twice, a metric series without
+// its metric or a budget series without its budget, either with another kind's field, and a formula
+// beside a unit cost.
+func TestCostReportSeriesTheAPIWouldRefuseAreRefusedAtPlan(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	for _, tc := range []struct{ settings, want string }{
+		{`    series = [{ letter = "B", kind = "cost" }, { letter = "B", kind = "cost" }]` + "\n", "repeats the letter"},
+		{`    series = [{ letter = "B", kind = "metric" }]` + "\n", "names its business metric"},
+		{`    series = [{ letter = "B", kind = "metric", metric_id = "bmt_1", shift = 1 }]` + "\n", "has no shift"},
+		{`    series = [{ letter = "B", kind = "cost", metric_id = "bmt_1" }]` + "\n", "has no metric_id"},
+		{`    series = [{ letter = "B", kind = "budget" }]` + "\n", "names its budget"},
+		{`    series = [{ letter = "B", kind = "budget", budget_id = "bud_1", shift = 1 }]` + "\n", "has no shift"},
+		{`    series = [{ letter = "B", kind = "metric", metric_id = "bmt_1", budget_id = "bud_1" }]` + "\n", "has no budget_id"},
+		{`    series = [{ letter = "G", kind = "cost" }]` + "\n", "value must be one of"},
+		{"    unit_cost_metric_id = \"bmt_1\"\n    formula = \"A * 2\"\n", "not both"},
+	} {
+		resource.UnitTest(t, resource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps: []resource.TestStep{{
+				Config:      costReportConfig(api, fmt.Sprintf("  title    = \"Refused\"\n  settings = {\n%s  }\n", tc.settings)),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(regexp.QuoteMeta(tc.want)),
+			}},
+		})
+	}
+}
+
+func TestCostReportUnitCostTargetIsSentWithTheMetricAndKeptAsConfigured(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+	withBand := func(band string) string {
+		return costReportConfig(api, fmt.Sprintf(
+			"  title    = \"Per customer\"\n  settings = {\n    unit_cost_metric_id = \"bmt_0000000000000000000001\"\n%s  }\n", band))
+	}
+	sent := func(method string, min, max any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			path := "/v1/cost-reports"
+			if method == http.MethodPut {
+				path += "/" + costReportOnlyID(t, api)
+			}
+			request := api.LastRequest(method, path)
+			settings, _ := request.Body["settings"].(map[string]any)
+			if settings["unitCostTargetMin"] != min || settings["unitCostTargetMax"] != max {
+				return fmt.Errorf("sent band %v to %v, want %v to %v: %s",
+					settings["unitCostTargetMin"], settings["unitCostTargetMax"], min, max, request.Raw)
+			}
+			return nil
+		}
+	}
+	band := "    unit_cost_target_min = \"0.05\"\n    unit_cost_target_max = \"0.1\"\n"
+	const name = "costfluent_cost_report.r"
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: withBand(band),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.unit_cost_target_min", "0.05"),
+					resource.TestCheckResourceAttr(name, "settings.unit_cost_target_max", "0.1"),
+					sent(http.MethodPost, "0.05", "0.1"),
+				),
+			},
+			{Config: withBand(band), PlanOnly: true},
+			{
+				Config: withBand("    unit_cost_target_max = \"0.2\"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "settings.unit_cost_target_min"),
+					resource.TestCheckResourceAttr(name, "settings.unit_cost_target_max", "0.2"),
+					sent(http.MethodPut, nil, "0.2"),
+				),
+			},
+			{
+				Config: withBand(""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "settings.unit_cost_target_max"),
+					sent(http.MethodPut, nil, nil),
+				),
+			},
+			{Config: withBand(""), PlanOnly: true},
+		},
+	})
+}
+
+func TestCostReportRefusesATargetBoundThatIsNoDecimal(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	costReportFake(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{{
+			Config: costReportConfig(api,
+				"  title    = \"Per customer\"\n  settings = {\n    unit_cost_metric_id = \"bmt_0000000000000000000001\"\n    unit_cost_target_min = \"five\"\n  }\n"),
+			ExpectError: regexp.MustCompile(`must be a decimal`),
+		}},
 	})
 }

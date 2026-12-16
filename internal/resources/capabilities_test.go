@@ -43,6 +43,12 @@ var resourceOperations = map[string]struct {
 		[]string{"PUT /v1/apps/{appId}"},
 		[]string{"DELETE /v1/apps/{appId}"},
 		nil},
+	"costfluent_azure_federation": {resources.NewAzureFederationResource,
+		[]string{"POST /v1/providers/azure/federation"},
+		[]string{"POST /v1/providers/azure/federation"},
+		nil,
+		nil,
+		nil},
 	"costfluent_budget": {resources.NewBudgetResource,
 		[]string{"POST /v1/budgets"},
 		[]string{"GET /v1/budgets/{budgetId}", "GET /v1/budgets"},
@@ -59,14 +65,26 @@ var resourceOperations = map[string]struct {
 		[]string{"POST /v1/cost-alerts", "GET /v1/cost-alerts/{alertId}", "POST /v1/cost-alerts/{alertId}/pause"},
 		[]string{"GET /v1/cost-alerts/{alertId}"},
 		[]string{"PUT /v1/cost-alerts/{alertId}", "GET /v1/cost-alerts/{alertId}", "POST /v1/cost-alerts/{alertId}/pause", "POST /v1/cost-alerts/{alertId}/resume"},
-		[]string{"DELETE /v1/cost-alerts/{alertId}"},
+		[]string{"DELETE /v1/cost-alerts/{alertId}", "GET /v1/cost-alerts/{alertId}"},
 		[]string{"GET /v1/cost-filters/translate"}},
+	"costfluent_cost_alert_access": {resources.NewCostAlertAccessResource,
+		[]string{"PUT /v1/cost-alerts/{alertId}/access"},
+		[]string{"GET /v1/cost-alerts/{alertId}/access"},
+		[]string{"PUT /v1/cost-alerts/{alertId}/access"},
+		[]string{"PUT /v1/cost-alerts/{alertId}/access"},
+		nil},
 	"costfluent_cost_report": {resources.NewCostReportResource,
 		[]string{"POST /v1/cost-reports", "GET /v1/cost-reports/{costReportId}"},
 		[]string{"GET /v1/cost-reports/{costReportId}"},
 		[]string{"PUT /v1/cost-reports/{costReportId}", "GET /v1/cost-reports/{costReportId}", "GET /v1/business-metrics/{metricId}"},
-		[]string{"DELETE /v1/cost-reports/{costReportId}"},
+		[]string{"DELETE /v1/cost-reports/{costReportId}", "GET /v1/cost-reports/{costReportId}"},
 		[]string{"GET /v1/cost-filters/translate"}},
+	"costfluent_cost_report_access": {resources.NewCostReportAccessResource,
+		[]string{"PUT /v1/cost-reports/{costReportId}/access"},
+		[]string{"GET /v1/cost-reports/{costReportId}/access"},
+		[]string{"PUT /v1/cost-reports/{costReportId}/access"},
+		[]string{"PUT /v1/cost-reports/{costReportId}/access"},
+		nil},
 	"costfluent_cost_report_subscription": {resources.NewCostReportSubscriptionResource,
 		[]string{"POST /v1/cost-report-subscriptions", "GET /v1/cost-report-subscriptions/{subscriptionId}", "POST /v1/cost-report-subscriptions/{subscriptionId}/deactivate"},
 		[]string{"GET /v1/cost-report-subscriptions/{subscriptionId}"},
@@ -76,9 +94,15 @@ var resourceOperations = map[string]struct {
 	"costfluent_dashboard": {resources.NewDashboardResource,
 		[]string{"POST /v1/dashboards", "GET /v1/dashboards/{dashboardId}"},
 		[]string{"GET /v1/dashboards/{dashboardId}"},
-		[]string{"PUT /v1/dashboards/{dashboardId}", "PUT /v1/dashboards/{dashboardId}/saved-filter", "PUT /v1/dashboards/{dashboardId}/default"},
-		[]string{"DELETE /v1/dashboards/{dashboardId}"},
+		[]string{"PUT /v1/dashboards/{dashboardId}", "GET /v1/dashboards/{dashboardId}", "PUT /v1/dashboards/{dashboardId}/saved-filter", "PUT /v1/dashboards/{dashboardId}/default"},
+		[]string{"DELETE /v1/dashboards/{dashboardId}", "GET /v1/dashboards/{dashboardId}"},
 		[]string{"PUT /v1/dashboards/{dashboardId}/saved-filter"}},
+	"costfluent_dashboard_access": {resources.NewDashboardAccessResource,
+		[]string{"PUT /v1/dashboards/{dashboardId}/access"},
+		[]string{"GET /v1/dashboards/{dashboardId}/access"},
+		[]string{"PUT /v1/dashboards/{dashboardId}/access"},
+		[]string{"PUT /v1/dashboards/{dashboardId}/access"},
+		nil},
 	"costfluent_dashboard_widget": {resources.NewDashboardWidgetResource,
 		[]string{"POST /v1/dashboards/{dashboardId}/widgets", "GET /v1/dashboards/{dashboardId}/widgets/{widgetId}"},
 		[]string{"GET /v1/dashboards/{dashboardId}/widgets/{widgetId}"},
@@ -100,8 +124,8 @@ var resourceOperations = map[string]struct {
 	"costfluent_provider": {resources.NewProviderResource,
 		[]string{"POST /v1/providers", "GET /v1/providers/{providerId}"},
 		[]string{"GET /v1/providers/{providerId}"},
-		[]string{"PUT /v1/providers/{providerId}"},
-		[]string{"DELETE /v1/providers/{providerId}"},
+		[]string{"PUT /v1/providers/{providerId}", "GET /v1/providers/{providerId}"},
+		[]string{"DELETE /v1/providers/{providerId}", "GET /v1/providers/{providerId}"},
 		// hourly_cost turned on right after the create, which does not take it.
 		[]string{"PUT /v1/providers/{providerId}"}},
 	"costfluent_saved_filter": {resources.NewSavedFilterResource,
@@ -145,7 +169,8 @@ var resourceOperations = map[string]struct {
 		[]string{"GET /v1/teams/{teamId}/workspaces", "GET /v1/workspaces/{workspaceId}"},
 		[]string{"PUT /v1/teams/{teamId}/workspaces/{workspaceId}"},
 		[]string{"DELETE /v1/teams/{teamId}/workspaces/{workspaceId}"},
-		[]string{"PUT /v1/teams/{teamId}/workspaces/{workspaceId}/default-dashboard"}},
+		[]string{"PUT /v1/teams/{teamId}/workspaces/{workspaceId}/default-dashboard",
+			"PUT /v1/teams/{teamId}/workspaces/{workspaceId}/report-defaults"}},
 	"costfluent_virtual_tag": {resources.NewVirtualTagResource,
 		[]string{"POST /v1/virtual-tags", "GET /v1/virtual-tags/{virtualTagId}"},
 		[]string{"GET /v1/virtual-tags/{virtualTagId}"},
@@ -172,6 +197,18 @@ var resourceOperations = map[string]struct {
 // description must state each, as "none for a token without <capability>".
 var readFilters = map[string][]string{
 	"costfluent_team_workspace_access": {"viewWorkspace"},
+}
+
+// partOfRequest is, per resource, a capability an operation it sends needs only for some of what
+// that operation's request can carry, which the resource therefore declares as a conditional call
+// rather than for its action: a budget widget's create needs viewBudgets, a report widget's does
+// not. The operation's description must qualify it, as "`<capability>` too for".
+var partOfRequest = map[string]map[string][]string{
+	"costfluent_dashboard_widget": {"POST /v1/dashboards/{dashboardId}/widgets": {"viewBudgets"}},
+	"costfluent_cost_report_subscription": {
+		"POST /v1/cost-report-subscriptions":                   {"viewSavingsItems"},
+		"PATCH /v1/cost-report-subscriptions/{subscriptionId}": {"viewSavingsItems"},
+	},
 }
 
 type declaredOperation struct {
@@ -281,6 +318,9 @@ func TestEveryResourceDeclaresWhatItsOperationsNeed(t *testing.T) {
 		// conditionalOrganization is the capabilities the conditional calls need on the organization
 		// only for part of a change.
 		var conditionalOrganization []string
+		// partOfRequestIDs is the capabilities partOfRequest takes out of an action into the
+		// conditional calls.
+		var partOfRequestIDs []string
 		// declared is the capabilities the contract declares for one action's operations, each once;
 		// an organization capability needed only for part of a change counts as conditional only.
 		declared := func(action string, keys []string) []string {
@@ -308,6 +348,15 @@ func TestEveryResourceDeclaresWhatItsOperationsNeed(t *testing.T) {
 					conditionalOrganization = append(conditionalOrganization, partial)
 				}
 				for _, id := range operation.Capabilities {
+					if slices.Contains(partOfRequest[name][key], id) && action != "conditional" {
+						if !strings.Contains(operation.Description, "`"+id+"` too for") {
+							t.Errorf("%s: %s needs %s only for part of its request, which its description does not qualify", name, key, id)
+						}
+						if !slices.Contains(partOfRequestIDs, id) {
+							partOfRequestIDs = append(partOfRequestIDs, id)
+						}
+						continue
+					}
 					if (id != partial || action == "conditional") && !slices.Contains(ids, id) {
 						ids = append(ids, id)
 					}
@@ -319,6 +368,11 @@ func TestEveryResourceDeclaresWhatItsOperationsNeed(t *testing.T) {
 			"create": declared("create", r.create), "read": declared("read", r.read),
 			"update": declared("update", r.update), "delete": declared("delete", r.delete),
 			"conditional": declared("conditional", r.conditional),
+		}
+		for _, id := range partOfRequestIDs {
+			if !slices.Contains(want["conditional"], id) {
+				want["conditional"] = append(want["conditional"], id)
+			}
 		}
 		for _, filter := range readFilters[name] {
 			stated := slices.ContainsFunc(r.read, func(key string) bool {

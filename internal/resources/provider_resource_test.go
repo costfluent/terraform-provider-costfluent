@@ -21,7 +21,7 @@ func pending() error {
 func TestCreateProviderRetriesGcpAccessPendingUntilItConnects(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	created, err := createProviderRetryingAccessPending(context.Background(), func() (*costfluent.ProviderCreated, error) {
+	created, err := retryingAccessPending(context.Background(), func() (*costfluent.ProviderCreated, error) {
 		calls++
 		if calls < 3 {
 			return nil, pending()
@@ -37,7 +37,7 @@ func TestCreateProviderRetriesGcpAccessPendingUntilItConnects(t *testing.T) {
 func TestCreateProviderRetriesAwsAccessPendingUntilItConnects(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	created, err := createProviderRetryingAccessPending(context.Background(), func() (*costfluent.ProviderCreated, error) {
+	created, err := retryingAccessPending(context.Background(), func() (*costfluent.ProviderCreated, error) {
 		calls++
 		if calls < 2 {
 			return nil, &costfluent.APIError{StatusCode: 400, Errors: []costfluent.FieldError{
@@ -55,7 +55,7 @@ func TestCreateProviderRetriesAwsAccessPendingUntilItConnects(t *testing.T) {
 func TestCreateProviderDoesNotRetryOtherFailures(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	_, err := createProviderRetryingAccessPending(context.Background(), func() (*costfluent.ProviderCreated, error) {
+	_, err := retryingAccessPending(context.Background(), func() (*costfluent.ProviderCreated, error) {
 		calls++
 		return nil, &costfluent.APIError{StatusCode: 400, Detail: "invalid billing account"}
 	}, time.Millisecond, time.Second)
@@ -68,7 +68,7 @@ func TestCreateProviderDoesNotRetryOtherFailures(t *testing.T) {
 func TestCreateProviderGivesUpAtTheDeadline(t *testing.T) {
 	t.Parallel()
 	calls := 0
-	_, err := createProviderRetryingAccessPending(context.Background(), func() (*costfluent.ProviderCreated, error) {
+	_, err := retryingAccessPending(context.Background(), func() (*costfluent.ProviderCreated, error) {
 		calls++
 		return nil, pending()
 	}, 10*time.Millisecond, 35*time.Millisecond)
@@ -78,12 +78,30 @@ func TestCreateProviderGivesUpAtTheDeadline(t *testing.T) {
 	}
 }
 
+func TestUpdateProviderRetriesAwsAccessPendingUntilItIsStored(t *testing.T) {
+	t.Parallel()
+	calls := 0
+	updated, err := retryingAccessPending(context.Background(), func() (*costfluent.Provider, error) {
+		calls++
+		if calls < 2 {
+			return nil, &costfluent.APIError{StatusCode: 400, Errors: []costfluent.FieldError{
+				{Name: "credentials", Reason: "role not assumable yet", Code: costfluent.CodeAwsAccessPending},
+			}}
+		}
+		return &costfluent.Provider{ID: "prv_aws"}, nil
+	}, time.Millisecond, time.Second)
+
+	if err != nil || updated.ID != "prv_aws" || calls != 2 {
+		t.Fatalf("updated %+v, err %v, calls %d", updated, err, calls)
+	}
+}
+
 func TestCreateProviderStopsWhenCancelled(t *testing.T) {
 	t.Parallel()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	_, err := createProviderRetryingAccessPending(ctx, func() (*costfluent.ProviderCreated, error) {
+	_, err := retryingAccessPending(ctx, func() (*costfluent.ProviderCreated, error) {
 		return nil, pending()
 	}, time.Hour, 3*time.Hour)
 

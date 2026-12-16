@@ -21,6 +21,10 @@ resource "costfluent_budget" "monthly" {
   currency   = "EUR"
   start_date = "2026-01-01"
 
+  # The cost the budget counts: billed, effective (the default), list or contracted. Its spend,
+  # forecast and thresholds all count it. A budget over a saved cost report counts its report's.
+  cost_amount = "billed"
+
   # Alert thresholds, as percentages of the current period's amount: the actual ones, held against
   # the spend so far, lowest first, then the forecast ones, which notify once a period when the
   # forecast for the period's end reaches them. When several are crossed at once, each channel hears
@@ -147,6 +151,7 @@ resource "costfluent_budget" "by_service" {
 - `amount` (String) The same amount for every period, as a decimal string with at most two decimals ("1250.50"), so it is never rounded through a float: money in currency, or for a usage budget a quantity in usage_unit. The same number at another scale is not a change. Exactly one of amount and periods.
 - `app_ids` (List of String) Notification channels every alert threshold delivers to. Removing them stops the budget's notifications without recreating it. A budget without alert thresholds keeps none. Conflicts with alerts[].app_ids, which names each threshold's own channels.
 - `carry_on` (Boolean) Whether a day after the last stored period falls in a period carrying the last amount on (true, the default) or the budget ends with its last stored period (false).
+- `cost_amount` (String) Which cost a workspace or segment cost budget counts: `billed`, `effective`, `list` or `contracted`; its spend, forecast and thresholds all count it. List and contracted count only the rows whose source states them, and the budget names the providers left out. Defaults to `effective`; removing it keeps the amount the budget counts, and `effective` returns it to the default. Null on a budget over cost_report_id, which counts its report's amount, and on a usage budget; both refuse it.
 - `cost_report_id` (String) Saved cost report whose total the budget tracks: its filter, virtual tags and money settings. Conflicts with segment_id; a usage budget requires it. A report carries at most one cost budget and one usage budget. Changing or removing it moves the same budget in place.
 - `interval_count` (Number) How many interval_units each period lasts: a quarter is 3 months. Defaults to 1. Changing it recreates the budget.
 - `interval_unit` (String) Unit of the cadence: day, week, month or year. Defaults to month. Changing it recreates the budget.

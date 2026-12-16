@@ -54,15 +54,26 @@ type SegmentResourceModel struct {
 	IsShared    types.Bool   `tfsdk:"is_shared"`
 	Label       types.String `tfsdk:"label"`
 	Split       types.Object `tfsdk:"split"`
-	CreatedAt   types.String `tfsdk:"created_at"`
-	UpdatedAt   types.String `tfsdk:"updated_at"`
+	// AnomalyAppIDs are the channels an anomaly the segment owns goes to, beside the workspace's.
+	AnomalyAppIDs types.Set    `tfsdk:"anomaly_app_ids"`
+	CreatedAt     types.String `tfsdk:"created_at"`
+	UpdatedAt     types.String `tfsdk:"updated_at"`
 }
 
 // SegmentSplitModel is how a shared segment's pool is spread.
 type SegmentSplitModel struct {
-	Method      types.String `tfsdk:"method"`
-	Targets     types.List   `tfsdk:"targets"`
-	MetricID    types.String `tfsdk:"metric_id"`
+	Method       types.String `tfsdk:"method"`
+	Targets      types.List   `tfsdk:"targets"`
+	MetricID     types.String `tfsdk:"metric_id"`
+	LabelColumn  types.String `tfsdk:"label_column"`
+	LabelPattern types.String `tfsdk:"label_pattern"`
+	JoinKeys     types.List   `tfsdk:"join_keys"`
+}
+
+// SegmentSplitJoinKeyModel pairs a cost field with a label column of a metric split's metric.
+type SegmentSplitJoinKeyModel struct {
+	Field       types.String `tfsdk:"field"`
+	TagKey      types.String `tfsdk:"tag_key"`
 	LabelColumn types.String `tfsdk:"label_column"`
 }
 
@@ -81,11 +92,27 @@ var segmentSplitTargetAttrTypes = map[string]attr.Type{
 	"match_pattern": types.StringType,
 }
 
-var segmentSplitAttrTypes = map[string]attr.Type{
-	"method":       types.StringType,
-	"targets":      types.ListType{ElemType: types.ObjectType{AttrTypes: segmentSplitTargetAttrTypes}},
-	"metric_id":    types.StringType,
+var segmentSplitJoinKeyAttrTypes = map[string]attr.Type{
+	"field":        types.StringType,
+	"tag_key":      types.StringType,
 	"label_column": types.StringType,
+}
+
+var segmentSplitAttrTypes = map[string]attr.Type{
+	"method":        types.StringType,
+	"targets":       types.ListType{ElemType: types.ObjectType{AttrTypes: segmentSplitTargetAttrTypes}},
+	"metric_id":     types.StringType,
+	"label_column":  types.StringType,
+	"label_pattern": types.StringType,
+	"join_keys":     types.ListType{ElemType: types.ObjectType{AttrTypes: segmentSplitJoinKeyAttrTypes}},
+}
+
+// segmentSplitJoinFields are the cost fields a metric split may join on, as the API validates them.
+var segmentSplitJoinFields = []string{
+	costfluent.SegmentSplitJoinSubAccount, costfluent.SegmentSplitJoinBillingAccount, costfluent.SegmentSplitJoinServiceName,
+	costfluent.SegmentSplitJoinServiceCategory, costfluent.SegmentSplitJoinRegion, costfluent.SegmentSplitJoinResourceGroup,
+	costfluent.SegmentSplitJoinCluster, costfluent.SegmentSplitJoinNamespace, costfluent.SegmentSplitJoinNodePool,
+	costfluent.SegmentSplitJoinWorkload, costfluent.SegmentSplitJoinUsageUnit, costfluent.SegmentSplitJoinTag,
 }
 
 // segmentLabel matches a label the API stores as written: it trims surrounding spaces, so a label
@@ -104,6 +131,7 @@ const (
 	segmentSplitMaxLabelColumnLength = 100
 	segmentSplitMaxMatchValues       = 100
 	segmentSplitMaxPatternLength     = 500
+	segmentSplitMaxTagKeyLength      = 142
 )
 
 func NewSegmentResource() resource.Resource {
@@ -231,6 +259,52 @@ func (r *SegmentResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 							validators.UTF16LengthAtMost(segmentSplitMaxLabelColumnLength),
 						},
 					},
+					"label_pattern": schema.StringAttribute{
+						Optional: true,
+						Description: "A .NET regular expression a metric split reads each label through before it names " +
+							"a target: its one capture group's text, or the whole match without one; a label it does not " +
+							"match takes no target. Unset reads each label whole, and for any other method.",
+						Validators: []validator.String{
+							stringvalidator.LengthAtLeast(1),
+							validators.UTF16LengthAtMost(segmentSplitMaxPatternLength),
+						},
+					},
+					"join_keys": schema.ListNestedAttribute{
+						Optional: true,
+						Description: "Up to three cost fields a metric split pairs with label columns of its metric, so " +
+							"each pool row is weighed only by the usage whose labels hold that row's values. Unset for " +
+							"none and for any other method.",
+						Validators: []validator.List{
+							listvalidator.SizeAtMost(costfluent.MaxSegmentSplitJoinKeys),
+						},
+						NestedObject: schema.NestedAttributeObject{
+							Attributes: map[string]schema.Attribute{
+								"field": schema.StringAttribute{
+									Required:    true,
+									Description: "The cost field: " + strings.Join(segmentSplitJoinFields, ", ") + ".",
+									Validators: []validator.String{
+										stringvalidator.OneOf(segmentSplitJoinFields...),
+									},
+								},
+								"tag_key": schema.StringAttribute{
+									Optional:    true,
+									Description: "The tag key a tag join reads. Set only for field = \"tag\".",
+									Validators: []validator.String{
+										stringvalidator.LengthAtLeast(1),
+										validators.UTF16LengthAtMost(segmentSplitMaxTagKeyLength),
+									},
+								},
+								"label_column": schema.StringAttribute{
+									Required:    true,
+									Description: "The metric's label column whose values match the field's exactly; not the split's own label_column.",
+									Validators: []validator.String{
+										stringvalidator.LengthAtLeast(1),
+										validators.UTF16LengthAtMost(segmentSplitMaxLabelColumnLength),
+									},
+								},
+							},
+						},
+					},
 					"targets": schema.ListNestedAttribute{
 						Optional: true,
 						Description: "The distinct direct segments of the workspace an even, percent or metric split names, " +
@@ -276,6 +350,9 @@ func (r *SegmentResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 					},
 				},
 			},
+			"anomaly_app_ids": anomalyAppIDsAttribute("The notification channels an anomaly goes to when most of its " +
+				"increase is this direct segment's, beside the workspace's channels; unset, it goes to the channels " +
+				"of the segment's team, if any."),
 			"created_at": schema.StringAttribute{
 				Computed:    true,
 				Description: "Creation timestamp.",
@@ -354,11 +431,15 @@ func validateSegmentSplit(ctx context.Context, value types.Object, diags *diag.D
 	method := split.Method.ValueString()
 	isMetric := method == costfluent.SegmentSplitMetric
 	if !isMetric {
-		for name, value := range map[string]types.String{"metric_id": split.MetricID, "label_column": split.LabelColumn} {
+		for name, value := range map[string]types.String{"metric_id": split.MetricID, "label_column": split.LabelColumn, "label_pattern": split.LabelPattern} {
 			if !value.IsNull() {
 				diags.AddAttributeError(path.Root("split").AtName(name), "Only a metric split names a metric",
-					"A metric and its label column belong to a metric split; remove "+name+" or use method = \"metric\".")
+					"A metric, its label column and label pattern belong to a metric split; remove "+name+" or use method = \"metric\".")
 			}
+		}
+		if !split.JoinKeys.IsNull() && (split.JoinKeys.IsUnknown() || len(split.JoinKeys.Elements()) > 0) {
+			diags.AddAttributeError(path.Root("split").AtName("join_keys"), "Only a metric split joins on cost fields",
+				"join_keys weigh a metric split's pool by its own group's usage; remove them or use method = \"metric\".")
 		}
 		for i, target := range targets {
 			hasValues := !target.MatchValues.IsNull() && (target.MatchValues.IsUnknown() || len(target.MatchValues.Elements()) > 0)
@@ -397,6 +478,7 @@ func validateSegmentSplit(ctx context.Context, value types.Object, diags *diag.D
 			diags.AddAttributeError(at, "Metric split needs targets",
 				"A metric split names at least one target to take the labels of its metric.")
 		}
+		validateSegmentSplitJoinKeys(ctx, split, diags)
 	default:
 		return
 	}
@@ -476,6 +558,7 @@ func (r *SegmentResource) Create(ctx context.Context, req resource.CreateRequest
 		input.TeamLabel = &label
 	}
 	input.Label = plan.Label.ValueString()
+	input.AnomalyAppIDs = plannedAnomalyAppIDs(ctx, plan.AnomalyAppIDs, &resp.Diagnostics)
 	input.Split = segmentSplitInput(ctx, plan.Split, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
@@ -538,8 +621,9 @@ func (r *SegmentResource) Update(ctx context.Context, req resource.UpdateRequest
 	}
 
 	input := &costfluent.UpdateSegmentInput{
-		Product:    plan.Product.ValueString(),
-		CostCentre: plan.CostCentre.ValueString(),
+		Product:       plan.Product.ValueString(),
+		CostCentre:    plan.CostCentre.ValueString(),
+		AnomalyAppIDs: changedAnomalyAppIDs(ctx, plan.AnomalyAppIDs, state.AnomalyAppIDs, &resp.Diagnostics),
 	}
 
 	if !plan.TeamID.IsNull() {
@@ -574,7 +658,9 @@ func (r *SegmentResource) Update(ctx context.Context, req resource.UpdateRequest
 func (r *SegmentResource) updateShared(
 	ctx context.Context, plan, state SegmentResourceModel, req resource.UpdateRequest, resp *resource.UpdateResponse,
 ) {
-	input := &costfluent.UpdateSegmentInput{}
+	input := &costfluent.UpdateSegmentInput{
+		AnomalyAppIDs: changedAnomalyAppIDs(ctx, plan.AnomalyAppIDs, state.AnomalyAppIDs, &resp.Diagnostics),
+	}
 	if !plan.Label.Equal(state.Label) {
 		// An unset label is sent empty, which makes this the workspace's unlabelled shared segment.
 		label := plan.Label.ValueString()
@@ -591,7 +677,7 @@ func (r *SegmentResource) updateShared(
 		return
 	}
 
-	if input.Label == nil && input.Split == nil {
+	if input.Label == nil && input.Split == nil && input.AnomalyAppIDs == nil {
 		plan.ID = state.ID
 		plan.TeamName = state.TeamName
 		plan.CreatedAt = state.CreatedAt
@@ -668,6 +754,7 @@ func mapSegmentToModel(t *costfluent.Segment, model *SegmentResourceModel) {
 		model.Label = types.StringNull()
 	}
 	model.Split = segmentSplitObject(t.Split, model.Split)
+	model.AnomalyAppIDs = anomalyAppIDsSet(t.AnomalyAppIDs, model.AnomalyAppIDs)
 
 	if t.TeamID != nil {
 		model.TeamID = types.StringValue(*t.TeamID)
@@ -712,9 +799,21 @@ func segmentSplitInput(ctx context.Context, value types.Object, diags *diag.Diag
 		diags.Append(split.Targets.ElementsAs(ctx, &targets, false)...)
 	}
 	input := &costfluent.SegmentSplit{
-		Method:      split.Method.ValueString(),
-		MetricID:    split.MetricID.ValueString(),
-		LabelColumn: split.LabelColumn.ValueString(),
+		Method:       split.Method.ValueString(),
+		MetricID:     split.MetricID.ValueString(),
+		LabelColumn:  split.LabelColumn.ValueString(),
+		LabelPattern: split.LabelPattern.ValueString(),
+	}
+	if !split.JoinKeys.IsNull() && !split.JoinKeys.IsUnknown() {
+		var keys []SegmentSplitJoinKeyModel
+		diags.Append(split.JoinKeys.ElementsAs(ctx, &keys, false)...)
+		for _, key := range keys {
+			input.JoinKeys = append(input.JoinKeys, costfluent.SegmentSplitJoinKey{
+				Field:       key.Field.ValueString(),
+				TagKey:      key.TagKey.ValueString(),
+				LabelColumn: key.LabelColumn.ValueString(),
+			})
+		}
 	}
 	for _, target := range targets {
 		var values []string
@@ -778,12 +877,97 @@ func segmentSplitObject(split *costfluent.SegmentSplit, prior types.Object) type
 		}
 		targets = types.ListValueMust(elementType, elements)
 	}
+	priorJoinKeys := types.ListNull(types.ObjectType{AttrTypes: segmentSplitJoinKeyAttrTypes})
+	if !prior.IsNull() && !prior.IsUnknown() {
+		if list, ok := prior.Attributes()["join_keys"].(types.List); ok {
+			priorJoinKeys = list
+		}
+	}
 	return types.ObjectValueMust(segmentSplitAttrTypes, map[string]attr.Value{
-		"method":       types.StringValue(split.Method),
-		"targets":      targets,
-		"metric_id":    nullIfEmpty(split.MetricID),
-		"label_column": labelColumnOf(split.LabelColumn, priorLabelColumn),
+		"method":        types.StringValue(split.Method),
+		"targets":       targets,
+		"metric_id":     nullIfEmpty(split.MetricID),
+		"label_column":  labelColumnOf(split.LabelColumn, priorLabelColumn),
+		"label_pattern": nullIfEmpty(split.LabelPattern),
+		"join_keys":     joinKeysList(split.JoinKeys, priorJoinKeys),
 	})
+}
+
+// joinKeysList is a split's join keys as the attribute holds them. The API answers none as an empty
+// list, which reads as the null or empty list the prior value holds, and trims each tag key and
+// label column, which keep the configured spelling when they store as the answer.
+func joinKeysList(keys []costfluent.SegmentSplitJoinKey, prior types.List) types.List {
+	elementType := types.ObjectType{AttrTypes: segmentSplitJoinKeyAttrTypes}
+	hasPrior := !prior.IsNull() && !prior.IsUnknown()
+	if len(keys) == 0 {
+		if hasPrior && len(prior.Elements()) == 0 {
+			return prior
+		}
+		return types.ListNull(elementType)
+	}
+	var priorKeys []attr.Value
+	if hasPrior {
+		priorKeys = prior.Elements()
+	}
+	elements := make([]attr.Value, len(keys))
+	for i, key := range keys {
+		tagKey, column := nullIfEmpty(key.TagKey), types.StringValue(key.LabelColumn)
+		if i < len(priorKeys) {
+			if object, ok := priorKeys[i].(types.Object); ok {
+				if configured, ok := object.Attributes()["tag_key"].(types.String); ok && key.TagKey != "" {
+					tagKey = sameTrimmed(configured, key.TagKey)
+				}
+				if configured, ok := object.Attributes()["label_column"].(types.String); ok {
+					column = sameTrimmed(configured, key.LabelColumn)
+				}
+			}
+		}
+		elements[i] = types.ObjectValueMust(segmentSplitJoinKeyAttrTypes, map[string]attr.Value{
+			"field":        types.StringValue(key.Field),
+			"tag_key":      tagKey,
+			"label_column": column,
+		})
+	}
+	return types.ListValueMust(elementType, elements)
+}
+
+// validateSegmentSplitJoinKeys refuses what the API would of a metric split's join keys: a tag join
+// without a tag key, a tag key on another field, the split's own label column, and one column
+// joined twice. Unknown values are left to the apply.
+func validateSegmentSplitJoinKeys(ctx context.Context, split SegmentSplitModel, diags *diag.Diagnostics) {
+	if split.JoinKeys.IsNull() || split.JoinKeys.IsUnknown() {
+		return
+	}
+	var keys []SegmentSplitJoinKeyModel
+	diags.Append(split.JoinKeys.ElementsAs(ctx, &keys, false)...)
+	at := path.Root("split").AtName("join_keys")
+	columns := map[string]bool{}
+	for i, key := range keys {
+		if !key.Field.IsUnknown() && !key.TagKey.IsUnknown() {
+			isTag := key.Field.ValueString() == costfluent.SegmentSplitJoinTag
+			if isTag && key.TagKey.IsNull() {
+				diags.AddAttributeError(at.AtListIndex(i).AtName("tag_key"), "Tag join needs a tag key",
+					"A join on field = \"tag\" names the tag key whose value places a row in its group.")
+			}
+			if !isTag && !key.TagKey.IsNull() {
+				diags.AddAttributeError(at.AtListIndex(i).AtName("tag_key"), "Only a tag join names a tag key",
+					"tag_key belongs to field = \"tag\"; remove it.")
+			}
+		}
+		if key.LabelColumn.IsUnknown() || key.LabelColumn.IsNull() {
+			continue
+		}
+		column := strings.TrimSpace(key.LabelColumn.ValueString())
+		if !split.LabelColumn.IsUnknown() && !split.LabelColumn.IsNull() && column == strings.TrimSpace(split.LabelColumn.ValueString()) {
+			diags.AddAttributeError(at.AtListIndex(i).AtName("label_column"), "Join key uses the split's label column",
+				"The split's label_column maps labels to targets, so it cannot also join a cost field.")
+		}
+		if columns[column] {
+			diags.AddAttributeError(at.AtListIndex(i).AtName("label_column"), "Label column joined twice",
+				fmt.Sprintf("%s already joins a cost field; each label column joins one.", column))
+		}
+		columns[column] = true
+	}
 }
 
 // labelColumnOf is the split's label column as the attribute holds it: the configured spelling

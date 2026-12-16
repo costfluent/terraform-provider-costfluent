@@ -17,6 +17,10 @@ Manages a Costfluent team: a group of the organization's members that workspace 
 resource "costfluent_team" "platform" {
   name        = "Platform"
   description = "Runs the shared Kubernetes clusters"
+
+  # An anomaly whose increase is mostly one of the team's segments also goes here, unless that
+  # segment names channels of its own.
+  anomaly_app_ids = ["app_7c1e9a4d2b6f08e35a9c41"]
 }
 ```
 
@@ -29,6 +33,7 @@ resource "costfluent_team" "platform" {
 
 ### Optional
 
+- `anomaly_app_ids` (Set of String) The notification channels an anomaly goes to when most of its increase is one of the team's segments and that segment names none of its own, beside the workspace's channels. At most 20 app IDs. Remove the attribute to clear them.
 - `description` (String) What the team is for, at most 500 characters, neither starting nor ending with whitespace (wrap a heredoc in `chomp()`). Removing it clears the team's description.
 - `visibility` (String) Who lists the team: `organization` (everyone who may view the organization's members, the default) or `members` (its own members, whoever manages teams, and API tokens). It narrows listing only; the team's workspace access is the same either way. Left unset, the team keeps the visibility it has.
 

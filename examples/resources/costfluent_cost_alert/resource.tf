@@ -6,6 +6,15 @@ resource "costfluent_cost_alert" "high_spend" {
   provider_ids    = ["prv_abc123"]
 }
 
+# A team's spend on contracted cost, which holds steady when a commitment discount moves
+resource "costfluent_cost_alert" "team_contracted" {
+  name            = "Platform team contracted spend"
+  threshold_type  = "absolute"
+  threshold_value = "500"
+  filter          = "costs.tags['team'] = 'platform'"
+  amount          = "contracted"
+}
+
 # Growth against the previous week, narrowed by a filter, evaluated every 6 hours (paused)
 resource "costfluent_cost_alert" "ec2_growth" {
   name                         = "EC2 week-over-week growth"
@@ -15,6 +24,19 @@ resource "costfluent_cost_alert" "ec2_growth" {
   filter                       = "costs.service = 'Amazon EC2'"
   evaluation_frequency_minutes = 360
   is_paused                    = true
+}
+
+# Week-over-week growth whose message lists the top regions and the services that rose most
+resource "costfluent_cost_alert" "growth_with_breakdowns" {
+  name              = "Week-over-week growth, broken down"
+  threshold_type    = "percentageIncrease"
+  threshold_value   = "15"
+  comparison_period = "previousWeek"
+
+  blocks = [
+    { kind = "topGroups", limit = 5, group_by = [{ dimension = "Region" }] },
+    { kind = "changes", group_by = [{ dimension = "ServiceName" }], direction = "increases" },
+  ]
 }
 
 # Any service up 20 % over a rolling 7 days against the 7 days before, each service alone

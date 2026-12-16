@@ -50,10 +50,11 @@ type DashboardResourceModel struct {
 	Description   types.String `tfsdk:"description"`
 	Tags          types.Set    `tfsdk:"tags"`
 	OwnerID       types.String `tfsdk:"owner_id"`
-	// ComparisonMode and GroupBy are the context the dashboard lends its report widgets, written
-	// together.
+	// ComparisonMode, GroupBy and Amount are the context the dashboard lends its report widgets,
+	// written together.
 	ComparisonMode types.String `tfsdk:"comparison_mode"`
 	GroupBy        types.List   `tfsdk:"group_by"`
+	Amount         types.String `tfsdk:"amount"`
 	CreatedAt      types.String `tfsdk:"created_at"`
 }
 
@@ -61,8 +62,8 @@ func NewDashboardResource() resource.Resource {
 	return &DashboardResource{managed{name: "dashboard", needs: Needs{
 		Create:      []costfluent.Capability{costfluent.CapabilityCreateDashboard, costfluent.CapabilityViewDashboards},
 		Read:        []costfluent.Capability{costfluent.CapabilityViewDashboards},
-		Update:      []costfluent.Capability{costfluent.CapabilityUpdateDashboard},
-		Delete:      []costfluent.Capability{costfluent.CapabilityDeleteDashboard},
+		Update:      []costfluent.Capability{costfluent.CapabilityUpdateDashboard, costfluent.CapabilityViewDashboards},
+		Delete:      []costfluent.Capability{costfluent.CapabilityDeleteDashboard, costfluent.CapabilityViewDashboards},
 		Conditional: []Conditional{{Capability: costfluent.CapabilityUpdateDashboard, Sent: sentWhenSet(path.Root("saved_filter_id"))}},
 	}}}
 }
@@ -122,7 +123,7 @@ func (r *DashboardResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 			"date_bin": schema.StringAttribute{
 				Optional:    true,
 				Computed:    true,
-				Description: "Period each point covers: day, week, month or quarter.",
+				Description: "Period each point covers: hour, day, week, month or quarter.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
@@ -184,6 +185,14 @@ func (r *DashboardResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					stringvalidator.OneOf(dashboardComparisonModes...),
 				},
 			},
+			"amount": schema.StringAttribute{
+				Optional: true,
+				Description: "The cost every CostReport widget on the dashboard reads in place of its report's: " +
+					"billed, effective, list or contracted. Remove it to leave each report's own amount.",
+				Validators: []validator.String{
+					stringvalidator.OneOf(dashboardAmounts...),
+				},
+			},
 			"group_by": schema.ListNestedAttribute{
 				Optional: true,
 				Description: fmt.Sprintf("Up to %d slots, outermost first and no slot twice, that the dashboard's "+
@@ -224,6 +233,9 @@ func (r *DashboardResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 // dashboardComparisonModes are the comparisons a dashboard lends its report widgets.
 var dashboardComparisonModes = []string{"previousPeriod", "samePeriodLastYear"}
 
+// dashboardAmounts are the cost amounts a dashboard lends its report widgets.
+var dashboardAmounts = []string{"billed", "effective", "list", "contracted"}
+
 // ValidateConfig refuses at plan the grouping slots the API refuses at apply, by the cost report's
 // rules, which the API holds a dashboard's grouping to as well.
 func (r *DashboardResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
@@ -255,8 +267,8 @@ func (r *DashboardResource) Create(ctx context.Context, req resource.CreateReque
 		Tags:         configuredTags(ctx, plan.Tags, &resp.Diagnostics),
 		OwnerID:      knownString(plan.OwnerID),
 	}
-	// Unset, both are left out: a new dashboard has no context to clear.
-	if !plan.ComparisonMode.IsNull() || !plan.GroupBy.IsNull() {
+	// Unset, all are left out: a new dashboard has no context to clear.
+	if !plan.ComparisonMode.IsNull() || !plan.GroupBy.IsNull() || !plan.Amount.IsNull() {
 		input.Context = plannedDashboardContext(ctx, plan, &resp.Diagnostics)
 	}
 	if resp.Diagnostics.HasError() {
@@ -353,9 +365,9 @@ func (r *DashboardResource) Update(ctx context.Context, req resource.UpdateReque
 	if !plan.OwnerID.IsUnknown() && !plan.OwnerID.IsNull() && !plan.OwnerID.Equal(state.OwnerID) {
 		input.OwnerID = plan.OwnerID.ValueStringPointer()
 	}
-	// The API replaces the comparison and the grouping together, so both go when either changed, and
-	// one removed from the configuration is cleared.
-	if !plan.ComparisonMode.Equal(state.ComparisonMode) || !plan.GroupBy.Equal(state.GroupBy) {
+	// The API replaces the comparison, the grouping and the amount together, so all go when any
+	// changed, and one removed from the configuration is cleared.
+	if !plan.ComparisonMode.Equal(state.ComparisonMode) || !plan.GroupBy.Equal(state.GroupBy) || !plan.Amount.Equal(state.Amount) {
 		input.Context = plannedDashboardContext(ctx, plan, &resp.Diagnostics)
 	}
 	if resp.Diagnostics.HasError() {
@@ -363,7 +375,13 @@ func (r *DashboardResource) Update(ctx context.Context, req resource.UpdateReque
 	}
 
 	if !reflect.ValueOf(*input).IsZero() {
-		dashboard, err = r.client.UpdateDashboard(ctx, workspaceID, id, input, ifMatch(ctx, req.Private, &resp.Diagnostics))
+		err = retryWhenUnchanged(ifMatch(ctx, req.Private, &resp.Diagnostics), func(condition costfluent.RequestOption) error {
+			var err error
+			dashboard, err = r.client.UpdateDashboard(ctx, workspaceID, id, input, condition)
+			return err
+		}, func() (string, bool, error) {
+			return r.readUnchanged(ctx, workspaceID, id, state, &resp.Diagnostics)
+		})
 		if changedOutsideTerraform(err, &resp.Diagnostics, "Dashboard", false) {
 			return
 		}
@@ -416,6 +434,24 @@ func keepWrittenVersion(ctx context.Context, resp *resource.UpdateResponse, writ
 	}
 }
 
+// readUnchanged reads the dashboard again for retryWhenUnchanged: its version, and whether it reads
+// as before does in everything Terraform manages. Restricting the dashboard or changing who it is
+// shared with moves its version without changing any of that.
+func (r *DashboardResource) readUnchanged(
+	ctx context.Context, workspaceID, id string, before DashboardResourceModel, diags *diag.Diagnostics,
+) (string, bool, error) {
+	dashboard, err := r.client.GetDashboard(ctx, workspaceID, id)
+	if err != nil {
+		return "", false, err
+	}
+	read := before
+	if d := mapDashboardToModel(ctx, dashboard, &read); d.HasError() {
+		diags.Append(d...)
+		return "", false, errNotCompared
+	}
+	return dashboard.ETag, sameAttributes(read, before), nil
+}
+
 func (r *DashboardResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state DashboardResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -423,7 +459,12 @@ func (r *DashboardResource) Delete(ctx context.Context, req resource.DeleteReque
 		return
 	}
 
-	err := r.client.DeleteDashboard(ctx, state.WorkspaceID.ValueString(), state.ID.ValueString(), ifMatch(ctx, req.Private, &resp.Diagnostics))
+	workspaceID, id := state.WorkspaceID.ValueString(), state.ID.ValueString()
+	err := retryWhenUnchanged(ifMatch(ctx, req.Private, &resp.Diagnostics), func(condition costfluent.RequestOption) error {
+		return r.client.DeleteDashboard(ctx, workspaceID, id, condition)
+	}, func() (string, bool, error) {
+		return r.readUnchanged(ctx, workspaceID, id, state, &resp.Diagnostics)
+	})
 	if costfluent.IsNotFound(err) || changedOutsideTerraform(err, &resp.Diagnostics, "Dashboard", true) {
 		return
 	}
@@ -463,6 +504,7 @@ func mapDashboardToModel(ctx context.Context, d *costfluent.Dashboard, model *Da
 	}
 	model.OwnerID = types.StringPointerValue(d.OwnerID)
 	model.ComparisonMode = types.StringPointerValue(d.Context.ComparisonMode)
+	model.Amount = types.StringPointerValue(d.Context.Amount)
 	// No grouping reads back as an unset attribute, so a configuration without one plans nothing.
 	if len(d.Context.GroupBy) > 0 || !model.GroupBy.IsNull() {
 		groupBy, groupDiags := groupingList(ctx, model.GroupBy, d.Context.GroupBy)
@@ -473,10 +515,10 @@ func mapDashboardToModel(ctx context.Context, d *costfluent.Dashboard, model *Da
 	return diags
 }
 
-// plannedDashboardContext is the comparison and grouping a plan sets, as one context: the API
-// replaces both members together, so one the plan leaves unset is cleared.
+// plannedDashboardContext is the comparison, grouping and amount a plan sets, as one context: the
+// API replaces every member together, so one the plan leaves unset is cleared.
 func plannedDashboardContext(ctx context.Context, plan DashboardResourceModel, diags *diag.Diagnostics) *costfluent.DashboardContext {
-	dashboardContext := &costfluent.DashboardContext{ComparisonMode: knownString(plan.ComparisonMode)}
+	dashboardContext := &costfluent.DashboardContext{ComparisonMode: knownString(plan.ComparisonMode), Amount: knownString(plan.Amount)}
 	if plan.GroupBy.IsNull() || plan.GroupBy.IsUnknown() {
 		return dashboardContext
 	}

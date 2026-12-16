@@ -1,0 +1,9 @@
+projects:
+  prod-legacy-reports: finance
+
+# Tried in this order.
+patterns:
+  - pattern: "^prod-data-"
+    team: data
+  - pattern: "^prod-"
+    team: platform

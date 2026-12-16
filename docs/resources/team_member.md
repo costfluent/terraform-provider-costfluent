@@ -38,6 +38,10 @@ resource "costfluent_team_member" "lena_platform" {
 - `team_id` (String) Team ID.
 - `user_id` (String) ID of a member of the organization.
 
+### Optional
+
+- `is_team_manager` (Boolean) Whether the member manages the team: adds, removes and changes its members and edits its name, description, visibility and defaults in the console without being an Owner, but never gives anyone workspace access they do not already have. False by default. Not allowed on the Everyone team.
+
 ### Read-Only
 
 - `id` (String) "<team ID>:<user ID>".

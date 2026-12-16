@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/costfluent"
@@ -84,6 +85,52 @@ resource "costfluent_allocation_lookup" "test" {
 				resource.TestCheckResourceAttr("costfluent_allocation_lookup.test", "columns.0.default_value", ""),
 			),
 		}},
+	})
+}
+
+// Patterns are applied in their order and import as applied, one the API refuses fails the apply
+// with its words, and leaving them out of the configuration clears them.
+func TestAccAllocationLookup_patterns(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_allocation_lookup", allocationLookupExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccAllocationLookupConfig(rName, rName, testAccAllocationLookupJSONFilter, testAccAllocationLookupEntries+`  patterns = [
+    { pattern = "(?i)^amazon rds", values = ["data", "CC-300"], valid_until = "2026-11-01" },
+    { pattern = "^Amazon", values = ["platform", "CC-100"] },
+  ]
+`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_allocation_lookup.test", "patterns.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_allocation_lookup.test", "patterns.0.pattern", "(?i)^amazon rds"),
+					resource.TestCheckResourceAttr("costfluent_allocation_lookup.test", "patterns.0.valid_until", "2026-11-01"),
+					resource.TestCheckResourceAttr("costfluent_allocation_lookup.test", "patterns.1.values.0", "platform"),
+				),
+			},
+			testAccImportPlansNothing("costfluent_allocation_lookup.test"),
+			{
+				// No plan check holds an expression listed twice for the same days, so the API refuses it.
+				Config: testAccAllocationLookupConfig(rName, rName, testAccAllocationLookupJSONFilter, testAccAllocationLookupEntries+`  patterns = [
+    { pattern = "^Amazon", values = ["platform", "CC-100"] },
+    { pattern = "^Amazon", values = ["data", "CC-300"] },
+  ]
+`),
+				ExpectError: regexp.MustCompile(`listed\s+twice`),
+			},
+			{
+				Config: testAccAllocationLookupConfig(rName, rName, testAccAllocationLookupJSONFilter, testAccAllocationLookupEntries),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("costfluent_allocation_lookup.test", plancheck.ResourceActionUpdate),
+					},
+				},
+				Check: resource.TestCheckNoResourceAttr("costfluent_allocation_lookup.test", "patterns.#"),
+			},
+		},
 	})
 }
 

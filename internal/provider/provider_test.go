@@ -391,10 +391,10 @@ func TestConfigureRefusesATimeoutBelowOneSecond(t *testing.T) {
 }
 
 var wantResources = []string{
-	"costfluent_allocation_lookup", "costfluent_allocation_rule", "costfluent_app", "costfluent_budget",
-	"costfluent_business_metric", "costfluent_cost_alert",
-	"costfluent_cost_report", "costfluent_cost_report_subscription", "costfluent_dashboard",
-	"costfluent_dashboard_widget", "costfluent_folder", "costfluent_gcp_service_account", "costfluent_provider",
+	"costfluent_allocation_lookup", "costfluent_allocation_rule", "costfluent_app", "costfluent_azure_federation", "costfluent_budget",
+	"costfluent_business_metric", "costfluent_cost_alert", "costfluent_cost_alert_access",
+	"costfluent_cost_report", "costfluent_cost_report_access", "costfluent_cost_report_subscription", "costfluent_dashboard",
+	"costfluent_dashboard_access", "costfluent_dashboard_widget", "costfluent_folder", "costfluent_gcp_service_account", "costfluent_provider",
 	"costfluent_saved_filter", "costfluent_savings_view", "costfluent_segment", "costfluent_tag_policy", "costfluent_team", "costfluent_team_member",
 	"costfluent_team_workspace_access",
 	"costfluent_virtual_tag", "costfluent_workspace", "costfluent_workspace_provider",

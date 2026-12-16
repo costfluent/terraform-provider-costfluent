@@ -21,6 +21,15 @@ resource "costfluent_cost_alert" "high_spend" {
   provider_ids    = ["prv_abc123"]
 }
 
+# A team's spend on contracted cost, which holds steady when a commitment discount moves
+resource "costfluent_cost_alert" "team_contracted" {
+  name            = "Platform team contracted spend"
+  threshold_type  = "absolute"
+  threshold_value = "500"
+  filter          = "costs.tags['team'] = 'platform'"
+  amount          = "contracted"
+}
+
 # Growth against the previous week, narrowed by a filter, evaluated every 6 hours (paused)
 resource "costfluent_cost_alert" "ec2_growth" {
   name                         = "EC2 week-over-week growth"
@@ -30,6 +39,19 @@ resource "costfluent_cost_alert" "ec2_growth" {
   filter                       = "costs.service = 'Amazon EC2'"
   evaluation_frequency_minutes = 360
   is_paused                    = true
+}
+
+# Week-over-week growth whose message lists the top regions and the services that rose most
+resource "costfluent_cost_alert" "growth_with_breakdowns" {
+  name              = "Week-over-week growth, broken down"
+  threshold_type    = "percentageIncrease"
+  threshold_value   = "15"
+  comparison_period = "previousWeek"
+
+  blocks = [
+    { kind = "topGroups", limit = 5, group_by = [{ dimension = "Region" }] },
+    { kind = "changes", group_by = [{ dimension = "ServiceName" }], direction = "increases" },
+  ]
 }
 
 # Any service up 20 % over a rolling 7 days against the 7 days before, each service alone
@@ -87,7 +109,9 @@ resource "costfluent_cost_alert" "cost_per_request" {
 
 ### Optional
 
+- `amount` (String) The cost the alert measures: billed, effective, list or contracted. Unset measures effective cost. Refused on tagCoverageBelow, anomaly and a commitmentCoverage condition, which measure no cost.
 - `app_ids` (List of String) Connected apps the alert notifies. Emptying or removing it removes every channel in place.
+- `blocks` (Attributes List) The breakdowns the alert's message adds after its figures, in order, at most 3. Omitted, the message adds none. (see [below for nested schema](#nestedatt--blocks))
 - `comparison_period` (String) Period a percentageIncrease threshold compares against: previousDay, previousWeek, previousMonth or sameDayLastMonth. Removing it clears it in place, so the alert compares with the previous day.
 - `condition` (Attributes) A condition alert's condition, required with threshold_type condition and refused on any other: a window (rolling_days or to_date), what it is held against (compare), the way it fires (direction), whether threshold_value is an amount or a percent (by), and what it measures (measure). (see [below for nested schema](#nestedatt--condition))
 - `evaluation_frequency_minutes` (Number) How often the alert is evaluated, 15 to 1440 minutes. Defaults to 60.
@@ -111,6 +135,37 @@ resource "costfluent_cost_alert" "cost_per_request" {
 - `last_evaluated_at` (String) When the alert was last evaluated.
 - `status` (String) Alert status.
 - `updated_at` (String) Last update timestamp.
+
+<a id="nestedatt--blocks"></a>
+### Nested Schema for `blocks`
+
+Required:
+
+- `kind` (String) One of topGroups, changes. A changes block needs an alert that compares two windows. Each kind takes only its own options.
+
+Optional:
+
+- `direction` (String) Which movements a changes block keeps: one of both, increases, decreases; both when omitted.
+- `group_by` (Attributes List) The block's groupings, 1 to 3 slots shaped as a cost report's group_by: a topGroups block's rows, a changes block's levels. Required. (see [below for nested schema](#nestedatt--blocks--group_by))
+- `layout` (String) A changes block's nested tree (default) or the table of its deepest rows.
+- `limit` (Number) Rows the block lists, 5 to 20; 5 for topGroups and 10 for changes when omitted.
+- `min_amount` (String) A changes block's smallest movement kept, in the report's presented currency, as a decimal string; 0 when omitted.
+- `min_percent` (String) A changes block's smallest movement kept, in percent, as a decimal string; 0 when omitted.
+- `savings_view_id` (String) Refused: an alert's blocks list no savings. Present so a block has a delivery's shape.
+- `text` (String) Refused: an alert's blocks take no text. Present so a block has a delivery's shape.
+
+<a id="nestedatt--blocks--group_by"></a>
+### Nested Schema for `blocks.group_by`
+
+Required:
+
+- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily, LookupColumn.
+
+Optional:
+
+- `key` (String) The tag key for Tag, the `id` of a `costfluent_virtual_tag` for VirtualTag, the `id` of a `costfluent_allocation_lookup` and one of its column names, joined by a dot, for LookupColumn.
+
+
 
 <a id="nestedatt--condition"></a>
 ### Nested Schema for `condition`
@@ -136,11 +191,11 @@ Optional:
 
 Required:
 
-- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily.
+- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily, LookupColumn.
 
 Optional:
 
-- `key` (String) The tag key for Tag, or the `id` of a `costfluent_virtual_tag` for VirtualTag; no other dimension takes one.
+- `key` (String) The tag key for Tag, the `id` of a `costfluent_virtual_tag` for VirtualTag, or the `id` of a `costfluent_allocation_lookup` and one of its column names, joined by a dot, for LookupColumn; no other dimension takes one.
 
 
 <a id="nestedatt--unit_cost_label_filter"></a>

@@ -22,6 +22,8 @@ type teamAccess struct {
 	mu       sync.Mutex
 	levels   map[string]map[string]string
 	defaults map[string]map[string]string
+	// reportDefaults is each grant's saved filter and amount, team to workspace, empty for none.
+	reportDefaults map[string]map[string][2]string
 	// unseen is what GET /v1/workspaces/{id} answers for a workspace outside the token's scope.
 	unseen map[string]fakeapi.Response
 }
@@ -46,6 +48,25 @@ func (a *teamAccess) remove(team, workspace string) {
 	defer a.mu.Unlock()
 	delete(a.levels[team], workspace)
 	delete(a.defaults[team], workspace)
+	delete(a.reportDefaults[team], workspace)
+}
+
+// reportDefault is the grant's saved filter and amount, empty for none.
+func (a *teamAccess) reportDefault(team, workspace string) (filter, amount string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	set := a.reportDefaults[team][workspace]
+	return set[0], set[1]
+}
+
+// setReportDefault is both report defaults as the API or the console sets them; empty clears.
+func (a *teamAccess) setReportDefault(team, workspace, filter, amount string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reportDefaults[team] == nil {
+		a.reportDefaults[team] = map[string][2]string{}
+	}
+	a.reportDefaults[team][workspace] = [2]string{filter, amount}
 }
 
 func (a *teamAccess) defaultDashboard(team, workspace string) string {
@@ -70,12 +91,18 @@ func (a *teamAccess) setDefault(team, workspace, dashboard string) {
 
 // grantView is a grant as the API answers it, defaultDashboardId null for none. The caller holds mu.
 func (a *teamAccess) grantView(team, workspace string) map[string]any {
-	var dashboard any
+	var dashboard, filter, amount any
 	if id, ok := a.defaults[team][workspace]; ok {
 		dashboard = id
 	}
+	if set := a.reportDefaults[team][workspace]; set[0] != "" {
+		filter = set[0]
+	}
+	if set := a.reportDefaults[team][workspace]; set[1] != "" {
+		amount = set[1]
+	}
 	return map[string]any{"workspaceId": workspace, "workspaceName": "Prod", "accessLevel": a.levels[team][workspace],
-		"defaultDashboardId": dashboard}
+		"defaultDashboardId": dashboard, "defaultSavedFilterId": filter, "defaultCostAmount": amount}
 }
 
 // teamDescription is a request's description as the API stores it: trimmed, blank for none.
@@ -95,7 +122,7 @@ func teamDescription(value any) any {
 // a blank description clearing it.
 func teamFake(api *fakeapi.Server) *teamAccess {
 	access := &teamAccess{levels: map[string]map[string]string{}, defaults: map[string]map[string]string{},
-		unseen: map[string]fakeapi.Response{}}
+		reportDefaults: map[string]map[string][2]string{}, unseen: map[string]fakeapi.Response{}}
 	api.Collection("/v1/teams", fakeapi.Collection{
 		IDPrefix:  "team_",
 		Versioned: true,
@@ -105,7 +132,8 @@ func teamFake(api *fakeapi.Server) *teamAccess {
 				visibility = v
 			}
 			return map[string]any{"name": body["name"], "description": teamDescription(body["description"]),
-				"visibility": visibility, "isSystemTeam": false, "memberCount": 0, "createdAt": "2026-10-01T09:30:00Z"}
+				"visibility": visibility, "isSystemTeam": false, "memberCount": 0, "createdAt": "2026-10-01T09:30:00Z",
+				"anomalyAppIds": storedAnomalyApps(body["anomalyAppIds"])}
 		},
 		Apply: func(obj, body map[string]any) {
 			obj["name"] = body["name"]
@@ -114,6 +142,9 @@ func teamFake(api *fakeapi.Server) *teamAccess {
 			}
 			if v, ok := body["visibility"].(string); ok && v != "" {
 				obj["visibility"] = v
+			}
+			if apps, ok := body["anomalyAppIds"]; ok {
+				obj["anomalyAppIds"] = storedAnomalyApps(apps)
 			}
 		},
 		View: func(obj map[string]any) any {
@@ -178,6 +209,27 @@ func teamFake(api *fakeapi.Server) *teamAccess {
 		}
 		id, _ := dashboard.(string)
 		access.setDefault(team, workspace, id)
+		access.mu.Lock()
+		defer access.mu.Unlock()
+		return fakeapi.JSON(access.grantView(team, workspace))
+	})
+	api.Handle("PUT /v1/teams/{id}/workspaces/{workspace}/report-defaults", func(r fakeapi.Request) fakeapi.Response {
+		team, workspace := r.PathValue("id"), r.PathValue("workspace")
+		filter, filterSent := r.Body["savedFilterId"]
+		amount, amountSent := r.Body["costAmount"]
+		if !filterSent || !amountSent {
+			return fakeapi.Problem(http.StatusBadRequest, "Validation", "savedFilterId and costAmount are both required, null to clear")
+		}
+		level := access.level(team, workspace)
+		if level == "" {
+			return fakeapi.NotFound()
+		}
+		if (filter != nil || amount != nil) && level == "noAccess" {
+			return fakeapi.Problem(http.StatusBadRequest, "Validation", "A team without access to the workspace has no report defaults there")
+		}
+		filterID, _ := filter.(string)
+		amountName, _ := amount.(string)
+		access.setReportDefault(team, workspace, filterID, amountName)
 		access.mu.Lock()
 		defer access.mu.Unlock()
 		return fakeapi.JSON(access.grantView(team, workspace))
