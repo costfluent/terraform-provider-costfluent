@@ -6,6 +6,10 @@ resource "costfluent_budget" "monthly" {
   currency   = "EUR"
   start_date = "2026-01-01"
 
+  # The cost the budget counts: billed, effective (the default), list or contracted. Its spend,
+  # forecast and thresholds all count it. A budget over a saved cost report counts its report's.
+  cost_amount = "billed"
+
   # Alert thresholds, as percentages of the current period's amount: the actual ones, held against
   # the spend so far, lowest first, then the forecast ones, which notify once a period when the
   # forecast for the period's end reaches them. When several are crossed at once, each channel hears

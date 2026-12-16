@@ -70,12 +70,14 @@ const (
 	CostDataMaxRows  = 100_000
 )
 
-// The measures a cost data query or a cost report can chart besides cost. A budget's Measure is
-// MeasureCost or MeasureUsage.
+// The measures a cost data query or a cost report can chart besides cost. MeasureNormalizedUsage is
+// AWS EC2 and RDS instance hours weighted by their size's normalization factor, in one unit across
+// sizes. A budget's Measure is MeasureCost or MeasureUsage.
 const (
-	MeasureCost  = "cost"
-	MeasureUsage = "usage"
-	MeasureCount = "count"
+	MeasureCost            = "cost"
+	MeasureUsage           = "usage"
+	MeasureCount           = "count"
+	MeasureNormalizedUsage = "normalizedUsage"
 )
 
 // The calculations a cost report draws its business metric with. UnitCostPerUnit divides each
@@ -87,6 +89,14 @@ const (
 	UnitCostPerUnit     = "perUnit"
 	UnitCostGrossMargin = "grossMargin"
 	UnitCostMetricValue = "metricValue"
+)
+
+// Where a unit cost's Average sits against the report's target band, bounds included. More values
+// may be added.
+const (
+	UnitCostTargetWithin = "within"
+	UnitCostTargetAbove  = "above"
+	UnitCostTargetBelow  = "below"
 )
 
 // The periods a cost data query bins its rows into. GranularityCumulative is daily points that each
@@ -128,7 +138,8 @@ func CommitmentDiscountPlacements() []CommitmentDiscountPlacement {
 // (GranularityDay when empty), and the answer's Meta.Granularity names it the same way. GroupBy
 // is up to four slots, outermost first, such as ServiceName then Tag:team; Segment and
 // VirtualTag need a workspace. Limit defaults to CostDataPageSize. Measure is
-// MeasureUsage to give each row its consumed quantity and unit, one row per unit, or MeasureCount
+// MeasureUsage to give each row its consumed quantity and unit, one row per unit,
+// MeasureNormalizedUsage for its EC2 and RDS instance hours in normalized units, or MeasureCount
 // for its distinct resources, or for the distinct values of CountOf, any dimension but Segment, such
 // as SubAccount for the accounts each group runs; CountOf is sent only beside MeasureCount, and
 // empty reads cost alone. DataVersion is the Meta.DataVersion of an
@@ -157,7 +168,8 @@ type CostDataResponse struct {
 
 // CostDataPoint is the cost of one period, and of one group when the query grouped. Dimensions is
 // keyed by the slot as Grouping.String spells it. Quantity is the consumed quantity in Unit for
-// MeasureUsage and the distinct resources for MeasureCount; both are nil for cost.
+// MeasureUsage and MeasureNormalizedUsage and the distinct resources for MeasureCount; both are nil
+// for cost.
 type CostDataPoint struct {
 	Date string `json:"date"`
 	// Hour is the UTC hour the row starts at, on Date, for GranularityHour; nil otherwise.

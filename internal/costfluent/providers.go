@@ -146,6 +146,30 @@ func (c *Client) ProvisionGcpServiceAccount(ctx context.Context) (*GcpServiceAcc
 	return &account, nil
 }
 
+// AzureFederation is what a Microsoft Entra app registration's federated credential trusts so an
+// Azure connection signs in without a client secret: Costfluent's issuer, the organization's
+// subject and the audience. All three are stable for the organization.
+type AzureFederation struct {
+	Issuer   string `json:"issuer"`
+	Subject  string `json:"subject"`
+	Audience string `json:"audience"`
+}
+
+// ProvisionAzureFederation returns the values an app registration's federated credential names,
+// creating the identity behind them on the first call. Repeating it returns the same values.
+func (c *Client) ProvisionAzureFederation(ctx context.Context) (*AzureFederation, error) {
+	req, err := c.newRequest(ctx, http.MethodPost, "/v1/providers/azure/federation", nil)
+	if err != nil {
+		return nil, err
+	}
+
+	var federation AzureFederation
+	if err := c.do(req, &federation); err != nil {
+		return nil, err
+	}
+	return &federation, nil
+}
+
 // AwsConnector is what an organization's AWS IAM role must trust before it is connected: the
 // Costfluent principal and the organization's external ID. Both are stable for the organization.
 type AwsConnector struct {

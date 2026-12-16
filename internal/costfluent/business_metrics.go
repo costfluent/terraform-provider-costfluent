@@ -22,6 +22,9 @@ type BusinessMetric struct {
 	RollUp string `json:"rollUp,omitempty"`
 	// GapFill is what the metric reads on a day without a value: "none", "zero" or "carryForward".
 	GapFill string `json:"gapFill,omitempty"`
+	// Granularity is the period its values are pushed by: "day", or "hour", whose days are rolled
+	// from its UTC hours as RollUp says.
+	Granularity string `json:"granularity,omitempty"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
@@ -140,11 +143,13 @@ func (c *Client) DeleteBusinessMetric(ctx context.Context, workspaceID, id strin
 }
 
 // BusinessMetricValue is one day's amount of a business metric, labeled by the metric's label
-// columns; a column it leaves out is unlabeled.
+// columns; a column it leaves out is unlabeled. Hour is the UTC hour an hourly metric's value
+// starts at, on Date, when listed with the "hour" granularity; nil for a day's value.
 type BusinessMetricValue struct {
 	Date   string            `json:"date"`
 	Amount Decimal           `json:"amount"`
 	Labels map[string]string `json:"labels,omitempty"`
+	Hour   *time.Time        `json:"hour,omitempty"`
 }
 
 // BusinessMetricImport says what an import did: values new to the metric, values whose amount it
@@ -176,17 +181,20 @@ func (c *Client) ImportBusinessMetricValues(ctx context.Context, workspaceID, id
 }
 
 // BusinessMetricValuesOptions narrows a listing of values to the days from StartDate to EndDate,
-// both included and written YYYY-MM-DD; empty leaves that end open.
+// both included and written YYYY-MM-DD; empty leaves that end open. Granularity "hour" lists an
+// hourly metric's UTC hours on those days instead of its days; empty lists days.
 type BusinessMetricValuesOptions struct {
 	PageOptions
-	StartDate string
-	EndDate   string
+	StartDate   string
+	EndDate     string
+	Granularity string
 }
 
 // BusinessMetricValuesListResponse is a page of a metric's values.
 type BusinessMetricValuesListResponse = ListResponse[BusinessMetricValue]
 
-// ListBusinessMetricValues returns a page of a metric's values by day.
+// ListBusinessMetricValues returns a page of a metric's values by day, or an hourly metric's by
+// the hour.
 func (c *Client) ListBusinessMetricValues(ctx context.Context, workspaceID, id string, opts *BusinessMetricValuesOptions) (*BusinessMetricValuesListResponse, error) {
 	req, err := c.newWorkspaceRequest(ctx, http.MethodGet, "/v1/business-metrics/"+url.PathEscape(id)+"/values", workspaceID, nil)
 	if err != nil {
@@ -200,6 +208,9 @@ func (c *Client) ListBusinessMetricValues(ctx context.Context, workspaceID, id s
 		}
 		if opts.EndDate != "" {
 			q.Set("endDate", opts.EndDate)
+		}
+		if opts.Granularity != "" {
+			q.Set("granularity", opts.Granularity)
 		}
 		req.URL.RawQuery = q.Encode()
 	}

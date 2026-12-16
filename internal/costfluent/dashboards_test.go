@@ -83,20 +83,20 @@ func TestCreateDashboardSendsTheContextAndReadsItBack(t *testing.T) {
 	c, got := testClient(t,
 		stub{200, `{"id":"dsh_1","title":"Team spend"}`},
 		stub{200, `{"id":"dsh_1","title":"Team spend","tags":[],"widgets":[],"createdAt":"2026-09-01T00:00:00Z",
-			"context":{"comparisonMode":"samePeriodLastYear","groupBy":[{"dimension":"ServiceName","key":null},{"dimension":"Tag","key":"team"}]}}`},
+			"context":{"comparisonMode":"samePeriodLastYear","groupBy":[{"dimension":"ServiceName","key":null},{"dimension":"Tag","key":"team"}],"amount":"billed"}}`},
 	)
 
-	comparison, team := "samePeriodLastYear", "team"
+	comparison, team, amount := "samePeriodLastYear", "team", "billed"
 	dash, err := c.CreateDashboard(context.Background(), &CreateDashboardInput{
 		WorkspaceID: "ws_1", Title: "Team spend",
-		Context: &DashboardContext{ComparisonMode: &comparison, GroupBy: []Grouping{{Dimension: "ServiceName"}, {Dimension: "Tag", Key: &team}}},
+		Context: &DashboardContext{ComparisonMode: &comparison, GroupBy: []Grouping{{Dimension: "ServiceName"}, {Dimension: "Tag", Key: &team}}, Amount: &amount},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	sent, _ := (*got)[0].Body["context"].(map[string]any)
 	slots, _ := sent["groupBy"].([]any)
-	if sent["comparisonMode"] != "samePeriodLastYear" || len(slots) != 2 {
+	if sent["comparisonMode"] != "samePeriodLastYear" || len(slots) != 2 || sent["amount"] != "billed" {
 		t.Fatalf("create sent %v", (*got)[0].Body)
 	}
 	if first, _ := slots[0].(map[string]any); first["dimension"] != "ServiceName" || first["key"] != nil {
@@ -106,7 +106,8 @@ func TestCreateDashboardSendsTheContextAndReadsItBack(t *testing.T) {
 		t.Errorf("second slot sent %v", slots[1])
 	}
 	read := dash.Context
-	if read.ComparisonMode == nil || *read.ComparisonMode != comparison || len(read.GroupBy) != 2 || read.GroupBy[1].String() != "Tag:team" {
+	if read.ComparisonMode == nil || *read.ComparisonMode != comparison || len(read.GroupBy) != 2 || read.GroupBy[1].String() != "Tag:team" ||
+		read.Amount == nil || *read.Amount != amount {
 		t.Fatalf("decoded %+v", read)
 	}
 }
@@ -246,7 +247,7 @@ func TestGetDashboardReadsABudgetWidgetBesideTheOthers(t *testing.T) {
 		"widgets":[
 			{"id":"wdg_1","type":"costReport","costReportId":"crp_1","display":"kpi","content":null,"title":"Spend",
 				"position":{"x":0,"y":0,"w":6,"h":4},"options":{}},
-			{"id":"wdg_2","type":"budget","costReportId":null,"display":null,"content":null,"title":"Cloud budget",
+			{"id":"wdg_2","type":"budget","costReportId":null,"budgetId":"bud_1","display":null,"content":null,"title":"Cloud budget",
 				"position":{"x":6,"y":0,"w":6,"h":4},"config":null,"options":{}}]}`})
 
 	dash, err := c.GetDashboard(context.Background(), "ws_1", "dsh_1")
@@ -260,8 +261,39 @@ func TestGetDashboardReadsABudgetWidgetBesideTheOthers(t *testing.T) {
 	budget := dash.Widgets[1]
 	if budget.ID != "wdg_2" || budget.Type != WidgetTypeBudget || budget.Title != "Cloud budget" ||
 		budget.Position != (WidgetPosition{X: 6, Y: 0, W: 6, H: 4}) ||
-		budget.CostReportID != nil || budget.Display != nil || budget.Content != nil {
+		budget.CostReportID != nil || budget.Display != nil || budget.Content != nil ||
+		budget.BudgetID == nil || *budget.BudgetID != "bud_1" {
 		t.Fatalf("decoded budget widget %+v", budget)
+	}
+}
+
+func TestCreateDashboardWidgetSendsABudgetAlone(t *testing.T) {
+	c, got := testClient(t,
+		stub{201, `{"id":"wdg_2","title":"Cloud budget"}`},
+		stub{200, `{"id":"wdg_2","type":"budget","costReportId":null,"budgetId":"bud_1","display":null,"content":null,
+			"title":"Cloud budget","position":{"x":6,"y":0,"w":6,"h":4}}`},
+	)
+
+	budget := "bud_1"
+	widget, err := c.CreateDashboardWidget(context.Background(), "ws_1", "dsh_1", &CreateDashboardWidgetInput{
+		Type:     WidgetTypeBudget,
+		BudgetID: &budget,
+		Title:    "Cloud budget",
+		Position: WidgetPosition{X: 6, Y: 0, W: 6, H: 4},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "POST", "/v1/dashboards/dsh_1/widgets")
+	wantBody(t, (*got)[0], "type", "budget")
+	wantBody(t, (*got)[0], "budgetId", "bud_1")
+	for _, unset := range []string{"costReportId", "display", "content", "options"} {
+		if _, sent := (*got)[0].Body[unset]; sent {
+			t.Errorf("create sent unset %s: %v", unset, (*got)[0].Body)
+		}
+	}
+	if widget.Type != WidgetTypeBudget || widget.BudgetID == nil || *widget.BudgetID != "bud_1" {
+		t.Fatalf("decoded %+v", widget)
 	}
 }
 

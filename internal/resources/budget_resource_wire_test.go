@@ -24,7 +24,9 @@ import (
 // amount becomes two monthly periods from the start date, which defaults to 2026-10-01; periods
 // sent are stored as sent, at the API's scale. The measure defaults to cost, and a cost budget
 // answers a null unit. Nothing is left uncounted and the whole period is measured: no unconverted
-// spend and a null history floor.
+// spend and a null history floor. A workspace or segment cost budget counts the cost amount sent, or
+// effective; a budget over a report and a usage budget answer null and refuse one on update, and a
+// move onto a report clears it.
 func fakeBudgets(api *fakeapi.Server) {
 	api.Collection("/v1/budgets", fakeapi.Collection{
 		IDPrefix:  "bud_",
@@ -75,7 +77,23 @@ func fakeBudgets(api *fakeapi.Server) {
 			obj["carryOn"] = body["carryOn"] != false
 			obj["split"] = body["split"]
 			setLines(obj, body["lines"])
+			obj["costAmount"], obj["amountUnstated"] = nil, []any{}
+			if obj["costReportId"] == nil && measure == "cost" {
+				obj["costAmount"] = cmp.Or(body["costAmount"], any("effective"))
+			}
 			return obj
+		},
+		Refuse: func(obj, body map[string]any) *fakeapi.Response {
+			if _, sent := body["costAmount"]; !sent {
+				return nil
+			}
+			onReport := body["costReportId"] != nil ||
+				(obj["costReportId"] != nil && body["clearCostReport"] != true && body["segmentId"] == nil)
+			if onReport || obj["measure"] == "usage" {
+				refusal := fakeapi.Problem(http.StatusBadRequest, "Validation", "costAmount: A report budget counts its report's amount")
+				return &refusal
+			}
+			return nil
 		},
 		Apply: func(obj, body map[string]any) {
 			for _, k := range []string{"name", "usageUnit"} {
@@ -125,6 +143,14 @@ func fakeBudgets(api *fakeapi.Server) {
 			}
 			if carryOn, ok := body["carryOn"]; ok {
 				obj["carryOn"] = carryOn
+			}
+			switch {
+			case obj["costReportId"] != nil || obj["measure"] == "usage":
+				obj["costAmount"] = nil
+			case body["costAmount"] != nil:
+				obj["costAmount"] = body["costAmount"]
+			case obj["costAmount"] == nil:
+				obj["costAmount"] = "effective"
 			}
 			obj["updatedAt"] = "2026-10-04T12:00:00Z"
 		},
@@ -1384,6 +1410,31 @@ func TestBudgetRejectsInvalidConfigurationAtPlan(t *testing.T) {
   cost_report_id = "crp_0000000000000000000001"`,
 			want: `character count must be between 1 and 64`,
 		},
+		"cost amount outside the enum": {
+			config: `name = "b"
+  amount = 1
+  currency = "EUR"
+  cost_amount = "amortized"`,
+			want: `value must be one of`,
+		},
+		"cost amount on a report budget": {
+			config: `name = "b"
+  amount = 1
+  currency = "EUR"
+  cost_report_id = "crp_0000000000000000000001"
+  cost_amount = "billed"`,
+			want: `counts its report's amount`,
+		},
+		"cost amount on a usage budget": {
+			config: `name = "b"
+  amount = 1
+  currency = "EUR"
+  measure = "usage"
+  usage_unit = "Tokens"
+  cost_report_id = "crp_0000000000000000000001"
+  cost_amount = "effective"`,
+			want: `A usage budget counts quantities`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1399,6 +1450,202 @@ func TestBudgetRejectsInvalidConfigurationAtPlan(t *testing.T) {
 			})
 		})
 	}
+}
+
+// A workspace or segment budget counts effective cost until its configuration chooses another
+// amount, which is sent alone when it changes and kept when the configuration stops naming it. A
+// move onto a report clears it without sending it, and a move off a report sends the configured
+// one beside the clear flag. Each step plans nothing more, and an import reads it back.
+func TestBudgetCostAmount(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+	report := "  cost_report_id = \"crp_0000000000000000000001\"\n"
+	sentCostAmount := func(method, path string) (any, bool) {
+		v, sent := api.LastRequest(method, path).Body["costAmount"]
+		return v, sent
+	}
+	updated := func(want map[string]any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			update := api.LastRequest(http.MethodPut, "/v1/budgets/"+budgetOnlyID(t, api))
+			if len(update.Body) != len(want) {
+				return fmt.Errorf("update body = %s, want %v", update.Raw, want)
+			}
+			for k, v := range want {
+				if update.Body[k] != v {
+					return fmt.Errorf("update %s = %v, want %v", k, update.Body[k], v)
+				}
+			}
+			return nil
+		}
+	}
+	step := func(name, attrs string, checks ...resource.TestCheckFunc) []resource.TestStep {
+		config := budgetConfig(api, name, "500", attrs)
+		return []resource.TestStep{
+			{Config: config, Check: resource.ComposeAggregateTestCheckFunc(checks...)},
+			{Config: config, PlanOnly: true},
+		}
+	}
+
+	steps := slices.Concat(
+		step("Platform", "",
+			resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "effective"),
+			func(*terraform.State) error {
+				if v, sent := sentCostAmount(http.MethodPost, "/v1/budgets"); sent {
+					return fmt.Errorf("create sent costAmount = %v without one configured", v)
+				}
+				return nil
+			}),
+		step("Platform", "  cost_amount = \"contracted\"\n",
+			resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "contracted"),
+			updated(map[string]any{"costAmount": "contracted"})),
+		step("Platform EU", "",
+			resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "contracted"),
+			updated(map[string]any{"name": "Platform EU"})),
+		step("Platform EU", report,
+			resource.TestCheckNoResourceAttr("costfluent_budget.b", "cost_amount"),
+			updated(map[string]any{"costReportId": "crp_0000000000000000000001"})),
+		step("Platform EU", "  cost_amount = \"list\"\n",
+			resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "list"),
+			updated(map[string]any{"clearCostReport": true, "costAmount": "list"})),
+		step("Platform EU", "  cost_amount = \"effective\"\n",
+			resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "effective"),
+			updated(map[string]any{"costAmount": "effective"})),
+		step("Platform EU", report,
+			resource.TestCheckNoResourceAttr("costfluent_budget.b", "cost_amount"),
+			updated(map[string]any{"costReportId": "crp_0000000000000000000001"})),
+		step("Platform EU", "",
+			resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "effective"),
+			updated(map[string]any{"clearCostReport": true})),
+		[]resource.TestStep{{
+			ResourceName:            "costfluent_budget.b",
+			ImportState:             true,
+			ImportStateVerify:       true,
+			ImportStateVerifyIgnore: []string{"workspace_id"},
+		}},
+	)
+	resource.UnitTest(t, resource.TestCase{ProtoV6ProviderFactories: factories, Steps: steps})
+}
+
+// A configured cost amount is sent on create, and a usage budget, like a report budget, holds none.
+func TestBudgetCostAmountOnCreate(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: budgetConfig(api, "Platform", "500", "  cost_amount = \"billed\"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "billed"),
+					func(*terraform.State) error {
+						if create := api.LastRequest(http.MethodPost, "/v1/budgets"); create.Body["costAmount"] != "billed" {
+							return fmt.Errorf("create body = %s, want costAmount billed", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: budgetConfig(api, "Platform", "500", "  cost_amount = \"billed\"\n"), PlanOnly: true},
+			{
+				Config: budgetConfig(api, "Tokens", "5000000", usageBudgetAttrs("Tokens")),
+				Check:  resource.TestCheckNoResourceAttr("costfluent_budget.b", "cost_amount"),
+			},
+			{Config: budgetConfig(api, "Tokens", "5000000", usageBudgetAttrs("Tokens")), PlanOnly: true},
+		},
+	})
+}
+
+// An amount chosen outside Terraform is kept while the configuration names none, but a replacement
+// plans its create with no prior state: the new budget is sent no amount and counts effective cost.
+func TestBudgetCostAmountChosenOutsideTerraformStartsOverOnReplace(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+	var id string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: budgetConfig(api, "Platform", "500", ""),
+				Check: func(*terraform.State) error {
+					id = budgetOnlyID(t, api)
+					api.Update("/v1/budgets", id, func(obj map[string]any) { obj["costAmount"] = "contracted" })
+					return nil
+				},
+			},
+			{
+				Config: budgetConfig(api, "Platform", "500", ""),
+				Check:  resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "contracted"),
+			},
+			{
+				Config: budgetConfig(api, "Platform", "500", "  interval_count = 3\n"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction("costfluent_budget.b", plancheck.ResourceActionReplace),
+				}},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_budget.b", "cost_amount", "effective"),
+					func(*terraform.State) error {
+						if got := budgetOnlyID(t, api); got == id {
+							return fmt.Errorf("budget id = %s, want a new budget", got)
+						}
+						if create := api.LastRequest(http.MethodPost, "/v1/budgets"); create.Body["costAmount"] != nil {
+							return fmt.Errorf("create body = %s, want no costAmount", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// A cost amount beside a report whose ID is known only at apply passes the plan and is refused at
+// apply, once the ID is known, before the budget is sent: the API would refuse it too, and the
+// budget keeps the amount it counts.
+func TestBudgetCostAmountOnAReportKnownOnlyAtApplyIsRefused(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeBudgets(api)
+	budget := `
+resource "costfluent_budget" "b" {
+  workspace_id   = %q
+  name           = "Platform"
+  amount         = "500"
+  currency       = "EUR"
+  cost_amount    = "billed"
+%s}
+`
+	var id string
+	// The report is created in the same apply, so its ID is unknown when the plan is made.
+	onNewReport := api.ProviderBlock() + `
+resource "terraform_data" "report" {
+  input = "crp_0000000000000000000001"
+}
+` + fmt.Sprintf(budget, testWorkspace, "  cost_report_id = terraform_data.report.output\n")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: api.ProviderBlock() + fmt.Sprintf(budget, testWorkspace, ""),
+				Check:  func(*terraform.State) error { id = budgetOnlyID(t, api); return nil },
+			},
+			{
+				Config:      onNewReport,
+				ExpectError: regexp.MustCompile(`Unexpected cost_amount(.|\n)*counts its report's amount`),
+			},
+		},
+		CheckDestroy: func(*terraform.State) error {
+			if puts := api.Requests(http.MethodPut, "/v1/budgets/"+id); len(puts) != 0 {
+				return fmt.Errorf("sent %d updates, want none", len(puts))
+			}
+			return nil
+		},
+	})
 }
 
 func TestBudgetAPIErrorsBecomeDiagnostics(t *testing.T) {

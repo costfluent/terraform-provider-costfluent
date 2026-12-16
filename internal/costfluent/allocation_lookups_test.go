@@ -117,3 +117,69 @@ func TestListAllocationLookupsReadsDefinitionsAlone(t *testing.T) {
 		t.Fatalf("decoded %+v", lookups)
 	}
 }
+
+// A create sends the patterns in their order with their dates, and reads them back.
+func TestCreateAllocationLookupSendsThePatternsInOrder(t *testing.T) {
+	c, got := testClient(t, stub{201, `{"id":"alk_1","name":"Owners","keyField":"SubAccount","columns":[],"entryCount":0,"entries":[],
+		"patterns":[{"pattern":"^prod-","values":["platform"],"validUntil":"2026-11-01"},{"pattern":"-data$","values":["data"]}],
+		"createdAt":"2026-12-10T00:00:00Z"}`})
+
+	end := "2026-11-01"
+	lookup, err := c.CreateAllocationLookup(context.Background(), &CreateAllocationLookupInput{
+		Name: "Owners", KeyField: "SubAccount",
+		Patterns: []AllocationLookupPattern{
+			{Pattern: "^prod-", Values: []string{"platform"}, ValidUntil: &end},
+			{Pattern: "-data$", Values: []string{"data"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, _ := (*got)[0].Body["patterns"].([]any)
+	if len(sent) != 2 {
+		t.Fatalf("sent patterns %v", (*got)[0].Body["patterns"])
+	}
+	first, _ := sent[0].(map[string]any)
+	if _, from := first["validFrom"]; first["pattern"] != "^prod-" || first["validUntil"] != end || from {
+		t.Errorf("first pattern sent as %v", first)
+	}
+	if len(lookup.Patterns) != 2 || lookup.Patterns[0].Pattern != "^prod-" || lookup.Patterns[0].ValidUntil == nil ||
+		*lookup.Patterns[0].ValidUntil != end || lookup.Patterns[1].Values[0] != "data" {
+		t.Fatalf("decoded %+v", lookup.Patterns)
+	}
+}
+
+// An update or an entry replacement without patterns leaves them out of the body, which keeps
+// them; an empty list is sent, which clears them.
+func TestAllocationLookupWritesSendPatternsOnlyWhenGiven(t *testing.T) {
+	ctx := context.Background()
+	empty := []AllocationLookupPattern{}
+	for name, write := range map[string]func(*Client, *[]AllocationLookupPattern) error{
+		"update": func(c *Client, patterns *[]AllocationLookupPattern) error {
+			_, err := c.UpdateAllocationLookup(ctx, "ws_1", "alk_1",
+				&UpdateAllocationLookupInput{Name: "Owners", KeyField: "ServiceName", Patterns: patterns})
+			return err
+		},
+		"replace entries": func(c *Client, patterns *[]AllocationLookupPattern) error {
+			_, err := c.ReplaceAllocationLookupEntries(ctx, "ws_1", "alk_1", &ReplaceAllocationLookupEntriesInput{Patterns: patterns})
+			return err
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := `{"id":"alk_1","name":"Owners","keyField":"ServiceName","columns":[],"createdAt":"2026-12-10T00:00:00Z"}`
+			c, got := testClient(t, stub{200, body}, stub{200, body})
+			if err := write(c, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := write(c, &empty); err != nil {
+				t.Fatal(err)
+			}
+			if patterns, sent := (*got)[0].Body["patterns"]; sent {
+				t.Errorf("sent patterns %v for a write that keeps them", patterns)
+			}
+			if patterns, ok := (*got)[1].Body["patterns"].([]any); !ok || len(patterns) != 0 {
+				t.Errorf("patterns sent as %v, want an empty list", (*got)[1].Body["patterns"])
+			}
+		})
+	}
+}

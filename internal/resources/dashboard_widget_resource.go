@@ -37,6 +37,7 @@ var (
 const (
 	widgetTypeCostReport = "costReport"
 	widgetTypeText       = "text"
+	widgetTypeBudget     = "budget"
 	widgetMaxContent     = 10000
 )
 
@@ -52,6 +53,7 @@ type DashboardWidgetResourceModel struct {
 	DashboardID  types.String `tfsdk:"dashboard_id"`
 	Type         types.String `tfsdk:"type"`
 	CostReportID types.String `tfsdk:"cost_report_id"`
+	BudgetID     types.String `tfsdk:"budget_id"`
 	Display      types.String `tfsdk:"display"`
 	Palette      types.String `tfsdk:"palette"`
 	TableOptions types.Object `tfsdk:"table_options"`
@@ -126,6 +128,8 @@ func NewDashboardWidgetResource() resource.Resource {
 		Read:   []costfluent.Capability{costfluent.CapabilityViewDashboards},
 		Update: []costfluent.Capability{costfluent.CapabilityUpdateDashboard},
 		Delete: []costfluent.Capability{costfluent.CapabilityUpdateDashboard},
+		// Only a budget widget's create needs it; changing budget_id recreates the widget.
+		Conditional: []Conditional{{Capability: costfluent.CapabilityViewBudgets, Sent: sentWhenSet(path.Root("budget_id"))}},
 	}}}
 }
 
@@ -182,13 +186,13 @@ func (r *DashboardWidgetResource) Schema(_ context.Context, _ resource.SchemaReq
 				Optional: true,
 				Computed: true,
 				Default:  stringdefault.StaticString(widgetTypeCostReport),
-				Description: "costReport (the default) for a saved cost report, text for words. " +
-					"Changing it recreates the widget.",
+				Description: "costReport (the default) for a saved cost report, budget for a budget's standing, " +
+					"text for words. Changing it recreates the widget.",
 				PlanModifiers: []planmodifier.String{
 					requiresReplaceUnlessSameEnum("type"),
 				},
 				Validators: []validator.String{
-					stringvalidator.OneOfCaseInsensitive(widgetTypeCostReport, widgetTypeText),
+					stringvalidator.OneOfCaseInsensitive(widgetTypeCostReport, widgetTypeText, widgetTypeBudget),
 				},
 			},
 			"cost_report_id": schema.StringAttribute{
@@ -200,6 +204,17 @@ func (r *DashboardWidgetResource) Schema(_ context.Context, _ resource.SchemaReq
 				},
 				Validators: []validator.String{
 					validators.TokenPrefix("crp_"),
+				},
+			},
+			"budget_id": schema.StringAttribute{
+				Optional: true,
+				Description: "ID of the budget a budget widget shows; required for one, not allowed on another " +
+					"type. Changing it recreates the widget. Deleting the budget removes the widget.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+				Validators: []validator.String{
+					validators.TokenPrefix("bud_"),
 				},
 			},
 			"display": schema.StringAttribute{
@@ -304,10 +319,11 @@ func (r *DashboardWidgetResource) Schema(_ context.Context, _ resource.SchemaReq
 						Description: "Last day of a custom date_interval, YYYY-MM-DD; required with custom and ignored otherwise.",
 					},
 					"date_bin": schema.StringAttribute{
-						Optional:    true,
-						Description: "The widget's own bin: day, week, month, quarter or cumulative.",
+						Optional: true,
+						Description: "The widget's own bin: hour, day, week, month, quarter or cumulative. `hour` reads the UTC " +
+							"hours of the connections that keep hourly cost.",
 						Validators: []validator.String{
-							stringvalidator.OneOf("day", "week", "month", "quarter", "cumulative"),
+							stringvalidator.OneOf("hour", "day", "week", "month", "quarter", "cumulative"),
 						},
 					},
 					"comparison_mode": schema.StringAttribute{
@@ -376,6 +392,30 @@ func (r *DashboardWidgetResource) ValidateConfig(ctx context.Context, req resour
 	}
 
 	set := func(v types.String) bool { return !v.IsNull() }
+	if isBudgetWidget(config.Type) {
+		if config.BudgetID.IsNull() {
+			resp.Diagnostics.AddAttributeError(path.Root("budget_id"), "Missing budget_id",
+				"A budget widget needs the budget it shows.")
+		}
+		for _, given := range []struct {
+			attribute string
+			set       bool
+		}{
+			{"cost_report_id", set(config.CostReportID)}, {"display", set(config.Display)}, {"content", set(config.Content)},
+			{"palette", set(config.Palette)}, {"table_options", !config.TableOptions.IsNull()}, {"range", !config.Range.IsNull()},
+			{"use_dashboard_grouping", !config.UseDashboardGrouping.IsNull()},
+		} {
+			if given.set {
+				resp.Diagnostics.AddAttributeError(path.Root(given.attribute), "Unexpected "+given.attribute,
+					"A budget widget shows its budget alone; remove "+given.attribute+" or set another type.")
+			}
+		}
+		return
+	}
+	if set(config.BudgetID) {
+		resp.Diagnostics.AddAttributeError(path.Root("budget_id"), "Unexpected budget_id",
+			"Only a budget widget shows a budget; remove budget_id or set type to budget.")
+	}
 	if isTextWidget(config.Type) {
 		if config.Content.IsNull() {
 			resp.Diagnostics.AddAttributeError(path.Root("content"), "Missing content", "A Text widget needs content.")
@@ -416,6 +456,11 @@ func (r *DashboardWidgetResource) ValidateConfig(ctx context.Context, req resour
 	}
 }
 
+// isBudgetWidget reads a configured type; unset is the CostReport default.
+func isBudgetWidget(widgetType types.String) bool {
+	return strings.EqualFold(widgetType.ValueString(), widgetTypeBudget)
+}
+
 // isTextWidget reads a configured type; unset is the CostReport default.
 func isTextWidget(widgetType types.String) bool {
 	return strings.EqualFold(widgetType.ValueString(), widgetTypeText)
@@ -439,10 +484,14 @@ func (r *DashboardWidgetResource) Create(ctx context.Context, req resource.Creat
 		Title:    plan.Title.ValueString(),
 		Position: *position,
 	}
-	if isTextWidget(plan.Type) {
+	switch {
+	case isBudgetWidget(plan.Type):
+		input.Type = costfluent.WidgetTypeBudget
+		input.BudgetID = knownString(plan.BudgetID)
+	case isTextWidget(plan.Type):
 		input.Type = costfluent.WidgetTypeText
 		input.Content = knownString(plan.Content)
-	} else {
+	default:
 		input.CostReportID = knownString(plan.CostReportID)
 		input.Display = wireDisplay(plan.Display)
 		options := costfluent.WidgetOptions{Palette: knownString(plan.Palette)}
@@ -706,6 +755,7 @@ func mapDashboardWidgetToModel(ctx context.Context, w *costfluent.Widget, model 
 	model.ID = types.StringValue(w.ID)
 	model.Type = sameEnum(model.Type, w.Type)
 	model.CostReportID = types.StringPointerValue(w.CostReportID)
+	model.BudgetID = types.StringPointerValue(w.BudgetID)
 	if w.Display != nil {
 		model.Display = sameEnum(model.Display, *w.Display)
 	} else {

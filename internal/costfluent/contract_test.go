@@ -157,6 +157,13 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"UpdateDashboard":   {"PUT", "/v1/dashboards/{dashboardId}"},
 	"DeleteDashboard":   {"DELETE", "/v1/dashboards/{dashboardId}"},
 
+	"GetDashboardAccess":  {"GET", "/v1/dashboards/{dashboardId}/access"},
+	"SetDashboardAccess":  {"PUT", "/v1/dashboards/{dashboardId}/access"},
+	"GetCostReportAccess": {"GET", "/v1/cost-reports/{costReportId}/access"},
+	"SetCostReportAccess": {"PUT", "/v1/cost-reports/{costReportId}/access"},
+	"GetCostAlertAccess":  {"GET", "/v1/cost-alerts/{alertId}/access"},
+	"SetCostAlertAccess":  {"PUT", "/v1/cost-alerts/{alertId}/access"},
+
 	"SetDashboardSavedFilter": {"PUT", "/v1/dashboards/{dashboardId}/saved-filter"},
 	"SetDashboardDefault":     {"PUT", "/v1/dashboards/{dashboardId}/default"},
 	"ListDashboardVersions":   {"GET", "/v1/dashboards/{dashboardId}/versions"},
@@ -188,6 +195,7 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"TestProviderConnection":      {"POST", "/v1/providers/{providerId}/test"},
 	"TriggerProviderSync":         {"POST", "/v1/providers/{providerId}/sync"},
 	"ProvisionGcpServiceAccount":  {"POST", "/v1/providers/gcp/service-account"},
+	"ProvisionAzureFederation":    {"POST", "/v1/providers/azure/federation"},
 	"GetAwsConnector":             {"GET", "/v1/providers/aws/connector"},
 
 	"TranslateCostFilter": {"GET", "/v1/cost-filters/translate"},
@@ -213,7 +221,8 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"UpdateVirtualTag":   {"PATCH", "/v1/virtual-tags/{virtualTagId}"},
 	"DeleteVirtualTag":   {"DELETE", "/v1/virtual-tags/{virtualTagId}"},
 
-	"ListTagKeys": {"GET", "/v1/tag-keys"},
+	"ListTagKeys":  {"GET", "/v1/tag-keys"},
+	"UpdateTagKey": {"PATCH", "/v1/tag-keys/{tagKeyId}"},
 
 	"GetTagPolicy":    {"GET", "/v1/workspaces/{workspaceId}/tag-policy"},
 	"UpdateTagPolicy": {"PUT", "/v1/workspaces/{workspaceId}/tag-policy"},
@@ -259,6 +268,7 @@ var contractOps = map[string]struct{ Method, Path string }{
 	"ListAllTeamWorkspaceAccess": {"GET", "/v1/teams/{teamId}/workspaces"},
 	"SetTeamWorkspaceAccess":     {"PUT", "/v1/teams/{teamId}/workspaces/{workspaceId}"},
 	"SetTeamDefaultDashboard":    {"PUT", "/v1/teams/{teamId}/workspaces/{workspaceId}/default-dashboard"},
+	"SetTeamReportDefaults":      {"PUT", "/v1/teams/{teamId}/workspaces/{workspaceId}/report-defaults"},
 	"RemoveTeamWorkspaceAccess":  {"DELETE", "/v1/teams/{teamId}/workspaces/{workspaceId}"},
 
 	"SubmitCosts": {"POST", "/v1/custom-providers/{providerId}/costs"},
@@ -1189,6 +1199,7 @@ const (
 var unwrapped = map[string]string{
 	"POST /v1/business-metrics response.createdAt":                readsOnlyID,
 	"POST /v1/business-metrics response.gapFill":                  readsOnlyID,
+	"POST /v1/business-metrics response.granularity":              readsOnlyID,
 	"POST /v1/business-metrics response.labelColumns":             readsOnlyID,
 	"POST /v1/business-metrics response.name":                     readsOnlyID,
 	"POST /v1/business-metrics response.rollUp":                   readsOnlyID,

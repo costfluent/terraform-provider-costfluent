@@ -583,6 +583,226 @@ resource "costfluent_cost_report" "test" {
 	})
 }
 
+// Change points are off until set; on, the API stores both switches, an import reads them back, and
+// turning change points off turns ignoring weekends off with them.
+func TestAccCostReport_changePoints(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	config := func(settings string) string {
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_report" "test" {
+  workspace_id = costfluent_workspace.fixture.id
+  title        = %q
+  settings = {
+    include_tax = true
+%s  }
+}
+`, rName, settings)
+	}
+	const name = "costfluent_cost_report.test"
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_report", costReportExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config(""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.show_change_points", "false"),
+					testAccCostReportChangePoints(name, false, false),
+				),
+			},
+			{
+				Config: config("    show_change_points = true\n    change_points_ignore_weekends = true\n"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.show_change_points", "true"),
+					resource.TestCheckResourceAttr(name, "settings.change_points_ignore_weekends", "true"),
+					testAccCostReportChangePoints(name, true, true),
+				),
+			},
+			testAccImportPlansNothing(name),
+			{
+				Config: config("    show_change_points = false\n"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.change_points_ignore_weekends", "false"),
+					testAccCostReportChangePoints(name, false, false),
+				),
+			},
+			{Config: config("    show_change_points = false\n"), PlanOnly: true},
+		},
+	})
+}
+
+// The forecast per group is off until set; on, the API stores it, an import reads it back, and
+// turning the forecast off turns it off with it.
+func TestAccCostReport_forecastByGroup(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	config := func(settings string) string {
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_report" "test" {
+  workspace_id = costfluent_workspace.fixture.id
+  title        = %q
+  chart_type   = "line"
+  settings = {
+    include_tax = true
+%s  }
+}
+`, rName, settings)
+	}
+	const name = "costfluent_cost_report.test"
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_report", costReportExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config(""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.forecast_by_group", "false"),
+					testAccCostReportForecastByGroup(name, false),
+				),
+			},
+			{
+				Config: config("    show_forecast = true\n    forecast_by_group = true\n"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.forecast_by_group", "true"),
+					testAccCostReportForecastByGroup(name, true),
+				),
+			},
+			testAccImportPlansNothing(name),
+			{
+				Config: config("    show_forecast = false\n"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.forecast_by_group", "false"),
+					testAccCostReportForecastByGroup(name, false),
+				),
+			},
+			{Config: config("    show_forecast = false\n"), PlanOnly: true},
+		},
+	})
+}
+
+// testAccCostReportForecastByGroup checks the API stores the forecast per group on the report.
+func testAccCostReportForecastByGroup(name string, want bool) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs := s.RootModule().Resources[name]
+		report, err := testAccClient().GetCostReport(context.Background(), rs.Primary.Attributes["workspace_id"], rs.Primary.ID)
+		if err != nil {
+			return err
+		}
+		if report.Settings.ForecastByGroup != want {
+			return fmt.Errorf("%s stored forecastByGroup %t, want %t", name, report.Settings.ForecastByGroup, want)
+		}
+		return nil
+	}
+}
+
+// A report's series and formula are stored as configured, kept as configured on a second plan and
+// an import, and removed when the configuration drops them. date_bin and the series' filter are
+// spelled as the API answers them, since an import has no configured spelling to keep: `Day` would
+// plan an update to `day`, and a filter in CQL one to the JSON document the API stores.
+func TestAccCostReport_seriesAndFormula(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	config := func(settings string) string {
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_business_metric" "test" {
+  workspace_id  = costfluent_workspace.fixture.id
+  name          = %q
+  unit          = "customer"
+  label_columns = ["region"]
+}
+
+resource "costfluent_budget" "test" {
+  workspace_id = costfluent_workspace.fixture.id
+  name         = %q
+  amount       = 1000
+  currency     = "EUR"
+}
+
+resource "costfluent_cost_report" "test" {
+  workspace_id = costfluent_workspace.fixture.id
+  title        = %q
+  date_bin     = "day"
+  settings = {
+    include_tax = true
+%s  }
+}
+`, rName, rName, rName, settings)
+	}
+	lettered := `    series = [
+      { letter = "B", kind = "cost", filter = ` + testAccCostReportJSONFilter + `, shift = 1 },
+      { letter = "C", kind = "metric", metric_id = costfluent_business_metric.test.id, metric_label_filter = [{ key = "region", values = ["eu"] }] },
+      { letter = "D", kind = "budget", budget_id = costfluent_budget.test.id },
+    ]
+    formula = "(A - B) / C"
+`
+	const name = "costfluent_cost_report.test"
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_report", costReportExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config(lettered),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.formula", "(A - B) / C"),
+					resource.TestCheckResourceAttr(name, "settings.series.#", "3"),
+					resource.TestCheckResourceAttr(name, "settings.series.0.filter", testAccAWSFilterDocument),
+					resource.TestCheckResourceAttrPair(name, "settings.series.2.budget_id", "costfluent_budget.test", "id"),
+					testAccCostReportSeries(name, 3, "(A - B) / C"),
+				),
+			},
+			{Config: config(lettered), PlanOnly: true},
+			testAccImportPlansNothing(name),
+			{
+				Config: config(""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "settings.formula"),
+					testAccCostReportSeries(name, 0, ""),
+				),
+			},
+			{Config: config(""), PlanOnly: true},
+		},
+	})
+}
+
+// testAccCostReportSeries checks the API stores the report's series and formula, not only the state.
+func testAccCostReportSeries(name string, series int, formula string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs := s.RootModule().Resources[name]
+		report, err := testAccClient().GetCostReport(context.Background(), rs.Primary.Attributes["workspace_id"], rs.Primary.ID)
+		if err != nil {
+			return err
+		}
+		stored := ""
+		if report.Settings.Formula != nil {
+			stored = *report.Settings.Formula
+		}
+		if len(report.Settings.Series) != series || stored != formula {
+			return fmt.Errorf("%s stored %d series and formula %q, want %d and %q", name, len(report.Settings.Series), stored, series, formula)
+		}
+		return nil
+	}
+}
+
+// testAccCostReportChangePoints checks the API stores both change point switches on the report.
+func testAccCostReportChangePoints(name string, show, ignoreWeekends bool) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		rs := s.RootModule().Resources[name]
+		report, err := testAccClient().GetCostReport(context.Background(), rs.Primary.Attributes["workspace_id"], rs.Primary.ID)
+		if err != nil {
+			return err
+		}
+		if report.Settings.ShowChangePoints != show || report.Settings.ChangePointsIgnoreWeekends != ignoreWeekends {
+			return fmt.Errorf("%s stored showChangePoints %t and changePointsIgnoreWeekends %t, want %t and %t", name,
+				report.Settings.ShowChangePoints, report.Settings.ChangePointsIgnoreWeekends, show, ignoreWeekends)
+		}
+		return nil
+	}
+}
+
 // testAccCostReportIncludesEstimates checks the API stores the setting on the report, not only the
 // state.
 func testAccCostReportIncludesEstimates(name string, want bool) resource.TestCheckFunc {
@@ -708,6 +928,57 @@ resource "costfluent_cost_report" "test" {
 						[]costfluent.UnitCostLabelCondition{{Key: "region", Values: []string{"us", "eu"}}}),
 				),
 			},
+		},
+	})
+}
+
+// A unit cost's target band applies and reads back as configured, not at the API's eight decimals,
+// plans nothing after, and a bound left out of the configuration is open, so an API that keeps a
+// report's band across an update that leaves it out fails the last step.
+func TestAccCostReport_unitCostTarget(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	config := func(band string) string {
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_business_metric" "test" {
+  workspace_id = costfluent_workspace.fixture.id
+  name         = %q
+  unit         = "customer"
+}
+
+resource "costfluent_cost_report" "test" {
+  workspace_id = costfluent_workspace.fixture.id
+  title        = %q
+  settings = {
+    unit_cost_metric_id = costfluent_business_metric.test.id
+%s  }
+}
+`, rName, rName, band)
+	}
+	const name = "costfluent_cost_report.test"
+	band := "    unit_cost_target_min = \"0.05\"\n    unit_cost_target_max = \"0.1\"\n"
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_report", costReportExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config(band),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(name, "settings.unit_cost_target_min", "0.05"),
+					resource.TestCheckResourceAttr(name, "settings.unit_cost_target_max", "0.1"),
+				),
+			},
+			{Config: config(band), PlanOnly: true},
+			{
+				Config: config("    unit_cost_target_max = \"0.2\"\n"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckNoResourceAttr(name, "settings.unit_cost_target_min"),
+					resource.TestCheckResourceAttr(name, "settings.unit_cost_target_max", "0.2"),
+				),
+			},
+			{Config: config(""), Check: resource.TestCheckNoResourceAttr(name, "settings.unit_cost_target_max")},
+			{Config: config(""), PlanOnly: true},
 		},
 	})
 }

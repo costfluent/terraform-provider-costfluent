@@ -55,8 +55,8 @@ func NewProviderResource() resource.Resource {
 		Organization: true,
 		Create:       []costfluent.Capability{costfluent.CapabilityManageProviders, costfluent.CapabilityViewProviders},
 		Read:         []costfluent.Capability{costfluent.CapabilityViewProviders},
-		Update:       []costfluent.Capability{costfluent.CapabilityManageProviders},
-		Delete:       []costfluent.Capability{costfluent.CapabilityManageProviders},
+		Update:       []costfluent.Capability{costfluent.CapabilityManageProviders, costfluent.CapabilityViewProviders},
+		Delete:       []costfluent.Capability{costfluent.CapabilityManageProviders, costfluent.CapabilityViewProviders},
 		// The create takes no hourly cost, so hourly_cost on is the update right after it.
 		Conditional: []Conditional{{Capability: costfluent.CapabilityManageProviders, Sent: sentUnless(path.Root("hourly_cost"), false)}},
 	}}}
@@ -112,6 +112,8 @@ func (r *ProviderResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 					"and billing_scope for an Azure connection that collects a billing scope instead of its subscriptions: billingAccounts/{enrollment} " +
 					"for an Enterprise Agreement, or billingAccounts/{billing account id} or billingAccounts/{billing account id}/billingProfiles/{billing profile id} " +
 					"for a Microsoft Customer Agreement. " +
+					"For a custom provider (key custom): upload_format focus_csv (the default), einvoice, hetzner_statement (with hetzner_customer_number) or mapped_csv, and with mapped_csv the column_mapping, " +
+					"the JSON of its column mapping, written with jsonencode; the format cannot change once the provider has an upload. " +
 					"Write-only: the API does not return them, so a change made outside Terraform is not detected. " +
 					"Changing them updates the provider in place, and removing or emptying them clears them.",
 			},
@@ -211,7 +213,7 @@ func (r *ProviderResource) Create(ctx context.Context, req resource.CreateReques
 		}
 	}
 
-	created, err := createProviderRetryingAccessPending(ctx, func() (*costfluent.ProviderCreated, error) {
+	created, err := retryingAccessPending(ctx, func() (*costfluent.ProviderCreated, error) {
 		return r.client.CreateProvider(ctx, input)
 	}, accessPendingRetryInterval, accessPendingRetryTimeout)
 	if err != nil {
@@ -328,7 +330,21 @@ func (r *ProviderResource) Update(ctx context.Context, req resource.UpdateReques
 		return
 	}
 
-	provider, err := r.client.UpdateProvider(ctx, state.ID.ValueString(), input, ifMatch(ctx, req.Private, &resp.Diagnostics))
+	// The update sends only what changed, so a retry over an unchanged provider writes what the
+	// first attempt would have.
+	id := state.ID.ValueString()
+	var provider *costfluent.Provider
+	err := retryWhenUnchanged(ifMatch(ctx, req.Private, &resp.Diagnostics), func(condition costfluent.RequestOption) error {
+		var err error
+		// New credentials refused as access pending changed nothing, so the same request, under the
+		// same condition, is sent again.
+		provider, err = retryingAccessPending(ctx, func() (*costfluent.Provider, error) {
+			return r.client.UpdateProvider(ctx, id, input, condition)
+		}, accessPendingRetryInterval, accessPendingRetryTimeout)
+		return err
+	}, func() (string, bool, error) {
+		return r.readUnchanged(ctx, id, state)
+	})
 	if changedOutsideTerraform(err, &resp.Diagnostics, "Provider", false) {
 		return
 	}
@@ -349,13 +365,32 @@ func (r *ProviderResource) Delete(ctx context.Context, req resource.DeleteReques
 		return
 	}
 
-	err := r.client.DeleteProvider(ctx, state.ID.ValueString(), ifMatch(ctx, req.Private, &resp.Diagnostics))
+	id := state.ID.ValueString()
+	err := retryWhenUnchanged(ifMatch(ctx, req.Private, &resp.Diagnostics), func(condition costfluent.RequestOption) error {
+		return r.client.DeleteProvider(ctx, id, condition)
+	}, func() (string, bool, error) {
+		return r.readUnchanged(ctx, id, state)
+	})
 	if costfluent.IsNotFound(err) || changedOutsideTerraform(err, &resp.Diagnostics, "Provider", true) {
 		return
 	}
 	if err != nil {
 		apidiag.AddError(&resp.Diagnostics, "Failed to delete provider", err)
 	}
+}
+
+// readUnchanged reads the provider again for retryWhenUnchanged: its version, and whether it reads
+// as before does in everything but what Costfluent writes each time it syncs the provider.
+func (r *ProviderResource) readUnchanged(ctx context.Context, id string, before ProviderResourceModel) (string, bool, error) {
+	provider, err := r.client.GetProvider(ctx, id)
+	if err != nil {
+		return "", false, err
+	}
+	read := before
+	mapProviderToModel(provider, &read)
+	read.Status, read.LastSyncAt, read.LastSyncStatus, read.NextSyncAt, read.UpdatedAt =
+		before.Status, before.LastSyncAt, before.LastSyncStatus, before.NextSyncAt, before.UpdatedAt
+	return provider.ETag, sameAttributes(read, before), nil
 }
 
 func (r *ProviderResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
@@ -494,27 +529,28 @@ func mapProviderToModel(p *costfluent.Provider, model *ProviderResourceModel) {
 }
 
 // A GCP dataset grant or an AWS role made seconds earlier in the same apply takes time to
-// propagate, so connecting retries the failures that say so, and only those.
+// propagate, so connecting or rotating credentials retries the failures that say so, and only those.
 var (
 	accessPendingRetryInterval = 15 * time.Second
 	accessPendingRetryTimeout  = 3 * time.Minute
 )
 
-func createProviderRetryingAccessPending(
+func retryingAccessPending[T any](
 	ctx context.Context,
-	create func() (*costfluent.ProviderCreated, error),
+	call func() (T, error),
 	interval, timeout time.Duration,
-) (*costfluent.ProviderCreated, error) {
+) (T, error) {
 	deadline := time.Now().Add(timeout)
 	for {
-		created, err := create()
+		result, err := call()
 		if err == nil || !isAccessPending(err) || !time.Now().Add(interval).Before(deadline) {
-			return created, err
+			return result, err
 		}
 
 		select {
 		case <-ctx.Done():
-			return nil, err
+			var none T
+			return none, err
 		case <-time.After(interval):
 		}
 	}

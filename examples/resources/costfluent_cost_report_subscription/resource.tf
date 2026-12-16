@@ -47,3 +47,16 @@ resource "costfluent_cost_report_subscription" "monthly_review" {
     { kind = "text", text = "Questions about {report}? Reply to this message." },
   ]
 }
+
+# Every Monday, the open findings of a saved savings view from the Savings page
+resource "costfluent_cost_report_subscription" "savings" {
+  workspace_id   = costfluent_workspace.production.id
+  cost_report_id = costfluent_cost_report.monthly.id
+  name           = "Top savings"
+  schedule_type  = "weekly"
+  app_ids        = [costfluent_app.finance.id]
+
+  blocks = [
+    { kind = "savings", savings_view_id = "svw_5d2a8e1c7b3f90a46e1d27" },
+  ]
+}

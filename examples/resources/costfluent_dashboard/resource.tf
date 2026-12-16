@@ -8,13 +8,14 @@ resource "costfluent_dashboard" "executive" {
   date_bin      = "day"
 }
 
-# Quarterly view, binned by week, every report widget compared with the quarter before, and
-# the widgets that opt in with use_dashboard_grouping broken down by team
+# Quarterly view, binned by week, every report widget compared with the quarter before and read
+# in billed cost, and the widgets that opt in with use_dashboard_grouping broken down by team
 resource "costfluent_dashboard" "engineering" {
   title           = "Engineering Costs"
   date_interval   = "lastQuarter"
   date_bin        = "week"
   comparison_mode = "previousPeriod"
+  amount          = "billed"
   group_by        = [{ dimension = "Tag", key = "team" }]
 }
 

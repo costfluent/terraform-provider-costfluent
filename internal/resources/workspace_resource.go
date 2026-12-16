@@ -214,7 +214,7 @@ func (r *WorkspaceResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					"date_bin": schema.StringAttribute{
 						Optional:    true,
 						Computed:    true,
-						Description: "The granularity: day, week, month, quarter or cumulative.",
+						Description: "The granularity: hour, day, week, month, quarter or cumulative.",
 					},
 					"include_credits": schema.BoolAttribute{Optional: true, Computed: true},
 					"include_refunds": schema.BoolAttribute{Optional: true, Computed: true},

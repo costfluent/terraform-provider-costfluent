@@ -344,6 +344,111 @@ func TestPreviewCostAlertSendsTheSavedFilter(t *testing.T) {
 	wantBody(t, (*got)[0], "savedFilterId", "flt_ec2")
 }
 
+func TestCreateCostAlertSendsItsAmount(t *testing.T) {
+	c, got := testClient(t, stub{201, `{"id":"cal_1","name":"Contracted"}`}, stub{200, costAlertJSON})
+
+	amount := AmountContracted
+	if _, err := c.CreateCostAlert(context.Background(), &CreateCostAlertInput{
+		WorkspaceID: "ws_1", Name: "Contracted", ThresholdType: CostAlertThresholdAbsolute, ThresholdValue: "100", Amount: &amount,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "amount", "contracted")
+}
+
+func TestUpdateCostAlertSendsTheAmountOnlyWhenSet(t *testing.T) {
+	c, got := testClient(t, stub{200, costAlertJSON}, stub{200, costAlertJSON})
+
+	amount := AmountEffective
+	if _, err := c.UpdateCostAlert(context.Background(), "ws_1", "cal_1", &UpdateCostAlertInput{Amount: &amount}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "amount", "effective")
+
+	name := "Renamed"
+	if _, err := c.UpdateCostAlert(context.Background(), "ws_1", "cal_1", &UpdateCostAlertInput{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := (*got)[1].Body["amount"]; ok {
+		t.Error("an update that leaves the amount alone sent amount")
+	}
+}
+
+func TestPreviewCostAlertSendsTheDraftsAmount(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-16","endDate":"2026-10-18",
+		"firingDays":0,"notifications":0,"days":[]}`})
+
+	amount := AmountList
+	if _, err := c.PreviewCostAlert(context.Background(), &PreviewCostAlertInput{
+		ThresholdType: CostAlertThresholdAbsolute, ThresholdValue: "150", Amount: &amount,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantBody(t, (*got)[0], "amount", "list")
+}
+
+func TestCreateCostAlertSendsItsBlocksInOrder(t *testing.T) {
+	c, got := testClient(t, stub{201, `{"id":"cal_1","name":"With breakdowns"}`}, stub{200, costAlertJSON})
+
+	limit := 10
+	if _, err := c.CreateCostAlert(context.Background(), &CreateCostAlertInput{
+		WorkspaceID: "ws_1", Name: "With breakdowns", ThresholdType: CostAlertThresholdAbsolute, ThresholdValue: "100",
+		Blocks: []CostReportSubscriptionBlock{
+			{Kind: "topGroups", Limit: &limit, GroupBy: []Grouping{{Dimension: "serviceName"}}},
+			{Kind: "changes", GroupBy: []Grouping{{Dimension: "region"}}},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	blocks, ok := (*got)[0].Body["blocks"].([]any)
+	if !ok || len(blocks) != 2 {
+		t.Fatalf("blocks = %v, want two", (*got)[0].Body["blocks"])
+	}
+	top := blocks[0].(map[string]any)
+	if top["kind"] != "topGroups" || top["limit"] != float64(10) {
+		t.Errorf("top groups block = %v", top)
+	}
+	if changes := blocks[1].(map[string]any); changes["kind"] != "changes" {
+		t.Errorf("changes block = %v", changes)
+	}
+}
+
+func TestUpdateCostAlertKeepsOrClearsItsBlocks(t *testing.T) {
+	c, got := testClient(t, stub{200, costAlertJSON}, stub{200, costAlertJSON})
+
+	none := []CostReportSubscriptionBlock{}
+	if _, err := c.UpdateCostAlert(context.Background(), "ws_1", "cal_1", &UpdateCostAlertInput{Blocks: &none}); err != nil {
+		t.Fatal(err)
+	}
+	if blocks, ok := (*got)[0].Body["blocks"].([]any); !ok || len(blocks) != 0 {
+		t.Errorf("an empty slice sent blocks %v, want []", (*got)[0].Body["blocks"])
+	}
+
+	name := "Renamed"
+	if _, err := c.UpdateCostAlert(context.Background(), "ws_1", "cal_1", &UpdateCostAlertInput{Name: &name}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := (*got)[1].Body["blocks"]; ok {
+		t.Error("an update that leaves the blocks alone sent blocks")
+	}
+}
+
+func TestPreviewCostAlertSendsTheDraftsBlocks(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-16","endDate":"2026-10-18",
+		"firingDays":0,"notifications":0,"days":[]}`})
+
+	if _, err := c.PreviewCostAlert(context.Background(), &PreviewCostAlertInput{
+		ThresholdType: CostAlertThresholdAbsolute, ThresholdValue: "150",
+		Blocks: []CostReportSubscriptionBlock{{Kind: "topGroups", GroupBy: []Grouping{{Dimension: "serviceName"}}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	blocks, ok := (*got)[0].Body["blocks"].([]any)
+	if !ok || len(blocks) != 1 || blocks[0].(map[string]any)["kind"] != "topGroups" {
+		t.Errorf("blocks = %v, want one top groups block", (*got)[0].Body["blocks"])
+	}
+}
+
 func TestPreviewCostAlertReadsTheProvidersAnAmountLeavesUnstated(t *testing.T) {
 	c, _ := testClient(t, stub{200, `{"currency":"USD","startDate":"2026-10-16","endDate":"2026-10-18",
 		"firingDays":0,"notifications":0,"days":[],"groupsLeftOut":false,

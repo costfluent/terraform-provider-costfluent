@@ -361,7 +361,8 @@ type TraceCostLineInput struct {
 
 // TraceCostLineRow is a typed cost line. ChargeDate is a calendar day in YYYY-MM-DD form; Tags is
 // at most 50, each key once, and a Kubernetes cluster or namespace is typed in Cluster or
-// Namespace, not as a tag.
+// Namespace, not as a tag. UsageUnit is the unit the line's usage is measured in, which a pool
+// split by a usage metric matched on usage unit reads.
 type TraceCostLineRow struct {
 	Provider        ProviderKey        `json:"provider,omitempty"`
 	BillingAccount  string             `json:"billingAccount,omitempty"`
@@ -375,6 +376,7 @@ type TraceCostLineRow struct {
 	ChargeCategory  string             `json:"chargeCategory,omitempty"`
 	ChargeDate      string             `json:"chargeDate,omitempty"`
 	Tags            []TraceCostLineTag `json:"tags,omitempty"`
+	UsageUnit       string             `json:"usageUnit,omitempty"`
 }
 
 // TraceCostLineTag is one tag on a typed cost line.
@@ -403,9 +405,10 @@ type CostLineTrace struct {
 
 // TracedLookupColumn is one lookup table column's value for the line, the value a report grouped by
 // that column reads, and what gave it: Source is tag (the line's own value of the column's preferred
-// tag), entry or default. EntryKey, ValidFrom and ValidUntil name the table's entry in force for the
-// line, which a preferred tag still overrides; each is empty when none applies, and a day is empty
-// when the entry is open on that side.
+// tag), entry, pattern or default. EntryKey, ValidFrom and ValidUntil name the table's entry in force
+// for the line, else, for pattern, the pattern that applies (EntryKey is its expression), which a
+// preferred tag still overrides; each is empty when none applies, and a day is empty when the entry
+// or pattern is open on that side.
 type TracedLookupColumn struct {
 	LookupID   string `json:"lookupId"`
 	LookupName string `json:"lookupName"`
@@ -431,13 +434,35 @@ type TracedVirtualTag struct {
 }
 
 // TracedAllocation is the saved rule that claims the line and its segment; every field is empty
-// when no rule claims it.
+// when no rule claims it. MetricPool is set when the segment is a shared pool split by a business
+// metric.
 type TracedAllocation struct {
-	RuleID        string `json:"ruleId,omitempty"`
-	RuleName      string `json:"ruleName,omitempty"`
-	SegmentID     string `json:"segmentId,omitempty"`
-	SegmentName   string `json:"segmentName,omitempty"`
-	SegmentShared *bool  `json:"segmentShared,omitempty"`
+	RuleID        string            `json:"ruleId,omitempty"`
+	RuleName      string            `json:"ruleName,omitempty"`
+	SegmentID     string            `json:"segmentId,omitempty"`
+	SegmentName   string            `json:"segmentName,omitempty"`
+	SegmentShared *bool             `json:"segmentShared,omitempty"`
+	MetricPool    *TracedMetricPool `json:"metricPool,omitempty"`
+}
+
+// TracedMetricPool is how a pool split by a business metric shares the line on its charge date.
+// Group holds the line's values of the split's join keys, in their order, and is empty without join
+// keys. WeighedBy is the day whose usage gave the shares, up to 31 days earlier. Shares holds each
+// target's share, in the split's target order, and Unmapped the share no target takes. When the
+// whole line stays undistributed, Shares is empty, Unmapped is 1 and Reason says why: emptyJoinValue,
+// noUsage or beyondCap.
+type TracedMetricPool struct {
+	Group     []string            `json:"group"`
+	WeighedBy string              `json:"weighedBy,omitempty"`
+	Shares    []TracedMetricShare `json:"shares"`
+	Unmapped  float64             `json:"unmapped"`
+	Reason    string              `json:"reason,omitempty"`
+}
+
+// TracedMetricShare is one target segment's share of a traced line, 0 to 1.
+type TracedMetricShare struct {
+	SegmentID string  `json:"segmentId"`
+	Share     float64 `json:"share"`
 }
 
 // TraceCostLine answers which virtual tag values, allocation rule and lookup column values a typed

@@ -78,6 +78,12 @@ func widgetFake(api *fakeapi.Server) {
 				return invalid("A text widget needs content and takes no report or display")
 			}
 			obj["type"], obj["content"] = "text", r.Body["content"]
+		case strings.EqualFold(widgetType, "budget"):
+			if r.Body["budgetId"] == nil || r.Body["costReportId"] != nil || r.Body["display"] != nil ||
+				r.Body["content"] != nil || r.Body["options"] != nil {
+				return invalid("A budget widget needs budgetId and takes no report, display, content or options")
+			}
+			obj["type"], obj["budgetId"] = "budget", r.Body["budgetId"]
 		default:
 			return invalid("type is not a widget type")
 		}
@@ -362,6 +368,68 @@ func TestDashboardWidgetTextLifecycle(t *testing.T) {
 	})
 }
 
+func TestDashboardWidgetBudgetLifecycle(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	widgetFake(api)
+	budgetWidget := func(budget, title string) string {
+		return fmt.Sprintf("  type      = \"budget\"\n  budget_id = %q\n  title     = %q\n  position  = { x = 6, y = 0, w = 6, h = 4 }\n", budget, title)
+	}
+	var firstID string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		CheckDestroy:             noWidgetsLeft(api),
+		Steps: []resource.TestStep{
+			{
+				Config: widgetConfig(api, budgetWidget("bud_cloud", "Cloud budget")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "type", "budget"),
+					resource.TestCheckResourceAttr(widgetAddress, "budget_id", "bud_cloud"),
+					resource.TestCheckNoResourceAttr(widgetAddress, "cost_report_id"),
+					resource.TestCheckNoResourceAttr(widgetAddress, "display"),
+					func(*terraform.State) error {
+						firstID = widgetOnlyID(t, api)
+						create := api.LastRequest(http.MethodPost, widgetsOf(testDashboard))
+						if create.Body["type"] != "budget" || create.Body["budgetId"] != "bud_cloud" {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: widgetConfig(api, budgetWidget("bud_cloud", "Cloud this month")),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction(widgetAddress, plancheck.ResourceActionUpdate)},
+				},
+				Check: func(*terraform.State) error {
+					update := api.LastRequest(http.MethodPut, widgetsOf(testDashboard)+"/"+firstID)
+					if update.Body["title"] != "Cloud this month" {
+						return fmt.Errorf("update body = %s", update.Raw)
+					}
+					for _, unset := range []string{"display", "options", "content"} {
+						if _, sent := update.Body[unset]; sent {
+							return fmt.Errorf("update sent %s for a budget widget: %s", unset, update.Raw)
+						}
+					}
+					return nil
+				},
+			},
+			{
+				// Another budget is another widget.
+				Config: widgetConfig(api, budgetWidget("bud_other", "Cloud this month")),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(widgetAddress, plancheck.ResourceActionDestroyBeforeCreate),
+					},
+				},
+				Check: resource.TestCheckResourceAttr(widgetAddress, "budget_id", "bud_other"),
+			},
+		},
+	})
+}
+
 func TestDashboardWidgetTypeInAnotherCaseIsNotAReplacement(t *testing.T) {
 	t.Parallel()
 	api := fakeapi.New(t)
@@ -399,7 +467,11 @@ func TestDashboardWidgetConfigHoldsEachTypeToItsFields(t *testing.T) {
 		"unknown table view":      {position + "  cost_report_id = \"" + testReport + "\"\n  table_options = { view = \"pivot\" }\n", `value must be one of`},
 		"table top too high":      {position + "  cost_report_id = \"" + testReport + "\"\n  table_options = { top = 101 }\n", `must be between 1 and 100`},
 		"text with a range":       {position + "  type = \"Text\"\n  content = \"x\"\n  range = { date_bin = \"month\" }\n", `Unexpected range`},
-		"unknown range bin":       {position + "  cost_report_id = \"" + testReport + "\"\n  range = { date_bin = \"hour\" }\n", `value must be one of`},
+		"unknown range bin":       {position + "  cost_report_id = \"" + testReport + "\"\n  range = { date_bin = \"fortnight\" }\n", `value must be one of`},
+		"budget without a budget": {position + "  type = \"budget\"\n", `A budget widget needs the budget it shows`},
+		"budget with a report":    {position + "  type = \"budget\"\n  budget_id = \"bud_1\"\n  cost_report_id = \"" + testReport + "\"\n", `Unexpected cost_report_id`},
+		"budget with a range":     {position + "  type = \"budget\"\n  budget_id = \"bud_1\"\n  range = { date_bin = \"month\" }\n", `Unexpected range`},
+		"report with a budget":    {position + "  cost_report_id = \"" + testReport + "\"\n  budget_id = \"bud_1\"\n", `Unexpected budget_id`},
 		"text using the grouping": {position + "  type = \"Text\"\n  content = \"x\"\n  use_dashboard_grouping = true\n", `Unexpected use_dashboard_grouping`},
 		"table decimals too many": {position + "  cost_report_id = \"" + testReport + "\"\n  table_options = { decimals = 5 }\n", `must be between 0 and 4`},
 		"unknown type":            {position + "  type = \"Usage\"\n  content = \"x\"\n", `value must be one of`},
@@ -683,6 +755,15 @@ func TestDashboardWidgetRangeIsSentReplacedWholeAndKeptWhenRemoved(t *testing.T)
 					sentRange(http.MethodPost, map[string]any{
 						"dateInterval": "custom", "startDate": "2025-09-01", "endDate": "2026-08-31", "dateBin": "month",
 					}),
+				),
+			},
+			{
+				// The API stores a widget by the UTC hour; the read refuses only a window past the kept hours.
+				Config: widgetConfig(api, reportWidget(testReport, "Spend",
+					"  range = { date_interval = \"last7Days\", date_bin = \"hour\" }\n")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(widgetAddress, "range.date_bin", "hour"),
+					sentRange(http.MethodPut, map[string]any{"dateInterval": "last7Days", "dateBin": "hour"}),
 				),
 			},
 			{

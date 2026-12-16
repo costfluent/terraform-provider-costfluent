@@ -294,9 +294,18 @@ func TestTokenCheckRequiresTheConditionalCallsThePlanSends(t *testing.T) {
 		{"costfluent_saved_filter", func(api *fakeapi.Server) string {
 			return savedFilterConfig(api, "EC2", "")
 		}, costfluent.CapabilityViewCosts},
+		{"costfluent_dashboard_widget", func(api *fakeapi.Server) string {
+			return widgetConfig(api, "  type      = \"budget\"\n  budget_id = \"bud_cloud\"\n  title     = \"Cloud budget\"\n  position  = { x = 0, y = 0, w = 6, h = 4 }\n")
+		}, costfluent.CapabilityViewBudgets},
 		{"costfluent_team_workspace_access", func(api *fakeapi.Server) string {
 			return teamDefaultDashboardConfig(api, "canView", "dsh_0000000000000000000001")
 		}, costfluent.CapabilityViewDashboards},
+		{"costfluent_team_workspace_access", func(api *fakeapi.Server) string {
+			return teamReportDefaultsConfig(api, "canView", "flt_0000000000000000000001", "")
+		}, costfluent.CapabilityViewCostReports},
+		{"costfluent_team_workspace_access", func(api *fakeapi.Server) string {
+			return teamReportDefaultsConfig(api, "canView", "", "billed")
+		}, costfluent.CapabilityViewCostReports},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -326,6 +335,80 @@ func TestTokenCheckRequiresTheConditionalCallsThePlanSends(t *testing.T) {
 		tfresource.UnitTest(t, tfresource.TestCase{
 			ProtoV6ProviderFactories: factories,
 			Steps:                    []tfresource.TestStep{{Config: teamDefaultDashboardConfig(api, "canView", "")}},
+		})
+	})
+
+	t.Run("costfluent_team_workspace_access without report defaults", func(t *testing.T) {
+		t.Parallel()
+		api := fakeapi.New(t)
+		teamFake(api)
+		api.Me(without(costfluent.CapabilityViewCostReports))
+
+		tfresource.UnitTest(t, tfresource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps:                    []tfresource.TestStep{{Config: teamReportDefaultsConfig(api, "canView", "", "")}},
+		})
+	})
+
+	t.Run("costfluent_dashboard_widget of a report", func(t *testing.T) {
+		t.Parallel()
+		api := fakeapi.New(t)
+		widgetFake(api)
+		api.Me(without(costfluent.CapabilityViewBudgets))
+
+		tfresource.UnitTest(t, tfresource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps:                    []tfresource.TestStep{{Config: widgetConfig(api, reportWidget(testReport, "Spend", ""))}},
+		})
+	})
+
+	t.Run("costfluent_cost_report_subscription with a savings block", func(t *testing.T) {
+		t.Parallel()
+		api := fakeapi.New(t)
+		subscriptionFake(api)
+		api.Me(without(costfluent.CapabilityViewSavingsItems))
+		savings := "  blocks = [{ kind = \"savings\", savings_view_id = \"svw_0000000000000000000001\" }]\n"
+
+		tfresource.UnitTest(t, tfresource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps: []tfresource.TestStep{
+				{
+					Config:      subscriptionConfig(api, savings),
+					ExpectError: refusal("costfluent_cost_report_subscription", "creating", costfluent.CapabilityViewSavingsItems),
+				},
+				// Without a savings block the token needs no savings capability.
+				{Config: subscriptionConfig(api, "  blocks = [{ kind = \"summary\" }]\n")},
+				{
+					Config:      subscriptionConfig(api, savings),
+					ExpectError: refusal("costfluent_cost_report_subscription", "updating", costfluent.CapabilityViewSavingsItems),
+				},
+				// A change that leaves a savings block alone sends no blocks, so it needs none either.
+				{
+					PreConfig: func() { api.Me(without()) },
+					Config:    subscriptionConfig(api, savings),
+				},
+				{
+					PreConfig: func() { api.Me(without(costfluent.CapabilityViewSavingsItems)) },
+					Config:    strings.Replace(subscriptionConfig(api, savings), "Weekly spend", "Weekly savings", 1),
+				},
+			},
+		})
+	})
+
+	t.Run("costfluent_cost_report_subscription with blocks known only at apply", func(t *testing.T) {
+		t.Parallel()
+		api := fakeapi.New(t)
+		subscriptionFake(api)
+		api.Me(without(costfluent.CapabilityViewSavingsItems))
+		unknown := "resource \"terraform_data\" \"kind\" {\n  input = \"summary\"\n}\n" +
+			subscriptionConfig(api, "  blocks = terraform_data.kind.output == \"\" ? null : [{ kind = \"summary\" }]\n")
+
+		tfresource.UnitTest(t, tfresource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps: []tfresource.TestStep{{
+				Config:      unknown,
+				ExpectError: refusal("costfluent_cost_report_subscription", "creating", costfluent.CapabilityViewSavingsItems),
+			}},
 		})
 	})
 

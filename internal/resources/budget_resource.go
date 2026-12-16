@@ -86,6 +86,7 @@ type BudgetResourceModel struct {
 	Periods           types.List    `tfsdk:"periods"`
 	SegmentID         types.String  `tfsdk:"segment_id"`
 	CostReportID      types.String  `tfsdk:"cost_report_id"`
+	CostAmount        types.String  `tfsdk:"cost_amount"`
 	AppIDs            types.List    `tfsdk:"app_ids"`
 	Alerts            types.List    `tfsdk:"alerts"`
 	CurrentSpend      types.String  `tfsdk:"current_spend"`
@@ -351,6 +352,22 @@ func (r *BudgetResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 					stringvalidator.ConflictsWith(path.MatchRoot("segment_id")),
 				},
 			},
+			"cost_amount": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Description: "Which cost a workspace or segment cost budget counts: `billed`, `effective`, `list` or " +
+					"`contracted`; its spend, forecast and thresholds all count it. List and contracted count only the " +
+					"rows whose source states them, and the budget names the providers left out. Defaults to " +
+					"`effective`; removing it keeps the amount the budget counts, and `effective` returns it to the " +
+					"default. Null on a budget over cost_report_id, which counts its report's amount, and on a usage " +
+					"budget; both refuse it.",
+				Validators: []validator.String{
+					stringvalidator.OneOf(costfluent.Amounts()...),
+				},
+				PlanModifiers: []planmodifier.String{
+					costAmountFollowsTheScope(),
+				},
+			},
 			"app_ids": schema.ListAttribute{
 				Optional:    true,
 				ElementType: types.StringType,
@@ -576,17 +593,66 @@ func requiresReplaceWhenMeasureChanges() planmodifier.String {
 	)
 }
 
+// costAmountFollowsTheScope plans the cost amount a budget's configuration leaves to the API. A
+// budget over a report or a usage budget counts none, so it plans null; a workspace or segment cost
+// budget keeps the amount it counts, which the API answers Effective for until one is chosen, so it
+// plans the state's. Moving off a report, a new budget, or a state written before the API answered
+// an amount stays unknown: planning Effective there would fail the apply against an API that
+// answers none.
+func costAmountFollowsTheScope() planmodifier.String {
+	return costAmountPlan{}
+}
+
+type costAmountPlan struct{}
+
+func (costAmountPlan) Description(context.Context) string {
+	return "A budget over a report or a usage budget counts no cost amount; any other keeps the one it counts."
+}
+
+func (m costAmountPlan) MarkdownDescription(ctx context.Context) string { return m.Description(ctx) }
+
+func (costAmountPlan) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
+	// A configured amount is planned as configured, and an unchanged budget already plans its state.
+	if !req.ConfigValue.IsNull() || !req.PlanValue.IsUnknown() {
+		return
+	}
+	var report, measure types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("cost_report_id"), &report)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("measure"), &measure)...)
+	if resp.Diagnostics.HasError() || measure.IsUnknown() {
+		return
+	}
+	switch {
+	case measure.ValueString() == costfluent.MeasureUsage || (!report.IsNull() && !report.IsUnknown()):
+		resp.PlanValue = types.StringNull()
+	case report.IsNull() && !req.StateValue.IsNull():
+		resp.PlanValue = req.StateValue
+	}
+}
+
 // ValidateConfig holds each measure to the fields the API takes with it, so a plan fails before
 // apply: a usage budget counts one unit on a saved report's rows and has no forecast threshold, and
-// a cost budget counts no unit.
+// a cost budget counts no unit. Only a workspace or segment cost budget takes a cost amount.
 func (r *BudgetResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var config BudgetResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
-	if resp.Diagnostics.HasError() || config.Measure.IsUnknown() {
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	// An unknown value is set to something at apply, which may be null: it fails only a requirement.
 	given := func(v types.String) bool { return !v.IsNull() && !v.IsUnknown() }
+
+	if given(config.CostAmount) && given(config.CostReportID) {
+		resp.Diagnostics.AddAttributeError(path.Root("cost_amount"), "Unexpected cost_amount",
+			"A budget over a saved cost report counts its report's amount; remove cost_amount, or set the amount on the report.")
+	}
+	if config.Measure.IsUnknown() {
+		return
+	}
+	if given(config.CostAmount) && config.Measure.ValueString() == costfluent.MeasureUsage {
+		resp.Diagnostics.AddAttributeError(path.Root("cost_amount"), "Unexpected cost_amount",
+			"A usage budget counts quantities, not a cost amount; remove cost_amount, or set measure to cost.")
+	}
 
 	if config.Measure.ValueString() == costfluent.MeasureUsage && (!config.Split.IsNull() || !config.Lines.IsNull()) {
 		resp.Diagnostics.AddAttributeError(path.Root("split"), "Unexpected split",
@@ -676,6 +742,10 @@ func (r *BudgetResource) Create(ctx context.Context, req resource.CreateRequest,
 	if !plan.CarryOn.IsNull() && !plan.CarryOn.IsUnknown() && !plan.CarryOn.ValueBool() {
 		input.CarryOn = plan.CarryOn.ValueBoolPointer()
 	}
+	// Known only when configured. A replacement plans its create with no prior state, so an amount
+	// chosen outside Terraform and not configured is not sent and the new budget counts effective
+	// cost, as any unconfigured computed attribute starts over.
+	input.CostAmount = knownString(plan.CostAmount)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -789,6 +859,10 @@ func (r *BudgetResource) Update(ctx context.Context, req resource.UpdateRequest,
 	}
 	if !plan.CarryOn.IsUnknown() && !plan.CarryOn.Equal(state.CarryOn) {
 		input.CarryOn = plan.CarryOn.ValueBoolPointer()
+	}
+	// Unknown or null leaves the amount to the API: kept, or cleared by a move onto a report.
+	if !plan.CostAmount.IsNull() && !plan.CostAmount.Equal(state.CostAmount) {
+		input.CostAmount = knownString(plan.CostAmount)
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -960,6 +1034,7 @@ func mapBudgetToModel(b *costfluent.Budget, model *BudgetResourceModel) diag.Dia
 	model.ID = types.StringValue(b.ID)
 	model.SegmentID = types.StringPointerValue(b.SegmentID)
 	model.CostReportID = types.StringPointerValue(b.CostReportID)
+	model.CostAmount = types.StringPointerValue(b.CostAmount)
 	model.Name = types.StringValue(b.Name)
 	if periodsConfigured || (imported && !b.Amount.IsSet()) {
 		model.Amount = types.StringNull()
@@ -1403,6 +1478,8 @@ func upgradeBudgetStateV0(ctx context.Context, req resource.UpgradeStateRequest,
 		// A zero-valued types.List has no element type, which State.Set refuses.
 		Unconverted:  types.ListNull(types.ObjectType{AttrTypes: budgetCurrencyAmountAttrTypes}),
 		HistoryFloor: types.StringNull(),
+		// Version 0 predates the cost amount, which the next read fills in.
+		CostAmount: types.StringNull(),
 		// Every budget before lines carried its last amount on.
 		Split:   types.ObjectNull(budgetSplitAttrTypes),
 		Lines:   types.ListNull(types.ObjectType{AttrTypes: budgetLineAttrTypes}),

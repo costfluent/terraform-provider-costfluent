@@ -44,14 +44,16 @@ func TestEnumValidatorsMatchTheContract(t *testing.T) {
 		{resource: NewCostReportResource(), path: []string{"settings", "unit_cost_calculation"}, schema: "UnitCostCalculation"},
 		{resource: NewCostReportResource(), path: []string{"settings", "comparison_mode"}, schema: "ComparisonMode"},
 		{resource: NewSegmentResource(), path: []string{"split", "method"}, schema: "SegmentSplitMethod"},
-		{resource: NewDashboardWidgetResource(), path: []string{"type"}, schema: "WidgetType",
-			omitted: map[string]string{"budget": "the API refuses it until a release that reads it is on prod, and it needs the budget attributes"}},
+		{resource: NewDashboardWidgetResource(), path: []string{"type"}, schema: "WidgetType"},
 		{resource: NewDashboardWidgetResource(), path: []string{"display"}, schema: "WidgetDisplay"},
+		{resource: NewDashboardWidgetResource(), path: []string{"range", "date_bin"}, schema: "DateBin"},
 		{resource: NewBudgetResource(), path: []string{"alerts", "basis"}, schema: "BudgetAlertBasis"},
 		{resource: NewBudgetResource(), path: []string{"measure"}, schema: "BudgetMeasureValue"},
 		{resource: NewBudgetResource(), path: []string{"interval_unit"}, schema: "BudgetIntervalUnitValue"},
 		{resource: NewTeamMemberResource(), path: []string{"role"}, schema: "TeamRole"},
 		{resource: NewTeamWorkspaceAccessResource(), path: []string{"access_level"}, schema: "WorkspaceAccessLevel"},
+		{resource: NewDashboardAccessResource(), path: []string{"grants", "principal_type"}, schema: "ObjectGrantPrincipalType"},
+		{resource: NewDashboardAccessResource(), path: []string{"grants", "right"}, schema: "ObjectRight"},
 		{resource: NewCostReportSubscriptionResource(), path: []string{"schedule_type"}, schema: "ScheduleType"},
 		{resource: NewAppResource(), path: []string{"key"}, schema: "AppKey"},
 	} {
@@ -109,7 +111,7 @@ func acceptedValues(t *testing.T, attribute schema.StringAttribute, path []strin
 	return accepted
 }
 
-// stringAttributeAt walks single and list nested attributes down to the string attribute at path.
+// stringAttributeAt walks single, list and set nested attributes down to the string attribute at path.
 func stringAttributeAt(t *testing.T, r resource.Resource, path []string) schema.StringAttribute {
 	t.Helper()
 	var resp resource.SchemaResponse
@@ -120,6 +122,8 @@ func stringAttributeAt(t *testing.T, r resource.Resource, path []string) schema.
 		case schema.SingleNestedAttribute:
 			attributes = nested.Attributes
 		case schema.ListNestedAttribute:
+			attributes = nested.NestedObject.Attributes
+		case schema.SetNestedAttribute:
 			attributes = nested.NestedObject.Attributes
 		default:
 			t.Fatalf("%v: %q is a %T, not a nested attribute", path, name, attributes[name])

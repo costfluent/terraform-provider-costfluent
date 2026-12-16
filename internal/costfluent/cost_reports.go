@@ -43,6 +43,9 @@ type CostReport struct {
 	// workspace is created with, listed first, which cannot be deleted and keeps its title, filter
 	// and folder. The Public API only reads it.
 	IsDefault bool `json:"isDefault"`
+	// Restricted is true when only the principals its access list names reach it
+	// (GetCostReportAccess).
+	Restricted bool `json:"restricted"`
 	// ETag is the stored version this response carried, to send back with IfMatch. Empty from a
 	// list, which carries no versions.
 	ETag string `json:"-"`
@@ -51,15 +54,15 @@ type CostReport struct {
 func (r *CostReport) setETag(etag string) { r.ETag = etag }
 
 // Grouping is one slot cost is broken down by: one of CostGroupDimensions and, for the keyed ones,
-// its key: the tag key for Tag, the virtual tag ID for VirtualTag.
+// its key: the tag key for Tag, the virtual tag ID for VirtualTag, and the lookup table's ID and
+// column, joined by a dot (alk_....team), for LookupColumn.
 type Grouping struct {
 	Dimension string  `json:"dimension"`
 	Key       *string `json:"key,omitempty"`
 }
 
 // CostGroupDimensions returns every dimension cost can be grouped by, as the Public API names
-// them, in the contract's order. The API reads them case-insensitively. LookupColumn, which the
-// contract declares, is left out while the API refuses it as a grouping.
+// them, in the contract's order. The API reads them case-insensitively.
 func CostGroupDimensions() []string {
 	return []string{
 		"Provider", "ProviderName", "SubAccount", "ServiceName", "Region", "ResourceName", "ChargeCategory",
@@ -68,7 +71,7 @@ func CostGroupDimensions() []string {
 		"CommitmentType", "PricingCategory", "Sku", "CommitmentId", "Operation", "ChargeDescription",
 		"ResourceType", "ProductFamily", "SkuId", "InvoiceId", "InvoiceIssuer", "BillingPeriod", "ResourceGroup",
 		"AvailabilityZone", "ChargeFrequency", "Marketplace", "RegionCountry", "Workload", "NodePool",
-		"MachineType", "MachineFamily",
+		"MachineType", "MachineFamily", "LookupColumn",
 	}
 }
 
@@ -82,7 +85,7 @@ func (g Grouping) String() string {
 }
 
 // CostReportSettings decide what the report counts. Measure chooses what it charts (MeasureCost,
-// MeasureUsage or MeasureCount; empty keeps the report's own on update and cost on create); every
+// MeasureUsage, MeasureNormalizedUsage or MeasureCount; empty keeps the report's own on update and cost on create); every
 // other setting changes the money: Amount (one of the Amount constants) is the cost the report sums,
 // Amortize is true exactly when that is AmountEffective, and the inclusions are charge-category
 // predicates. UnitCostMetricID names a business metric of the
@@ -121,6 +124,70 @@ type CostReportSettings struct {
 	// GetCostReportData reads them only when its CostReportDataOptions.IncludeEstimates is true,
 	// whatever this says.
 	IncludeEstimates bool `json:"includeEstimates"`
+	// ShowChangePoints is whether the report marks where its total per period moved to a new level
+	// and stayed there, read back as CostReportData.ChangePoints.
+	ShowChangePoints bool `json:"showChangePoints"`
+	// ChangePointsIgnoreWeekends is whether change points leave Saturdays and Sundays out of a daily
+	// report.
+	ChangePointsIgnoreWeekends bool `json:"changePointsIgnoreWeekends"`
+	// Series are the series B to F the report charts beside its own, A, for Formula to name.
+	Series []CostReportSeries `json:"series,omitempty"`
+	// Formula is what the report charts over A and its series, such as "(A + B) / C"; nil charts A.
+	Formula *string `json:"formula,omitempty"`
+	// ForecastByGroup is whether a line chart grouped by at least one dimension forecasts each
+	// group it draws beside the total; it needs ShowForecast.
+	ForecastByGroup bool `json:"forecastByGroup"`
+	// UnitCostTargetMin and UnitCostTargetMax are the unit cost's target band, in the figure's
+	// terms: a cost per UnitCostScale units of the metric for UnitCostPerUnit, or a gross margin in
+	// percent for UnitCostGrossMargin; nil leaves that side open.
+	UnitCostTargetMin *Decimal `json:"unitCostTargetMin,omitempty"`
+	UnitCostTargetMax *Decimal `json:"unitCostTargetMax,omitempty"`
+}
+
+// The kinds of a cost report's series.
+const (
+	// SeriesKindCost reads the report's window through a filter, measure and amount of its own,
+	// optionally Shift periods back.
+	SeriesKindCost = "cost"
+	// SeriesKindMetric reads a business metric of the report's workspace, rolled up per period as
+	// the metric says.
+	SeriesKindMetric = "metric"
+	// SeriesKindBudget reads a budget of the report's workspace, spread over the report's periods;
+	// not by the hour or cumulatively.
+	SeriesKindBudget = "budget"
+)
+
+// CostReportSeries is a series a report charts beside its own, named by a Letter from B to F. A
+// SeriesKindCost series has a Filter (its JSON document; nil reads every cost of the workspace), a
+// Measure, an Amount (empty takes the report's) and a Shift of 0 to 12 periods back; a
+// SeriesKindMetric series has a MetricID and the MetricLabelFilter that chooses which of its values
+// count; a SeriesKindBudget series has a BudgetID.
+type CostReportSeries struct {
+	Letter            string                   `json:"letter"`
+	Kind              string                   `json:"kind"`
+	Filter            *string                  `json:"filter,omitempty"`
+	Measure           string                   `json:"measure,omitempty"`
+	Amount            string                   `json:"amount,omitempty"`
+	Shift             int                      `json:"shift"`
+	MetricID          *string                  `json:"metricId,omitempty"`
+	MetricLabelFilter []UnitCostLabelCondition `json:"metricLabelFilter,omitempty"`
+	BudgetID          *string                  `json:"budgetId,omitempty"`
+}
+
+// CostReportSeriesInput is a series a create or update sends, as CostReportSeries reads it: a cost
+// series' Filter as its JSON document or CQL text, its Measure and Amount (empty left out), and its
+// Shift (nil reads none); a metric series' MetricID and MetricLabelFilter alone; a budget series'
+// BudgetID alone.
+type CostReportSeriesInput struct {
+	Letter            string                   `json:"letter"`
+	Kind              string                   `json:"kind"`
+	Filter            *string                  `json:"filter,omitempty"`
+	Measure           string                   `json:"measure,omitempty"`
+	Amount            string                   `json:"amount,omitempty"`
+	Shift             *int                     `json:"shift,omitempty"`
+	MetricID          *string                  `json:"metricId,omitempty"`
+	MetricLabelFilter []UnitCostLabelCondition `json:"metricLabelFilter,omitempty"`
+	BudgetID          *string                  `json:"budgetId,omitempty"`
 }
 
 // The amounts a cost report or a cost read sums. AmountBilled is the invoice's figure, AmountEffective
@@ -196,6 +263,25 @@ type CostReportSettingsInput struct {
 	ComparisonEndDate   *string                  `json:"comparisonEndDate,omitempty"`
 	ComparisonMode      string                   `json:"comparisonMode,omitempty"`
 	IncludeEstimates    *bool                    `json:"includeEstimates,omitempty"`
+	// ShowChangePoints and ChangePointsIgnoreWeekends are CostReportSettings' own; nil keeps the
+	// report's on an update and takes off on a create. Turning change points off drops ignoring
+	// weekends with them.
+	ShowChangePoints           *bool `json:"showChangePoints,omitempty"`
+	ChangePointsIgnoreWeekends *bool `json:"changePointsIgnoreWeekends,omitempty"`
+	// Series and Formula are CostReportSettings' own. Nil keeps the report's on an update: a
+	// pointer to an empty list removes every series and an empty formula removes it. A
+	// UnitCostMetricID removes a formula the update does not name.
+	Series  *[]CostReportSeriesInput `json:"series,omitempty"`
+	Formula *string                  `json:"formula,omitempty"`
+	// ForecastByGroup is CostReportSettings' own; nil keeps the report's on an update and takes
+	// off on a create. True needs ShowForecast, and turning the forecast off drops it.
+	ForecastByGroup *bool `json:"forecastByGroup,omitempty"`
+	// UnitCostTargetMin and UnitCostTargetMax read as on CostReportSettings and are taken as sent
+	// with UnitCostMetricID, like UnitCostLabelFilter: settings naming the metric without a bound
+	// leave that side open. A per unit band is never below zero, UnitCostMetricValue takes none, and
+	// the maximum is at least the minimum.
+	UnitCostTargetMin *Decimal `json:"unitCostTargetMin,omitempty"`
+	UnitCostTargetMax *Decimal `json:"unitCostTargetMax,omitempty"`
 }
 
 // CreateCostReportInput creates a saved cost report.
@@ -339,6 +425,23 @@ type CostReportData struct {
 	// Forecast is the report's forecast over the days still arriving or to come, when it shows one.
 	Forecast *CostReportForecast `json:"forecast,omitempty"`
 
+	// ForecastGroups is each drawn group's forecast, the remainder none, when the settings forecast
+	// each group of a grouped line chart and Forecast is set; each is fitted to its group's own
+	// history, so they need not add up to Forecast.
+	ForecastGroups []CostReportGroupForecast `json:"forecastGroups,omitempty"`
+
+	// ChangePoints are where the report's total per period moved to a new level and stayed there, at
+	// most five by date, when its settings show change points; nil when they are off, empty when the
+	// total holds its level.
+	ChangePoints []CostReportChangePoint `json:"changePoints,omitempty"`
+
+	// Formula is the report's formula over its series, per period and per group, when it charts one.
+	Formula *CostReportFormula `json:"formula,omitempty"`
+
+	// Letters are the report's series beside its own, each read ungrouped and lined up with the
+	// report's periods; empty when it names none.
+	Letters []CostReportLetter `json:"letters,omitempty"`
+
 	// ResourceNames names each resource id the series and breakdown key, for a report grouped by
 	// resourceId; nil for any other grouping. An id whose cost rows name nothing is left out.
 	ResourceNames map[string]string `json:"resourceNames,omitempty"`
@@ -361,11 +464,81 @@ type CostReportData struct {
 	AmountUnstated []ProviderUnstatedCost `json:"amountUnstated,omitempty"`
 }
 
+// CostReportFormula is a report's formula read over its series. A period or group whose figure has
+// no reading (a zero divisor, a metric day missing, a series in two currencies or units) has a nil
+// Value or Total, never zero. Unit is the figure's unit, a currency code, a metric's unit or a ratio
+// of them; Lines and Groups are a grouped report's, keyed as its series and breakdown are; Problem
+// says why the formula has no figures, such as a deleted metric.
+type CostReportFormula struct {
+	Text    string                   `json:"text"`
+	Unit    *string                  `json:"unit,omitempty"`
+	Total   *Decimal                 `json:"total,omitempty"`
+	Series  []CostReportFormulaPoint `json:"series"`
+	Lines   []CostReportFormulaLine  `json:"lines"`
+	Groups  []CostReportFormulaGroup `json:"groups"`
+	Problem *string                  `json:"problem,omitempty"`
+}
+
+// CostReportFormulaPoint is a formula's or a series' figure in one period; Hour is the period's UTC
+// hour for an hourly report.
+type CostReportFormulaPoint struct {
+	Date  string     `json:"date,omitempty"`
+	Hour  *time.Time `json:"hour,omitempty"`
+	Value *Decimal   `json:"value,omitempty"`
+}
+
+// CostReportFormulaLine is one group of a grouped report's chart with the formula per period.
+type CostReportFormulaLine struct {
+	Keys     []string                 `json:"keys"`
+	Currency *string                  `json:"currency,omitempty"`
+	IsOther  bool                     `json:"isOther"`
+	Unit     *string                  `json:"unit,omitempty"`
+	Series   []CostReportFormulaPoint `json:"series"`
+}
+
+// CostReportFormulaGroup is one breakdown row of a grouped report with the formula over the window.
+type CostReportFormulaGroup struct {
+	Keys     []string `json:"keys"`
+	Currency *string  `json:"currency,omitempty"`
+	IsOther  bool     `json:"isOther"`
+	Unit     *string  `json:"unit,omitempty"`
+	Total    *Decimal `json:"total,omitempty"`
+}
+
+// CostReportLetter is one series of a report, read ungrouped and lined up with the report's
+// periods, Shift periods later than it was read.
+type CostReportLetter struct {
+	Letter string                   `json:"letter"`
+	Kind   string                   `json:"kind"`
+	Unit   *string                  `json:"unit,omitempty"`
+	Total  *Decimal                 `json:"total,omitempty"`
+	Shift  int                      `json:"shift"`
+	Series []CostReportFormulaPoint `json:"series"`
+}
+
+// CostReportChangePoint is the first period of a new level of a report's total, with the mean of
+// the periods before it and from it. ChangePercent is nil when the level before was zero; Hour is the
+// period's UTC hour for an hourly report.
+type CostReportChangePoint struct {
+	Date          string     `json:"date,omitempty"`
+	Hour          *time.Time `json:"hour,omitempty"`
+	Before        Decimal    `json:"before"`
+	After         Decimal    `json:"after"`
+	ChangePercent *Decimal   `json:"changePercent,omitempty"`
+}
+
 // CostReportForecast is a report's forecast, period by period, from the first day whose cost is
 // still arriving to the end of the window, in the summary's currency. It is nil when the report
 // does not show a forecast, measures usage or count, its window ends today or earlier, or no
 // forecast can be fitted.
 type CostReportForecast struct {
+	Series []CostReportForecastPoint `json:"series"`
+}
+
+// CostReportGroupForecast is one group's forecast, keyed as the data's series keys the group, in the
+// summary's currency.
+type CostReportGroupForecast struct {
+	Keys   []string                  `json:"keys"`
 	Series []CostReportForecastPoint `json:"series"`
 }
 
@@ -387,6 +560,8 @@ type CostReportForecastPoint struct {
 // the totals for a gross margin, and nil for UnitCostMetricValue. MetricChangePercent is the
 // metric's change over the days the summary's ChangePercent compares, each period rolled up as the
 // metric says; nil when the report does not compare or those earlier days hold no or a zero amount.
+// TargetMin and TargetMax are the report's target band, nil on an open side, and TargetState (one
+// of the UnitCostTarget constants) where Average sits against it; nil without a band or an average.
 type CostReportUnitCost struct {
 	MetricID            string                    `json:"metricId"`
 	Name                string                    `json:"name"`
@@ -396,6 +571,9 @@ type CostReportUnitCost struct {
 	Currency            *string                   `json:"currency,omitempty"`
 	Average             *Decimal                  `json:"average,omitempty"`
 	MetricChangePercent *float64                  `json:"metricChangePercent,omitempty"`
+	TargetMin           *Decimal                  `json:"targetMin,omitempty"`
+	TargetMax           *Decimal                  `json:"targetMax,omitempty"`
+	TargetState         *string                   `json:"targetState,omitempty"`
 	Series              []CostReportUnitCostPoint `json:"series"`
 }
 
@@ -408,6 +586,8 @@ type CostReportUnitCostPoint struct {
 	MetricAmount *Decimal `json:"metricAmount,omitempty"`
 	UnitCost     *Decimal `json:"unitCost,omitempty"`
 	Value        *Decimal `json:"value,omitempty"`
+	// Hour is the UTC hour the period starts at, on Date, for a preview binned by hour; nil otherwise.
+	Hour *time.Time `json:"hour,omitempty"`
 }
 
 // CostReportSummary is the report's total over its window and its change against the window

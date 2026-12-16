@@ -81,6 +81,7 @@ func TestCreateCostReportSubscriptionSendsItsDaysAndBlocks(t *testing.T) {
 		Blocks: []CostReportSubscriptionBlock{
 			{Kind: SubscriptionBlockSummary},
 			{Kind: SubscriptionBlockChanges, Limit: &limit, MinAmount: &min, GroupBy: []Grouping{{Dimension: "serviceName"}}},
+			{Kind: SubscriptionBlockSavings, SavingsViewID: "sav_1"},
 		},
 	})
 	if err != nil {
@@ -93,8 +94,11 @@ func TestCreateCostReportSubscriptionSendsItsDaysAndBlocks(t *testing.T) {
 		t.Errorf("an unset day of the month was sent: %v", body)
 	}
 	blocks, _ := body["blocks"].([]any)
-	if len(blocks) != 2 {
+	if len(blocks) != 3 {
 		t.Fatalf("blocks = %v", body["blocks"])
+	}
+	if savings := blocks[2].(map[string]any); savings["kind"] != "savings" || savings["savingsViewId"] != "sav_1" || len(savings) != 2 {
+		t.Errorf("savings block = %v", savings)
 	}
 	changes := blocks[1].(map[string]any)
 	if changes["kind"] != "changes" || changes["limit"] != float64(15) || changes["minAmount"] != "50" {

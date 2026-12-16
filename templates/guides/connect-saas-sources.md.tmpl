@@ -29,7 +29,7 @@ A role holding only `usage_read` and `billing_read`, a service account with that
 
 ## Snowflake
 
-A role, an X-Small warehouse under a monthly resource monitor, the key-pair service user `COSTFLUENT` and the organization's `ORGANIZATION_BILLING_VIEWER` application role. Apply it in the organization account. [Connect Snowflake](https://docs.costfluent.com/connect/snowflake).
+A role, an X-Small warehouse under a monthly resource monitor, the key-pair service user `COSTFLUENT` and the organization's `ORGANIZATION_BILLING_VIEWER` and `ORGANIZATION_USAGE_VIEWER` application roles, the second for cost by warehouse. Apply it in the organization account. [Connect Snowflake](https://docs.costfluent.com/connect/snowflake).
 
 {{ tffile "examples/sources/snowflake/main.tf" }}
 

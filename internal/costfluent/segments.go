@@ -40,6 +40,10 @@ type Segment struct {
 	// Split is how a shared segment's pool is spread. Nil on a direct segment, which has no pool.
 	Split *SegmentSplit `json:"split,omitempty"`
 
+	// AnomalyAppIDs are the notification channels an anomaly the segment owns goes to, beside the
+	// workspace's.
+	AnomalyAppIDs []string `json:"anomalyAppIds"`
+
 	CreatedAt time.Time  `json:"createdAt"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
 	// ETag is the stored version a create or an update answered, to send back with IfMatch. Empty
@@ -81,7 +85,45 @@ type SegmentSplit struct {
 	// LabelColumn is the metric's label column whose values name the targets. Empty for any other
 	// method.
 	LabelColumn string `json:"labelColumn,omitempty"`
+	// LabelPattern is a .NET regular expression a metric split reads each label through before it
+	// names a target: its one capture group's text, or the whole match without one; a label it does
+	// not match takes no target. Empty reads each label whole.
+	LabelPattern string `json:"labelPattern,omitempty"`
+	// JoinKeys are up to three cost fields a metric split pairs with label columns of its metric,
+	// so each pool row is weighed only by the usage whose labels hold that row's values. Empty for
+	// none.
+	JoinKeys []SegmentSplitJoinKey `json:"joinKeys,omitempty"`
 }
+
+// SegmentSplitJoinKey pairs a cost field with a label column of a metric split's metric.
+type SegmentSplitJoinKey struct {
+	// Field is one of the SegmentSplitJoin constants.
+	Field string `json:"field"`
+	// TagKey is the tag key a SegmentSplitJoinTag join reads. Empty for any other field.
+	TagKey string `json:"tagKey,omitempty"`
+	// LabelColumn is the metric's label column whose values match the field's exactly.
+	LabelColumn string `json:"labelColumn"`
+}
+
+// The cost fields a metric split may join on: those a cost row carries as one value a report groups
+// by.
+const (
+	SegmentSplitJoinSubAccount      = "subAccount"
+	SegmentSplitJoinBillingAccount  = "billingAccount"
+	SegmentSplitJoinServiceName     = "serviceName"
+	SegmentSplitJoinServiceCategory = "serviceCategory"
+	SegmentSplitJoinRegion          = "region"
+	SegmentSplitJoinResourceGroup   = "resourceGroup"
+	SegmentSplitJoinCluster         = "cluster"
+	SegmentSplitJoinNamespace       = "namespace"
+	SegmentSplitJoinNodePool        = "nodePool"
+	SegmentSplitJoinWorkload        = "workload"
+	SegmentSplitJoinUsageUnit       = "usageUnit"
+	SegmentSplitJoinTag             = "tag"
+)
+
+// MaxSegmentSplitJoinKeys is how many cost fields a metric split joins on at most.
+const MaxSegmentSplitJoinKeys = 3
 
 // SegmentSplitTarget is one direct segment a split gives a share to.
 type SegmentSplitTarget struct {
@@ -114,6 +156,9 @@ type CreateSegmentInput struct {
 	Label string `json:"label,omitempty"`
 	// Split spreads a shared segment's pool; nil is proportional.
 	Split *SegmentSplit `json:"split,omitempty"`
+	// AnomalyAppIDs are the channels an anomaly the segment owns goes to beside the workspace's, at
+	// most 20 apps of the organization; nil or empty, none.
+	AnomalyAppIDs []string `json:"anomalyAppIds,omitempty"`
 }
 
 // UpdateSegmentInput renames a direct segment, or changes a shared segment's label and split. A
@@ -133,6 +178,9 @@ type UpdateSegmentInput struct {
 	// Split replaces a shared segment's split; nil keeps it. Allocation is evaluated at query time,
 	// so a new split restates every past month at once.
 	Split *SegmentSplit `json:"split,omitempty"`
+	// AnomalyAppIDs replaces the channels an anomaly the segment owns goes to; nil keeps them and an
+	// empty slice removes every one.
+	AnomalyAppIDs *[]string `json:"anomalyAppIds,omitempty"`
 }
 
 // ListSegments returns a workspace's allocation segments.

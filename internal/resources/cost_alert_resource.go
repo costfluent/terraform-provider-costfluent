@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"time"
@@ -62,6 +63,8 @@ type CostAlertResourceModel struct {
 	UnitCostLabelFilter        types.List   `tfsdk:"unit_cost_label_filter"`
 	UnitCostScale              types.Int64  `tfsdk:"unit_cost_scale"`
 	SavedFilterID              types.String `tfsdk:"saved_filter_id"`
+	Amount                     types.String `tfsdk:"amount"`
+	Blocks                     types.List   `tfsdk:"blocks"`
 }
 
 func NewCostAlertResource() resource.Resource {
@@ -69,7 +72,7 @@ func NewCostAlertResource() resource.Resource {
 		Create:      []costfluent.Capability{costfluent.CapabilityManageAlerts, costfluent.CapabilityViewCosts},
 		Read:        []costfluent.Capability{costfluent.CapabilityViewCosts},
 		Update:      []costfluent.Capability{costfluent.CapabilityManageAlerts, costfluent.CapabilityViewCosts},
-		Delete:      []costfluent.Capability{costfluent.CapabilityManageAlerts},
+		Delete:      []costfluent.Capability{costfluent.CapabilityManageAlerts, costfluent.CapabilityViewCosts},
 		Conditional: []Conditional{{Capability: costfluent.CapabilityViewCosts, Sent: sentForCQL(path.MatchRoot("filter"))}},
 	}}}
 }
@@ -234,6 +237,13 @@ func (r *CostAlertResource) Schema(_ context.Context, _ resource.SchemaRequest, 
 					costfluent.CostAlertSeverityInfo, costfluent.CostAlertSeverityWarning, costfluent.CostAlertSeverityCritical,
 				)},
 			},
+			"blocks": costAlertBlocksSchema(),
+			"amount": schema.StringAttribute{
+				Optional: true,
+				Description: "The cost the alert measures: billed, effective, list or contracted. Unset measures effective " +
+					"cost. Refused on tagCoverageBelow, anomaly and a commitmentCoverage condition, which measure no cost.",
+				Validators: []validator.String{stringvalidator.OneOf(costfluent.Amounts()...)},
+			},
 			"unit_cost_metric_id": schema.StringAttribute{
 				Optional: true,
 				Description: "The `costfluent_business_metric` of the alert's workspace a unitCostAbove alert divides " +
@@ -315,6 +325,7 @@ func (r *CostAlertResource) ValidateConfig(ctx context.Context, req resource.Val
 		}
 	}
 	validateUnitCostLabelFilter(ctx, config.UnitCostLabelFilter, path.Root("unit_cost_label_filter"), &resp.Diagnostics)
+	validateCostAlertBlocks(ctx, config.Blocks, &resp.Diagnostics)
 }
 
 // labelFilterRemoved is true when a configured label filter is taken away from an alert that keeps
@@ -344,6 +355,7 @@ func (r *CostAlertResource) Create(ctx context.Context, req resource.CreateReque
 		Condition:        conditionFromPlan(ctx, plan.Condition, &resp.Diagnostics),
 		GroupBy:          groupingFromPlan(ctx, plan.GroupBy, &resp.Diagnostics),
 		Severity:         knownString(plan.Severity),
+		Amount:           knownString(plan.Amount),
 
 		UnitCostMetricID:    knownString(plan.UnitCostMetricID),
 		UnitCostLabelFilter: unitCostLabelFilter(ctx, plan.UnitCostLabelFilter, &resp.Diagnostics),
@@ -353,6 +365,11 @@ func (r *CostAlertResource) Create(ctx context.Context, req resource.CreateReque
 	if !plan.MinimumAmount.IsNull() && !plan.MinimumAmount.IsUnknown() {
 		floor := costfluent.Decimal(plan.MinimumAmount.ValueString())
 		input.MinimumAmount = &floor
+	}
+	if !plan.Blocks.IsNull() && !plan.Blocks.IsUnknown() {
+		blocks, diags := subscriptionBlocksInput(ctx, plan.Blocks)
+		resp.Diagnostics.Append(diags...)
+		input.Blocks = blocks
 	}
 	if !plan.ProviderIDs.IsNull() {
 		resp.Diagnostics.Append(plan.ProviderIDs.ElementsAs(ctx, &input.ProviderIDs, false)...)
@@ -484,6 +501,25 @@ func (r *CostAlertResource) Update(ctx context.Context, req resource.UpdateReque
 	if !plan.Severity.IsUnknown() && !plan.Severity.Equal(state.Severity) {
 		input.Severity = knownString(plan.Severity)
 	}
+	if !plan.Amount.IsUnknown() && !plan.Amount.Equal(state.Amount) {
+		// Unset is effective cost, which the API takes on every alert, so a removed amount is cleared.
+		amount := costfluent.AmountEffective
+		if !plan.Amount.IsNull() {
+			amount = plan.Amount.ValueString()
+		}
+		input.Amount = &amount
+	}
+	// Configured blocks are sent on every update, so a change of type that would strip a changes
+	// block is refused rather than applied without it; removed blocks are cleared.
+	if !plan.Blocks.IsUnknown() && (!plan.Blocks.IsNull() || !state.Blocks.IsNull()) {
+		blocks := []costfluent.CostReportSubscriptionBlock{}
+		if !plan.Blocks.IsNull() {
+			var diags diag.Diagnostics
+			blocks, diags = subscriptionBlocksInput(ctx, plan.Blocks)
+			resp.Diagnostics.Append(diags...)
+		}
+		input.Blocks = &blocks
+	}
 	// A change of type clears the unit cost in place, so only a unit cost alert sends its own.
 	if plan.ThresholdType.ValueString() == costfluent.CostAlertThresholdUnitCostAbove {
 		if !plan.UnitCostMetricID.Equal(state.UnitCostMetricID) {
@@ -515,7 +551,15 @@ func (r *CostAlertResource) Update(ctx context.Context, req resource.UpdateReque
 	var alert *costfluent.CostAlert
 	var err error
 	if !reflect.ValueOf(*input).IsZero() {
-		alert, err = r.client.UpdateCostAlert(ctx, workspaceID, id, input, condition)
+		// The update sends only what changed, so a retry over an unchanged alert writes what the
+		// first attempt would have.
+		err = retryWhenUnchanged(condition, func(condition costfluent.RequestOption) error {
+			var err error
+			alert, err = r.client.UpdateCostAlert(ctx, workspaceID, id, input, condition)
+			return err
+		}, func() (string, bool, error) {
+			return r.readUnchanged(ctx, workspaceID, id, state, &resp.Diagnostics)
+		})
 		if changedOutsideTerraform(err, &resp.Diagnostics, "Cost alert", false) {
 			return
 		}
@@ -526,7 +570,23 @@ func (r *CostAlertResource) Update(ctx context.Context, req resource.UpdateReque
 		condition = costfluent.IfMatch(alert.ETag)
 	}
 	if !plan.IsPaused.Equal(state.IsPaused) {
-		paused, err := r.setPaused(ctx, workspaceID, id, plan.IsPaused.ValueBool(), condition)
+		var paused *costfluent.CostAlert
+		err := retryWhenUnchanged(condition, func(condition costfluent.RequestOption) error {
+			var err error
+			paused, err = r.setPaused(ctx, workspaceID, id, plan.IsPaused.ValueBool(), condition)
+			return err
+		}, func() (string, bool, error) {
+			if alert == nil {
+				return r.readUnchanged(ctx, workspaceID, id, state, &resp.Diagnostics)
+			}
+			// The update before it applied: the alert as that update left it is what to compare.
+			updated := plan
+			if diags := mapCostAlertToModel(ctx, r.client, alert, &updated); diags.HasError() {
+				resp.Diagnostics.Append(diags...)
+				return "", false, errCostAlertNotCompared
+			}
+			return r.readUnchanged(ctx, workspaceID, id, updated, &resp.Diagnostics)
+		})
 		if changedOutsideTerraform(err, &resp.Diagnostics, "Cost alert", false) {
 			return
 		}
@@ -580,6 +640,28 @@ func (r *CostAlertResource) setPaused(
 	return r.client.GetCostAlert(ctx, workspaceID, id)
 }
 
+// errCostAlertNotCompared is the reread's error when the alert read again cannot be put beside
+// Terraform's state; the diagnostics added with it say why.
+var errCostAlertNotCompared = errors.New("the cost alert read again could not be compared with Terraform's state")
+
+// readUnchanged reads the alert again for retryWhenUnchanged: its version, and whether it reads as
+// before does in everything but what Costfluent writes each time it evaluates the alert.
+func (r *CostAlertResource) readUnchanged(
+	ctx context.Context, workspaceID, id string, before CostAlertResourceModel, diags *diag.Diagnostics,
+) (string, bool, error) {
+	alert, err := r.client.GetCostAlert(ctx, workspaceID, id)
+	if err != nil {
+		return "", false, err
+	}
+	read := before
+	if d := mapCostAlertToModel(ctx, r.client, alert, &read); d.HasError() {
+		diags.Append(d...)
+		return "", false, errCostAlertNotCompared
+	}
+	read.Status, read.LastEvaluatedAt, read.UpdatedAt = before.Status, before.LastEvaluatedAt, before.UpdatedAt
+	return alert.ETag, sameAttributes(read, before), nil
+}
+
 func (r *CostAlertResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state CostAlertResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -587,7 +669,12 @@ func (r *CostAlertResource) Delete(ctx context.Context, req resource.DeleteReque
 		return
 	}
 
-	err := r.client.DeleteCostAlert(ctx, state.WorkspaceID.ValueString(), state.ID.ValueString(), ifMatch(ctx, req.Private, &resp.Diagnostics))
+	workspaceID, id := state.WorkspaceID.ValueString(), state.ID.ValueString()
+	err := retryWhenUnchanged(ifMatch(ctx, req.Private, &resp.Diagnostics), func(condition costfluent.RequestOption) error {
+		return r.client.DeleteCostAlert(ctx, workspaceID, id, condition)
+	}, func() (string, bool, error) {
+		return r.readUnchanged(ctx, workspaceID, id, state, &resp.Diagnostics)
+	})
 	if costfluent.IsNotFound(err) || changedOutsideTerraform(err, &resp.Diagnostics, "Cost alert", true) {
 		return
 	}
@@ -637,6 +724,16 @@ func mapCostAlertToModel(
 	if a.Severity != nil {
 		model.Severity = types.StringValue(*a.Severity)
 	}
+	// The API stores effective as no amount, so a configured effective is kept as written.
+	switch {
+	case a.Amount != nil:
+		model.Amount = types.StringValue(*a.Amount)
+	case model.Amount.ValueString() != costfluent.AmountEffective:
+		model.Amount = types.StringNull()
+	}
+	blocks, d := subscriptionBlocksList(ctx, model.Blocks, a.Blocks)
+	diags.Append(d...)
+	model.Blocks = blocks
 
 	condition, d := conditionToModel(ctx, client, model.Condition, a.Condition)
 	diags.Append(d...)

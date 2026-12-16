@@ -607,3 +607,98 @@ func TestProviderCreateWhoseReadFailsIsTainted(t *testing.T) {
 	createWhoseReadFailsIsTainted(t, api, "/v1/providers", "prv_", "costfluent_provider.aws",
 		providerLifecycleConfig(api, providerRoleArn, ""), "Failed to read created provider")
 }
+
+// A rotated role the API refuses as access pending, as one made seconds earlier in the same apply, is
+// sent again, under the same condition, until the API stores it, as a create's is. It waits out one
+// real retry interval.
+func TestProviderRotationRefusedAsAccessPendingIsSentAgain(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeProviders(api)
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: providerLifecycleConfig(api, providerRoleArn, "")},
+			{
+				PreConfig: func() {
+					api.FailNext(http.MethodPut, "/v1/providers/"+providerOnlyID(t, api), fakeapi.Response{
+						Status: http.StatusBadRequest,
+						Body: map[string]any{
+							"title":  "Bad Request",
+							"status": http.StatusBadRequest,
+							"detail": "Costfluent could not assume the role.",
+							"errors": []any{map[string]any{
+								"name":   "credentials",
+								"reason": "Costfluent could not assume the role.",
+								"code":   "Provider.AwsAccessPending",
+							}},
+						},
+					})
+				},
+				Config: providerLifecycleConfig(api, providerRotatedRoleArn, ""),
+				Check: func(*terraform.State) error {
+					updates := api.Requests(http.MethodPut, "/v1/providers/"+providerOnlyID(t, api))
+					if len(updates) != 2 {
+						return fmt.Errorf("updates = %d, want the refused one and its retry", len(updates))
+					}
+					for _, update := range updates {
+						creds, _ := update.Body["credentials"].(map[string]any)
+						if creds["role_arn"] != providerRotatedRoleArn || update.Header.Get("If-Match") != updates[0].Header.Get("If-Match") {
+							return fmt.Errorf("update %s with If-Match %q, want the rotated role under the first condition", update.Raw, update.Header.Get("If-Match"))
+						}
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// TestProviderUpdateDoesNotRetryOtherRefusals: only a grant or role still propagating is sent again.
+// Any other refusal of a rotation, the unreachable code among them, fails the apply on its one request.
+func TestProviderUpdateDoesNotRetryOtherRefusals(t *testing.T) {
+	t.Parallel()
+	for name, code := range map[string]string{"uncoded": "", "unreachable": "Provider.Unreachable"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			api := fakeapi.New(t)
+			fakeProviders(api)
+			entry := map[string]any{"name": "credentials", "reason": "The role was refused."}
+			if code != "" {
+				entry["code"] = code
+			}
+			var updatePath string
+
+			resource.UnitTest(t, resource.TestCase{
+				ProtoV6ProviderFactories: factories,
+				Steps: []resource.TestStep{
+					{Config: providerLifecycleConfig(api, providerRoleArn, "")},
+					{
+						PreConfig: func() {
+							updatePath = "/v1/providers/" + providerOnlyID(t, api)
+							api.FailNext(http.MethodPut, updatePath, fakeapi.Response{
+								Status: http.StatusBadRequest,
+								Body: map[string]any{
+									"type":      "https://docs.costfluent.com/errors/validation-failed",
+									"title":     "Bad Request",
+									"status":    http.StatusBadRequest,
+									"code":      "validation_failed",
+									"retryable": false,
+									"detail":    "The role was refused.",
+									"errors":    []any{entry},
+								},
+							})
+						},
+						Config:      providerLifecycleConfig(api, providerRotatedRoleArn, ""),
+						ExpectError: regexp.MustCompile(`Failed to update provider(.|\n)*The role was refused`),
+					},
+				},
+			})
+
+			if updates := api.Requests(http.MethodPut, updatePath); len(updates) != 1 {
+				t.Fatalf("updates = %d, want the one refused request", len(updates))
+			}
+		})
+	}
+}

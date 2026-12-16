@@ -29,6 +29,9 @@ var (
 // teamWorkspaceAccessLevels are the API's WorkspaceAccessLevel names.
 var teamWorkspaceAccessLevels = []string{"noAccess", "canView", "canEdit"}
 
+// teamCostAmounts are the API's CostAmount names a team's new reports may open in.
+var teamCostAmounts = []string{"billed", "effective", "list", "contracted"}
+
 type TeamWorkspaceAccessResource struct {
 	managed
 }
@@ -40,6 +43,10 @@ type TeamWorkspaceAccessResourceModel struct {
 	AccessLevel types.String `tfsdk:"access_level"`
 	// DefaultDashboardID is set through its own call after the access level, which keeps it.
 	DefaultDashboardID types.String `tfsdk:"default_dashboard_id"`
+	// DefaultSavedFilterID and DefaultCostAmount are set together through their own call after the
+	// access level, which keeps them.
+	DefaultSavedFilterID types.String `tfsdk:"default_saved_filter_id"`
+	DefaultCostAmount    types.String `tfsdk:"default_cost_amount"`
 }
 
 func NewTeamWorkspaceAccessResource() resource.Resource {
@@ -54,8 +61,11 @@ func NewTeamWorkspaceAccessResource() resource.Resource {
 		Update:       []costfluent.Capability{costfluent.CapabilityManageWorkspaceAccess},
 		Delete:       []costfluent.Capability{costfluent.CapabilityManageWorkspaceAccess},
 		Conditional: []Conditional{
-			{Capability: costfluent.CapabilityManageWorkspaceAccess, Sent: sentWhenSet(path.Root("default_dashboard_id"))},
+			{Capability: costfluent.CapabilityManageWorkspaceAccess, Sent: sentWhenSet(path.Root("default_dashboard_id"),
+				path.Root("default_saved_filter_id"), path.Root("default_cost_amount"))},
 			{Capability: costfluent.CapabilityViewDashboards, Sent: sentWhenSet(path.Root("default_dashboard_id"))},
+			{Capability: costfluent.CapabilityViewCostReports, Sent: sentWhenSet(path.Root("default_saved_filter_id"),
+				path.Root("default_cost_amount"))},
 		},
 	}}}
 }
@@ -109,6 +119,25 @@ func (r *TeamWorkspaceAccessResource) Schema(_ context.Context, _ resource.Schem
 					validators.TokenPrefix("dsh_"),
 				},
 			},
+			"default_saved_filter_id": schema.StringAttribute{
+				Optional: true,
+				Description: "ID of a saved filter in the workspace that the team's members' new reports open " +
+					"narrowed by, labelled with the team; not allowed with noAccess. Remove it to clear it. Setting or " +
+					"clearing it also needs `viewCostReports`. A member in several teams takes the scope of the first " +
+					"team they joined that sets one. Deleting the saved filter is refused while a team names it.",
+				Validators: []validator.String{
+					validators.TokenPrefix("flt_"),
+				},
+			},
+			"default_cost_amount": schema.StringAttribute{
+				Optional: true,
+				Description: "The amount the team's members' new reports open in: one of billed, effective, list " +
+					"or contracted; not allowed with noAccess. Remove it for the workspace's. Setting or clearing it " +
+					"also needs `viewCostReports`.",
+				Validators: []validator.String{
+					stringvalidator.OneOf(teamCostAmounts...),
+				},
+			},
 		},
 	}
 }
@@ -137,6 +166,16 @@ func (r *TeamWorkspaceAccessResource) Create(ctx context.Context, req resource.C
 		}
 	}
 
+	if !plan.DefaultSavedFilterID.IsNull() || !plan.DefaultCostAmount.IsNull() {
+		if err := r.setReportDefaults(ctx, &plan); err != nil {
+			plan.DefaultSavedFilterID = types.StringNull()
+			plan.DefaultCostAmount = types.StringNull()
+			resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+			apidiag.AddError(&resp.Diagnostics, "Failed to set the team's report defaults", err)
+			return
+		}
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -161,6 +200,8 @@ func (r *TeamWorkspaceAccessResource) Read(ctx context.Context, req resource.Rea
 		if grant.WorkspaceID == state.WorkspaceID.ValueString() {
 			state.AccessLevel = types.StringValue(grant.AccessLevel)
 			state.DefaultDashboardID = types.StringPointerValue(grant.DefaultDashboardID)
+			state.DefaultSavedFilterID = types.StringPointerValue(grant.DefaultSavedFilterID)
+			state.DefaultCostAmount = types.StringPointerValue(grant.DefaultCostAmount)
 			state.ID = types.StringValue(state.TeamID.ValueString() + ":" + grant.WorkspaceID)
 			resp.Diagnostics.Append(resp.State.Set(ctx, state)...)
 			return
@@ -231,6 +272,18 @@ func (r *TeamWorkspaceAccessResource) Update(ctx context.Context, req resource.U
 		}
 	}
 
+	if !plan.DefaultSavedFilterID.Equal(state.DefaultSavedFilterID) || !plan.DefaultCostAmount.Equal(state.DefaultCostAmount) {
+		if err := r.setReportDefaults(ctx, &plan); err != nil {
+			// The level and the dashboard may already be written, so they are recorded with the
+			// report defaults they replaced.
+			plan.DefaultSavedFilterID = state.DefaultSavedFilterID
+			plan.DefaultCostAmount = state.DefaultCostAmount
+			resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
+			apidiag.AddError(&resp.Diagnostics, "Failed to set the team's report defaults", err)
+			return
+		}
+	}
+
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -262,17 +315,26 @@ func (r *TeamWorkspaceAccessResource) ImportState(ctx context.Context, req resou
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("workspace_id"), workspace)...)
 }
 
-// ValidateConfig refuses a default dashboard on a noAccess grant, which the API refuses after the
-// grant is already written.
+// ValidateConfig refuses a default dashboard or report default on a noAccess grant, which the API
+// refuses after the grant is already written.
 func (r *TeamWorkspaceAccessResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
 	var config TeamWorkspaceAccessResourceModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
-	if resp.Diagnostics.HasError() || config.DefaultDashboardID.IsNull() || config.AccessLevel.IsUnknown() {
+	if resp.Diagnostics.HasError() || config.AccessLevel.IsUnknown() || config.AccessLevel.ValueString() != "noAccess" {
 		return
 	}
-	if config.AccessLevel.ValueString() == "noAccess" {
+	if !config.DefaultDashboardID.IsNull() {
 		resp.Diagnostics.AddAttributeError(path.Root("default_dashboard_id"), "No default dashboard without access",
 			"A team with noAccess on the workspace has no default dashboard there: remove default_dashboard_id or grant canView or canEdit.")
+	}
+	for _, attribute := range []struct {
+		name  string
+		value types.String
+	}{{"default_saved_filter_id", config.DefaultSavedFilterID}, {"default_cost_amount", config.DefaultCostAmount}} {
+		if !attribute.value.IsNull() {
+			resp.Diagnostics.AddAttributeError(path.Root(attribute.name), "No report default without access",
+				"A team with noAccess on the workspace has no report defaults there: remove "+attribute.name+" or grant canView or canEdit.")
+		}
 	}
 }
 
@@ -290,5 +352,21 @@ func (r *TeamWorkspaceAccessResource) setDefaultDashboard(ctx context.Context, m
 		return err
 	}
 	model.DefaultDashboardID = types.StringPointerValue(grant.DefaultDashboardID)
+	return nil
+}
+
+// setReportDefaults sets both report defaults as the model has them, a null one clearing it, and
+// records the ones the API answers.
+func (r *TeamWorkspaceAccessResource) setReportDefaults(ctx context.Context, model *TeamWorkspaceAccessResourceModel) error {
+	grant, err := r.client.SetTeamReportDefaults(ctx, model.TeamID.ValueString(), model.WorkspaceID.ValueString(),
+		&costfluent.SetTeamReportDefaultsInput{
+			SavedFilterID: model.DefaultSavedFilterID.ValueStringPointer(),
+			CostAmount:    model.DefaultCostAmount.ValueStringPointer(),
+		})
+	if err != nil {
+		return err
+	}
+	model.DefaultSavedFilterID = types.StringPointerValue(grant.DefaultSavedFilterID)
+	model.DefaultCostAmount = types.StringPointerValue(grant.DefaultCostAmount)
 	return nil
 }

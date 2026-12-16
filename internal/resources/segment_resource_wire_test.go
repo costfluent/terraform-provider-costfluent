@@ -32,16 +32,17 @@ func segmentFake(api *fakeapi.Server) {
 				label, _ := body["label"].(string)
 				return map[string]any{"teamLabel": "", "product": "", "costCentre": "", "isShared": true,
 					"label": strings.TrimSpace(label), "split": storedSplit(body["split"]),
-					"createdAt": "2026-10-03T10:00:00Z"}
+					"anomalyAppIds": storedAnomalyApps(body["anomalyAppIds"]), "createdAt": "2026-10-03T10:00:00Z"}
 			}
 			obj := map[string]any{
-				"teamLabel":  "",
-				"product":    body["product"],
-				"costCentre": body["costCentre"],
-				"isShared":   false,
-				"label":      "",
-				"split":      nil,
-				"createdAt":  "2026-10-03T10:00:00Z",
+				"teamLabel":     "",
+				"product":       body["product"],
+				"costCentre":    body["costCentre"],
+				"isShared":      false,
+				"label":         "",
+				"split":         nil,
+				"anomalyAppIds": storedAnomalyApps(body["anomalyAppIds"]),
+				"createdAt":     "2026-10-03T10:00:00Z",
 			}
 			if label, ok := body["teamLabel"].(string); ok {
 				obj["teamLabel"] = label
@@ -55,6 +56,9 @@ func segmentFake(api *fakeapi.Server) {
 		Apply: func(obj, body map[string]any) {
 			mu.Lock()
 			defer mu.Unlock()
+			if apps, ok := body["anomalyAppIds"]; ok {
+				obj["anomalyAppIds"] = storedAnomalyApps(apps)
+			}
 			if obj["isShared"] == true {
 				for _, k := range []string{"teamId", "teamLabel", "product", "costCentre"} {
 					if v, ok := body[k]; ok && v != nil {
@@ -132,10 +136,28 @@ func storedSplit(sent any) map[string]any {
 			"segmentId": target["segmentId"], "percent": percent, "matchValues": values, "matchPattern": pattern,
 		})
 	}
-	stored := map[string]any{"method": method, "targets": targets, "metricId": nil, "labelColumn": nil}
+	stored := map[string]any{"method": method, "targets": targets, "metricId": nil, "labelColumn": nil, "labelPattern": nil, "joinKeys": []any{}}
 	if metric {
 		column, _ := split["labelColumn"].(string)
 		stored["metricId"], stored["labelColumn"] = split["metricId"], strings.TrimSpace(column)
+		if pattern, _ := split["labelPattern"].(string); pattern != "" {
+			stored["labelPattern"] = pattern
+		}
+		// As the API stores them: the tag key and label column trimmed, no tag key but on a tag join.
+		keys := []any{}
+		sentKeys, _ := split["joinKeys"].([]any)
+		for _, k := range sentKeys {
+			key, _ := k.(map[string]any)
+			field, _ := key["field"].(string)
+			tagKey, _ := key["tagKey"].(string)
+			column, _ := key["labelColumn"].(string)
+			var storedTagKey any
+			if field == "tag" {
+				storedTagKey = strings.TrimSpace(tagKey)
+			}
+			keys = append(keys, map[string]any{"field": field, "tagKey": storedTagKey, "labelColumn": strings.TrimSpace(column)})
+		}
+		stored["joinKeys"] = keys
 	}
 	return stored
 }
@@ -916,6 +938,100 @@ func TestSegmentMetricSplit(t *testing.T) {
 	})
 }
 
+// A metric split joined on cost fields and reading its labels through a pattern sends both, reads
+// back with the configured spellings and nothing to plan, imports as configured, and dropping both
+// sends a split without them that reads back with them unset.
+func TestSegmentMetricSplitWithJoinKeysAndALabelPattern(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	segmentFake(api)
+
+	joined := `  label        = "Cluster"
+  split = {
+    method        = "metric"
+    metric_id     = "bmt_0000000000000000000001"
+    label_column  = "team"
+    label_pattern = "^([a-z]+)-"
+    join_keys = [
+      { field = "cluster", label_column = " cluster" },
+      { field = "tag", tag_key = "app ", label_column = "app" },
+    ]
+    targets = [{ segment_id = costfluent_segment.b.id }]
+  }
+`
+	plain := `  label        = "Cluster"
+  split = {
+    method       = "metric"
+    metric_id    = "bmt_0000000000000000000001"
+    label_column = "team"
+    targets      = [{ segment_id = costfluent_segment.b.id }]
+  }
+`
+	var sharedID string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: sharedSplitConfig(api, joined),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.label_pattern", "^([a-z]+)-"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.join_keys.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.join_keys.0.field", "cluster"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.join_keys.0.label_column", " cluster"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.join_keys.0.tag_key"),
+					resource.TestCheckResourceAttr("costfluent_segment.s", "split.join_keys.1.tag_key", "app "),
+					func(st *terraform.State) error {
+						sharedID = st.RootModule().Resources["costfluent_segment.s"].Primary.ID
+						create, _, err := sharedSegmentRequests(api, st)
+						if err != nil {
+							return err
+						}
+						_, b := segmentIDs(st)
+						want := fmt.Sprintf(`{"joinKeys":[{"field":"cluster","labelColumn":" cluster"},`+
+							`{"field":"tag","labelColumn":"app","tagKey":"app "}],"labelColumn":"team","labelPattern":"^([a-z]+)-",`+
+							`"method":"metric","metricId":"bmt_0000000000000000000001","targets":[{"segmentId":%q}]}`, b)
+						if got := sentSplit(create); got != want {
+							return fmt.Errorf("create split = %s, want %s", got, want)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: sharedSplitConfig(api, joined), PlanOnly: true},
+			{
+				// The API stores the trimmed spellings, which an import reads back.
+				ResourceName:            "costfluent_segment.s",
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: []string{"split.join_keys.0.label_column", "split.join_keys.1.tag_key"},
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + sharedID, nil
+				},
+			},
+			{
+				Config: sharedSplitConfig(api, plain),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.label_pattern"),
+					resource.TestCheckNoResourceAttr("costfluent_segment.s", "split.join_keys.#"),
+					func(st *terraform.State) error {
+						_, updates, err := sharedSegmentRequests(api, st)
+						if err != nil {
+							return err
+						}
+						if len(updates) != 1 || strings.Contains(sentSplit(updates[0]), "joinKeys") ||
+							strings.Contains(sentSplit(updates[0]), "labelPattern") {
+							return fmt.Errorf("updates = %d, want one sending no join keys or pattern", len(updates))
+						}
+						return nil
+					},
+				),
+			},
+			{Config: sharedSplitConfig(api, plain), PlanOnly: true},
+		},
+	})
+}
+
 // A split changed outside Terraform reads back as it is stored, so the next plan puts the
 // configured one back in place.
 func TestSegmentSplitChangedOutsideTerraformIsRestored(t *testing.T) {
@@ -1040,6 +1156,18 @@ resource "costfluent_segment" "s" {
 		{shared("  split = {\n    method  = \"percent\"\n    targets = [{ segment_id = \"" + first +
 			"\", percent = 100, match_pattern = \"^web\" }]\n  }\n"), `Only a metric split matches labels`},
 		{shared("  split = {\n    method  = \"proportional\"\n    label_column = \"team\"\n  }\n"), `Only a metric split names a metric`},
+		{shared("  split = {\n    method  = \"proportional\"\n    label_pattern = \"^web\"\n  }\n"), `Only a metric split names a metric`},
+		{shared("  split = {\n    method  = \"proportional\"\n    join_keys = [{ field = \"cluster\", label_column = \"c\" }]\n  }\n"),
+			`Only a metric split joins on cost fields`},
+		{metricSplit(metricNamed+`, join_keys = [{ field = "virtualTag", label_column = "c" }]`, target(first, "")), `value must be one of`},
+		{metricSplit(metricNamed+`, join_keys = [{ field = "region", label_column = "a" }, { field = "cluster", label_column = "b" }, `+
+			`{ field = "namespace", label_column = "c" }, { field = "nodePool", label_column = "d" }]`, target(first, "")), `list must contain at most 3`},
+		{metricSplit(metricNamed+`, join_keys = [{ field = "tag", label_column = "c" }]`, target(first, "")), `Tag join needs a tag key`},
+		{metricSplit(metricNamed+`, join_keys = [{ field = "cluster", tag_key = "app", label_column = "c" }]`, target(first, "")), `Only a tag join names a tag key`},
+		{metricSplit(metricNamed+`, join_keys = [{ field = "cluster", label_column = " team" }]`, target(first, "")), `Join key uses the split's label column`},
+		{metricSplit(metricNamed+`, join_keys = [{ field = "cluster", label_column = "c" }, { field = "region", label_column = "c " }]`, target(first, "")),
+			`Label column joined twice`},
+		{metricSplit(metricNamed+`, label_pattern = ""`, target(first, "")), `length must be at least 1`},
 	}
 	steps := make([]resource.TestStep, len(cases))
 	for i, c := range cases {

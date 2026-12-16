@@ -281,8 +281,7 @@ func TestCostReportReadsWhetherItIsTheDefault(t *testing.T) {
 }
 
 func TestCostGroupDimensionsMatchTheContract(t *testing.T) {
-	wantContractValues(t, "CostGroupDimension", CostGroupDimensions(),
-		contractOmission{"lookupColumn", "the API refuses it as a grouping until a release that reads it is on prod"})
+	wantContractValues(t, "CostGroupDimension", CostGroupDimensions())
 }
 
 func TestGetCostReportDataReadsTheReportsNumbers(t *testing.T) {
@@ -1268,4 +1267,189 @@ func TestCostReportWritesSendTheSavedFilter(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantBody(t, (*got)[0], "savedFilterId", "sft_1")
+}
+
+func TestSeriesKindsMatchTheContract(t *testing.T) {
+	wantContractValues(t, "ReportSeriesKind", []string{SeriesKindCost, SeriesKindMetric, SeriesKindBudget})
+}
+
+// Series and a formula are sent as set and read back; an update that names neither sends neither,
+// so the API keeps the report's own, and an empty list is sent to remove every series.
+func TestCostReportSeriesAndFormulaAreSentAndRead(t *testing.T) {
+	read := `{"id":"rpt_1","title":"Day over day","settings":{"series":[{"letter":"B","kind":"cost",` +
+		`"filter":"{\"conditions\":[]}","shift":1},{"letter":"C","kind":"metric","metricId":"bmt_1","shift":0,` +
+		`"metricLabelFilter":[{"key":"region","values":["eu"]}]},{"letter":"D","kind":"budget","budgetId":"bdg_1","shift":0}],` +
+		`"formula":"(A - B) / C"}}`
+	c, got := testClient(t, stub{201, `{"id":"rpt_1","title":"Day over day"}`}, stub{200, read},
+		stub{200, read}, stub{200, read}, stub{200, read}, stub{200, read})
+
+	shift, metric, budget, formula := 1, "bmt_1", "bdg_1", "(A - B) / C"
+	report, err := c.CreateCostReport(context.Background(), &CreateCostReportInput{
+		Title: "Day over day",
+		Settings: &CostReportSettingsInput{
+			Series: &[]CostReportSeriesInput{
+				{Letter: "B", Kind: SeriesKindCost, Shift: &shift},
+				{Letter: "C", Kind: SeriesKindMetric, MetricID: &metric},
+				{Letter: "D", Kind: SeriesKindBudget, BudgetID: &budget},
+			},
+			Formula: &formula,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := (*got)[0].Body["settings"].(map[string]any)
+	series, ok := settings["series"].([]any)
+	if !ok || len(series) != 3 || settings["formula"] != formula {
+		t.Fatalf("sent %v", settings)
+	}
+	first, _ := series[0].(map[string]any)
+	second, _ := series[1].(map[string]any)
+	third, _ := series[2].(map[string]any)
+	if first["letter"] != "B" || first["shift"] != float64(1) || second["metricId"] != "bmt_1" ||
+		third["kind"] != SeriesKindBudget || third["budgetId"] != "bdg_1" {
+		t.Fatalf("sent %v", series)
+	}
+	if _, sent := second["budgetId"]; sent {
+		t.Fatalf("sent a budget on a metric series: %v", second)
+	}
+	if _, sent := second["shift"]; sent {
+		t.Fatalf("sent a shift the caller left nil: %v", second)
+	}
+
+	s := report.Settings
+	if len(s.Series) != 3 || s.Series[0].Shift != 1 || s.Series[0].Filter == nil ||
+		s.Series[1].MetricID == nil || *s.Series[1].MetricID != "bmt_1" || len(s.Series[1].MetricLabelFilter) != 1 ||
+		s.Series[2].BudgetID == nil || *s.Series[2].BudgetID != "bdg_1" ||
+		s.Formula == nil || *s.Formula != formula {
+		t.Fatalf("decoded %+v", s)
+	}
+
+	title := "Renamed"
+	if _, err := c.UpdateCostReport(context.Background(), "ws_1", "rpt_1", &UpdateCostReportInput{
+		Title: &title, Settings: &CostReportSettingsInput{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := (*got)[len(*got)-1].Body["settings"].(map[string]any)
+	if _, sent := kept["series"]; sent {
+		t.Fatalf("sent %v, want neither series nor formula on an update that names none", kept)
+	}
+	if _, sent := kept["formula"]; sent {
+		t.Fatalf("sent %v", kept)
+	}
+
+	none, empty := []CostReportSeriesInput{}, ""
+	if _, err := c.UpdateCostReport(context.Background(), "ws_1", "rpt_1", &UpdateCostReportInput{
+		Settings: &CostReportSettingsInput{Series: &none, Formula: &empty},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cleared, _ := (*got)[len(*got)-1].Body["settings"].(map[string]any)
+	if list, ok := cleared["series"].([]any); !ok || len(list) != 0 {
+		t.Fatalf("sent %v, want an empty series list", cleared)
+	}
+}
+
+func TestGetCostReportDataReadsTheFormulaAndLetters(t *testing.T) {
+	c, _ := testClient(t, stub{200, `{"summary":{},"series":[],"breakdown":[],
+		"formula":{"text":"(A - B) / B","unit":"EUR","total":"0.22500000",
+			"series":[{"date":"2026-09-02","value":"0.20000000"},{"date":"2026-09-03"}],
+			"lines":[{"keys":["Amazon EC2"],"isOther":false,"series":[{"date":"2026-09-02","value":"0.20000000"}]}],
+			"groups":[{"keys":["Amazon EC2"],"isOther":false,"total":"0.22500000"}]},
+		"letters":[{"letter":"B","kind":"cost","unit":"EUR","total":"22.00000000","shift":1,
+			"series":[{"date":"2026-09-02","value":"10.00000000"}]}]}`})
+
+	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := data.Formula
+	if f == nil || f.Text != "(A - B) / B" || f.Total == nil || *f.Total != "0.22500000" || len(f.Series) != 2 ||
+		f.Series[0].Value == nil || f.Series[1].Value != nil || len(f.Lines) != 1 || f.Lines[0].Keys[0] != "Amazon EC2" ||
+		len(f.Groups) != 1 || f.Groups[0].Total == nil {
+		t.Fatalf("decoded %+v", f)
+	}
+	if len(data.Letters) != 1 || data.Letters[0].Shift != 1 || data.Letters[0].Kind != SeriesKindCost ||
+		*data.Letters[0].Series[0].Value != "10.00000000" {
+		t.Fatalf("decoded %+v", data.Letters)
+	}
+}
+
+func TestCostReportForecastByGroupIsSentAndReadWithEachGroupsForecast(t *testing.T) {
+	read := `{"id":"rpt_1","title":"By service","settings":{"showForecast":true,"forecastByGroup":true}}`
+	c, got := testClient(t, stub{201, read}, stub{200, read}, stub{200, read},
+		stub{200, `{"summary":{},"series":[],"breakdown":[],
+			"forecast":{"series":[{"date":"2026-09-29","amount":"15.00000000","lowerBound":"15.00000000","upperBound":"15.00000000"}]},
+			"forecastGroups":[{"keys":["Amazon EC2"],"series":[{"date":"2026-09-29","amount":"10.00000000","lowerBound":"9.00000000","upperBound":"11.00000000"}]}]}`})
+
+	on, show := true, true
+	report, err := c.CreateCostReport(context.Background(), &CreateCostReportInput{
+		Title:    "By service",
+		Settings: &CostReportSettingsInput{ShowForecast: &show, ForecastByGroup: &on},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := (*got)[0].Body["settings"].(map[string]any)
+	if settings["forecastByGroup"] != true {
+		t.Fatalf("sent %v", settings)
+	}
+	if !report.Settings.ForecastByGroup {
+		t.Fatalf("decoded %+v", report.Settings)
+	}
+
+	if _, err := c.UpdateCostReport(context.Background(), "ws_1", "rpt_1", &UpdateCostReportInput{
+		Settings: &CostReportSettingsInput{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	kept, _ := (*got)[len(*got)-1].Body["settings"].(map[string]any)
+	if _, sent := kept["forecastByGroup"]; sent {
+		t.Fatalf("sent %v, want no forecastByGroup on an update that names none", kept)
+	}
+
+	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.ForecastGroups) != 1 || data.ForecastGroups[0].Keys[0] != "Amazon EC2" ||
+		len(data.ForecastGroups[0].Series) != 1 || data.ForecastGroups[0].Series[0].Amount != "10.00000000" {
+		t.Fatalf("decoded %+v", data.ForecastGroups)
+	}
+}
+
+func TestCostReportUnitCostTargetIsSentAndReadWithWhereTheAverageSits(t *testing.T) {
+	read := `{"id":"rpt_1","title":"Per customer","settings":{"unitCostMetricId":"bm_1","unitCostTargetMin":"1.00000000","unitCostTargetMax":"2.00000000"}}`
+	c, got := testClient(t, stub{201, read}, stub{200, read},
+		stub{200, `{"summary":{},"series":[],"breakdown":[],
+			"unitCost":{"metricId":"bm_1","name":"Customers","unit":"customer","calculation":"perUnit","scale":1,
+				"average":"2.50000000","targetMin":"1.00000000","targetMax":"2.00000000","targetState":"above","series":[]}}`})
+
+	metric, low, high := "bm_1", Decimal("1"), Decimal("2")
+	report, err := c.CreateCostReport(context.Background(), &CreateCostReportInput{
+		Title:    "Per customer",
+		Settings: &CostReportSettingsInput{UnitCostMetricID: &metric, UnitCostTargetMin: &low, UnitCostTargetMax: &high},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, _ := (*got)[0].Body["settings"].(map[string]any)
+	if settings["unitCostTargetMin"] != "1" || settings["unitCostTargetMax"] != "2" {
+		t.Fatalf("sent %v", settings)
+	}
+	if report.Settings.UnitCostTargetMin == nil || *report.Settings.UnitCostTargetMin != "1.00000000" ||
+		report.Settings.UnitCostTargetMax == nil || *report.Settings.UnitCostTargetMax != "2.00000000" {
+		t.Fatalf("decoded %+v", report.Settings)
+	}
+
+	data, err := c.GetCostReportData(context.Background(), "ws_1", "rpt_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit := data.UnitCost
+	if unit == nil || unit.TargetState == nil || *unit.TargetState != UnitCostTargetAbove ||
+		unit.TargetMin == nil || *unit.TargetMin != "1.00000000" || unit.TargetMax == nil || *unit.TargetMax != "2.00000000" {
+		t.Fatalf("decoded %+v", unit)
+	}
 }

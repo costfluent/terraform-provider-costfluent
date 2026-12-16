@@ -432,3 +432,158 @@ resource "costfluent_cost_alert" "test" {
 		},
 	})
 }
+
+// An alert's amount round-trips through the real API: created on contracted cost, imported with
+// nothing to plan, changed to list in place, and removed back to effective cost. A tag coverage
+// alert, which measures no cost, is refused naming amount.
+func TestAccCostAlert_amount(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	config := func(amount string) string {
+		line := ""
+		if amount != "" {
+			line = fmt.Sprintf("  amount          = %q\n", amount)
+		}
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_alert" "test" {
+  workspace_id    = costfluent_workspace.fixture.id
+  name            = %q
+  threshold_type  = "absolute"
+  threshold_value = 500
+%s}
+`, rName, line)
+	}
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_alert", costAlertExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config("contracted"),
+				Check:  resource.TestCheckResourceAttr("costfluent_cost_alert.test", "amount", "contracted"),
+			},
+			{
+				ResourceName:      "costfluent_cost_alert.test",
+				ImportState:       true,
+				ImportStateIdFunc: workspaceScopedImportID("costfluent_cost_alert.test"),
+				ImportStateVerify: true,
+			},
+			{
+				Config: config("list"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.TestCheckResourceAttr("costfluent_cost_alert.test", "amount", "list"),
+			},
+			{
+				Config: config(""),
+				Check:  resource.TestCheckNoResourceAttr("costfluent_cost_alert.test", "amount"),
+			},
+			{Config: config(""), PlanOnly: true},
+		},
+	})
+}
+
+func TestAccCostAlert_amountOnTagCoverageIsRefused(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_alert", costAlertExists),
+		Steps: []resource.TestStep{{
+			Config: testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_alert" "test" {
+  workspace_id    = costfluent_workspace.fixture.id
+  name            = %q
+  threshold_type  = "tagCoverageBelow"
+  threshold_value = 80
+  amount          = "contracted"
+}
+`, rName),
+			ExpectError: regexp.MustCompile(`Failed to create cost alert(.|\n)*amount\s+applies\s+only\s+to\s+an\s+alert\s+that\s+measures\s+cost`),
+		}},
+	})
+}
+
+// An alert's breakdowns round-trip through the real API: created with a top groups and a changes
+// block, imported with nothing to plan, cut to one block in place and removed. A changes block on a
+// tag coverage alert, which compares no two windows, is refused naming the block.
+func TestAccCostAlert_blocks(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+	config := func(blocks string) string {
+		return testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_alert" "test" {
+  workspace_id      = costfluent_workspace.fixture.id
+  name              = %q
+  threshold_type    = "percentageIncrease"
+  threshold_value   = 20
+  comparison_period = "previousWeek"
+%s}
+`, rName, blocks)
+	}
+	both := `  blocks = [
+    { kind = "topGroups", limit = 10, group_by = [{ dimension = "ServiceName" }] },
+    { kind = "changes", group_by = [{ dimension = "Region" }] },
+  ]
+`
+	one := `  blocks = [{ kind = "topGroups", limit = 10, group_by = [{ dimension = "ServiceName" }] }]
+`
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_alert", costAlertExists),
+		Steps: []resource.TestStep{
+			{
+				Config: config(both),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "blocks.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "blocks.0.limit", "10"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.test", "blocks.1.kind", "changes"),
+				),
+			},
+			{Config: config(both), PlanOnly: true},
+			{
+				ResourceName:      "costfluent_cost_alert.test",
+				ImportState:       true,
+				ImportStateIdFunc: workspaceScopedImportID("costfluent_cost_alert.test"),
+				ImportStateVerify: true,
+			},
+			{
+				Config: config(one),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectResourceAction("costfluent_cost_alert.test", plancheck.ResourceActionUpdate)},
+				},
+				Check: resource.TestCheckResourceAttr("costfluent_cost_alert.test", "blocks.#", "1"),
+			},
+			{
+				Config: config(""),
+				Check:  resource.TestCheckNoResourceAttr("costfluent_cost_alert.test", "blocks.#"),
+			},
+			{Config: config(""), PlanOnly: true},
+		},
+	})
+}
+
+func TestAccCostAlert_changesBlockOnTagCoverageIsRefused(t *testing.T) {
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+
+	resource.ParallelTest(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_cost_alert", costAlertExists),
+		Steps: []resource.TestStep{{
+			Config: testAccWorkspaceFixture(rName) + fmt.Sprintf(`
+resource "costfluent_cost_alert" "test" {
+  workspace_id    = costfluent_workspace.fixture.id
+  name            = %q
+  threshold_type  = "tagCoverageBelow"
+  threshold_value = 80
+  blocks          = [{ kind = "changes", group_by = [{ dimension = "ServiceName" }] }]
+}
+`, rName),
+			ExpectError: regexp.MustCompile(`Failed to create cost alert(.|\n)*Changes\s+block\s+needs\s+an\s+alert\s+that\s+compares\s+two\s+windows`),
+		}},
+	})
+}

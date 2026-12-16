@@ -171,7 +171,8 @@ func TestTraceCostLineSendsTheLineAndReadsEachBranch(t *testing.T) {
 		{"virtualTagId":"vt_1","key":"environment","value":"production","source":"collapsedKey","tagKey":"env","valueMapped":true},
 		{"virtualTagId":"vt_2","key":"team","value":"data","source":"rule","ruleIndex":0,"valueMapped":false}],
 		"draft":{"virtualTagId":"vt_1","key":"environment","value":"drafted","source":"default","valueMapped":false},
-		"allocation":{"ruleId":"alr_1","ruleName":"All compute","segmentId":"seg_1","segmentName":"Compute","segmentShared":false},
+		"allocation":{"ruleId":"alr_1","ruleName":"All compute","segmentId":"seg_1","segmentName":"Compute","segmentShared":true,
+			"metricPool":{"group":["c1","p1"],"weighedBy":"2026-03-01","shares":[{"segmentId":"seg_2","share":0.75}],"unmapped":0.25,"reason":null}},
 		"candidateClaims":true,
 		"lookups":[
 		{"lookupId":"alk_1","lookupName":"Owners","column":"team","value":"platform","source":"entry",
@@ -181,7 +182,7 @@ func TestTraceCostLineSendsTheLineAndReadsEachBranch(t *testing.T) {
 
 	trace, err := c.TraceCostLine(context.Background(), &TraceCostLineInput{
 		Row: TraceCostLineRow{Provider: ProviderKeyAws, ServiceName: "Amazon EC2", ChargeDate: "2026-03-01",
-			Tags: []TraceCostLineTag{{Key: "env", Value: "Prod"}}},
+			Tags: []TraceCostLineTag{{Key: "env", Value: "Prod"}}, UsageUnit: "Hours"},
 		DraftVirtualTagID: "vt_1",
 		CandidateRule:     &TraceCandidateRule{Filter: "costs.service = 'Amazon EC2'", SegmentID: "seg_2", Priority: 10},
 	})
@@ -193,7 +194,8 @@ func TestTraceCostLineSendsTheLineAndReadsEachBranch(t *testing.T) {
 	wantBody(t, g, "workspaceId", "ws_default")
 	wantBody(t, g, "draftVirtualTagId", "vt_1")
 	row, _ := g.Body["row"].(map[string]any)
-	if row["provider"] != "aws" || row["serviceName"] != "Amazon EC2" || row["chargeDate"] != "2026-03-01" {
+	if row["provider"] != "aws" || row["serviceName"] != "Amazon EC2" || row["chargeDate"] != "2026-03-01" ||
+		row["usageUnit"] != "Hours" {
 		t.Errorf("row = %v", row)
 	}
 	if _, sent := row["region"]; sent {
@@ -210,6 +212,11 @@ func TestTraceCostLineSendsTheLineAndReadsEachBranch(t *testing.T) {
 	if trace.Draft == nil || trace.Draft.Value != "drafted" || trace.Allocation.RuleID != "alr_1" ||
 		trace.CandidateClaims == nil || !*trace.CandidateClaims {
 		t.Errorf("trace = %+v", trace)
+	}
+	wantPool := &TracedMetricPool{Group: []string{"c1", "p1"}, WeighedBy: "2026-03-01",
+		Shares: []TracedMetricShare{{SegmentID: "seg_2", Share: 0.75}}, Unmapped: 0.25}
+	if !reflect.DeepEqual(trace.Allocation.MetricPool, wantPool) {
+		t.Errorf("metric pool = %+v, want %+v", trace.Allocation.MetricPool, wantPool)
 	}
 	want := []TracedLookupColumn{
 		{LookupID: "alk_1", LookupName: "Owners", Column: "team", Value: "platform", Source: "entry",
@@ -233,7 +240,7 @@ func TestTraceCostLineSendsNeitherDraftNorCandidateUnnamed(t *testing.T) {
 			t.Errorf("sent %s %v, want it left out", key, v)
 		}
 	}
-	if trace.Allocation.RuleID != "" || trace.Draft != nil || trace.CandidateClaims != nil {
+	if trace.Allocation.RuleID != "" || trace.Allocation.MetricPool != nil || trace.Draft != nil || trace.CandidateClaims != nil {
 		t.Errorf("trace = %+v, want no claim, draft or candidate", trace)
 	}
 }

@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/costfluent"
 	"github.com/costfluent/terraform-provider-costfluent/internal/fakeapi"
+	"github.com/costfluent/terraform-provider-costfluent/internal/resources"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -59,6 +61,10 @@ func fakeCostAlerts(api *fakeapi.Server) {
 			if savedFilter, ok := body["savedFilterId"]; ok && savedFilter != nil {
 				obj["savedFilterId"] = savedFilter
 			}
+			storeAmount(obj, body)
+			if blocks, ok := body["blocks"]; ok && blocks != nil {
+				obj["blocks"] = storedBlocks(blocks)
+			}
 			if obj["appIds"] == nil {
 				obj["appIds"] = []any{}
 			}
@@ -91,6 +97,13 @@ func fakeCostAlerts(api *fakeapi.Server) {
 			if condition, sent := body["condition"]; sent {
 				obj["condition"] = storedCondition(condition)
 			}
+			storeAmount(obj, body)
+			if blocks, sent := body["blocks"]; sent {
+				obj["blocks"] = storedBlocks(blocks)
+				if list, _ := blocks.([]any); len(list) == 0 {
+					delete(obj, "blocks")
+				}
+			}
 			storeUnitCost(obj, obj)
 			obj["updatedAt"] = "2026-10-05T11:00:00Z"
 		},
@@ -100,6 +113,9 @@ func fakeCostAlerts(api *fakeapi.Server) {
 		api.Handle("POST "+path+"/{id}/"+action, func(r fakeapi.Request) fakeapi.Response {
 			if _, ok := api.Get(path, r.PathValue("id")); !ok {
 				return fakeapi.NotFound()
+			}
+			if match := r.Header.Get("If-Match"); match != "" && match != api.ETag(path, r.PathValue("id")) {
+				return fakeapi.Problem(http.StatusPreconditionFailed, "precondition_failed", "The resource changed since it was read")
 			}
 			api.Update(path, r.PathValue("id"), func(obj map[string]any) { obj["status"] = status })
 			return fakeapi.NoContent()
@@ -134,6 +150,19 @@ func storedFloor(sent any) any {
 		return nil
 	}
 	return eightDecimals(text)
+}
+
+// storeAmount keeps a sent amount as the API does: effective is the default, stored as none.
+func storeAmount(obj, body map[string]any) {
+	amount, sent := body["amount"]
+	if !sent {
+		return
+	}
+	if amount == costfluent.AmountEffective || amount == nil {
+		delete(obj, "amount")
+		return
+	}
+	obj["amount"] = amount
 }
 
 func costAlertOnlyID(t *testing.T, api *fakeapi.Server) string {
@@ -517,6 +546,8 @@ func TestCostAlertRejectsInvalidConfigurationAtPlan(t *testing.T) {
   condition = { rolling_days = 91, compare = "none", direction = "rise", by = "amount", measure = "cost" }`, `must be between 1 and 90`},
 		"an unknown severity": {`threshold_type = "absolute"
   severity = "urgent"`, `value must be one of`},
+		"an unknown amount": {`threshold_type = "absolute"
+  amount = "amortized"`, `value must be one of`},
 		"a unit cost alert without its metric": {`threshold_type = "unitCostAbove"`, `needs unit_cost_metric_id`},
 		"a metric on a spend alert": {`threshold_type = "absolute"
   unit_cost_metric_id = "bmt_requests"`, `Only a cost alert with threshold_type unitCostAbove takes`},
@@ -1212,4 +1243,501 @@ func TestCostAlertSavedFilterIsSentKeptAndCleared(t *testing.T) {
 			{Config: costAlertConfig(api, "Scoped, renamed", 20, ""), PlanOnly: true},
 		},
 	})
+}
+
+func TestCostAlertAmountIsSentKeptChangedAndClearedToEffective(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	withAmount := func(name, amount string) string {
+		attrs := ""
+		if amount != "" {
+			attrs = fmt.Sprintf("  amount = %q\n", amount)
+		}
+		return costAlertConfig(api, name, 20, attrs)
+	}
+	stored := func(want any) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			obj, _ := api.Get("/v1/cost-alerts", costAlertOnlyID(t, api))
+			if obj["amount"] != want {
+				return fmt.Errorf("stored amount = %v, want %v", obj["amount"], want)
+			}
+			return nil
+		}
+	}
+	lastUpdate := func() map[string]any {
+		return api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api)).Body
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: withAmount("Contracted", costfluent.AmountContracted),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "amount", "contracted"),
+					stored("contracted"),
+					func(*terraform.State) error {
+						if create := api.LastRequest(http.MethodPost, "/v1/cost-alerts"); create.Body["amount"] != "contracted" {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{Config: withAmount("Contracted", costfluent.AmountContracted), PlanOnly: true},
+			{
+				Config: withAmount("Contracted, renamed", costfluent.AmountContracted),
+				Check: func(*terraform.State) error {
+					if _, sent := lastUpdate()["amount"]; sent {
+						return fmt.Errorf("a rename sent amount: %v", lastUpdate())
+					}
+					return nil
+				},
+			},
+			{
+				Config: withAmount("Contracted, renamed", costfluent.AmountList),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "amount", "list"),
+					stored("list"),
+				),
+			},
+			{
+				Config: withAmount("Contracted, renamed", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "amount"),
+					stored(nil),
+					func(*terraform.State) error {
+						if lastUpdate()["amount"] != costfluent.AmountEffective {
+							return fmt.Errorf("removing amount sent %v, want effective", lastUpdate())
+						}
+						return nil
+					},
+				),
+			},
+			{Config: withAmount("Contracted, renamed", ""), PlanOnly: true},
+			{
+				Config: withAmount("Contracted, renamed", costfluent.AmountEffective),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "amount", "effective"),
+					stored(nil),
+				),
+			},
+			{Config: withAmount("Contracted, renamed", costfluent.AmountEffective), PlanOnly: true},
+		},
+	})
+}
+
+func TestCostAlertAmountChangedOutsideTerraformPlansItBack(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	config := costAlertConfig(api, "Spend", 20, "")
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: config},
+			{
+				PreConfig: func() {
+					api.Update("/v1/cost-alerts", costAlertOnlyID(t, api), func(obj map[string]any) { obj["amount"] = "billed" })
+				},
+				Config:             config,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "amount"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+						if update.Body["amount"] != costfluent.AmountEffective {
+							return fmt.Errorf("the drift's correction sent %s, want amount effective", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
+// costAlertEvaluatedBefore makes Costfluent evaluate the only alert just before the next request
+// for method and suffix, as the evaluator does on its schedule: it stamps the evaluation, moves the
+// status of an alert that is not paused, and with them the alert's version. It returns the version
+// the evaluation leaves.
+func costAlertEvaluatedBefore(t *testing.T, api *fakeapi.Server, method, suffix string) *string {
+	t.Helper()
+	id := costAlertOnlyID(t, api)
+	var evaluatedTag string
+	api.BeforeNext(method, "/v1/cost-alerts/"+id+suffix, func() {
+		api.Update("/v1/cost-alerts", id, func(obj map[string]any) {
+			obj["lastEvaluatedAt"] = "2026-10-05T12:00:00Z"
+			obj["updatedAt"] = "2026-10-05T12:00:00Z"
+			if obj["status"] != "paused" {
+				obj["status"] = "triggered"
+			}
+		})
+		evaluatedTag = api.ETag("/v1/cost-alerts", id)
+	})
+	return &evaluatedTag
+}
+
+// An evaluation between Terraform's read and its write moves the alert's version but changes
+// nothing Terraform manages, so the update, the pause and the destroy each apply on their one
+// retry, which carries the version the evaluation left.
+func TestCostAlertUpdateAndDeleteApplyOverABackgroundEvaluation(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	var evaluatedTag *string
+	var deleted string
+	retriedWith := func(method, suffix string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			writes := api.Requests(method, "/v1/cost-alerts/"+costAlertOnlyID(t, api)+suffix)
+			if len(writes) != 2 {
+				return fmt.Errorf("sent %d %s %s, want the refused one and one retry", len(writes), method, suffix)
+			}
+			if got := writes[1].Header.Get("If-Match"); got == "" || got != *evaluatedTag {
+				return fmt.Errorf("retry sent If-Match %q, want the version the evaluation left %q", got, *evaluatedTag)
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: costAlertConfig(api, "Spend", 10, "")},
+			{
+				PreConfig: func() { evaluatedTag = costAlertEvaluatedBefore(t, api, http.MethodPut, "") },
+				Config:    costAlertConfig(api, "Renamed", 10, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					retriedWith(http.MethodPut, ""),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "name", "Renamed"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "status", "triggered"),
+				),
+			},
+			{
+				PreConfig: func() { evaluatedTag = costAlertEvaluatedBefore(t, api, http.MethodPost, "/pause") },
+				Config:    costAlertConfig(api, "Renamed", 10, "  is_paused = true\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					retriedWith(http.MethodPost, "/pause"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "status", "paused"),
+				),
+			},
+			{
+				// The resume follows an update in one apply, so the alert that update left is what
+				// the read after the refusal is held to.
+				PreConfig: func() { evaluatedTag = costAlertEvaluatedBefore(t, api, http.MethodPost, "/resume") },
+				Config:    costAlertConfig(api, "Renamed again", 10, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					retriedWith(http.MethodPost, "/resume"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "name", "Renamed again"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "status", "active"),
+				),
+			},
+			{
+				PreConfig: func() {
+					deleted = costAlertOnlyID(t, api)
+					evaluatedTag = costAlertEvaluatedBefore(t, api, http.MethodDelete, "")
+				},
+				Config: api.ProviderBlock(),
+				Check: func(*terraform.State) error {
+					if ids := api.IDs("/v1/cost-alerts"); len(ids) != 0 {
+						return fmt.Errorf("cost alerts = %v, want the destroy to delete it", ids)
+					}
+					deletes := api.Requests(http.MethodDelete, "/v1/cost-alerts/"+deleted)
+					if len(deletes) != 2 {
+						return fmt.Errorf("sent %d deletes, want the refused one and one retry", len(deletes))
+					}
+					if got := deletes[1].Header.Get("If-Match"); got == "" || got != *evaluatedTag {
+						return fmt.Errorf("retry sent If-Match %q, want the version the evaluation left %q", got, *evaluatedTag)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// An edit to what Terraform manages still stops the apply when an evaluation lands beside it, and
+// an evaluation landing again before the retry stops it too: the write is retried once, not looped.
+func TestCostAlertChangedOutsideTerraformStillRefusesBesideABackgroundEvaluation(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	refused := regexp.MustCompile(`Cost alert changed outside Terraform`)
+	editedBefore := func(method, threshold string) func() {
+		return func() {
+			id := costAlertOnlyID(t, api)
+			api.BeforeNext(method, "/v1/cost-alerts/"+id, func() {
+				api.Update("/v1/cost-alerts", id, func(obj map[string]any) {
+					obj["thresholdValue"] = threshold
+					obj["lastEvaluatedAt"] = "2026-10-05T12:00:00Z"
+				})
+			})
+		}
+	}
+	var puts int
+	countPuts := func() int { return len(api.Requests(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))) }
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: costAlertConfig(api, "Spend", 10, "")},
+			{
+				PreConfig: func() {
+					puts = countPuts()
+					editedBefore(http.MethodPut, "25.00000000")()
+				},
+				Config:      costAlertConfig(api, "Renamed", 10, ""),
+				ExpectError: refused,
+			},
+			{
+				PreConfig: func() {
+					if sent := countPuts() - puts; sent != 1 {
+						t.Errorf("sent %d updates over the edit, want the refused one alone", sent)
+					}
+					if obj, _ := api.Get("/v1/cost-alerts", costAlertOnlyID(t, api)); obj["name"] != "Spend" || obj["thresholdValue"] != "25.00000000" {
+						t.Errorf("alert = %v, want the edit kept and the update not applied", obj)
+					}
+					puts = countPuts()
+					costAlertEvaluatedBefore(t, api, http.MethodPut, "")
+					costAlertEvaluatedBefore(t, api, http.MethodPut, "")
+				},
+				Config:      costAlertConfig(api, "Renamed", 10, ""),
+				ExpectError: refused,
+			},
+			{
+				PreConfig: func() {
+					if sent := countPuts() - puts; sent != 2 {
+						t.Errorf("sent %d updates over two evaluations, want the refused one and one retry", sent)
+					}
+					editedBefore(http.MethodDelete, "30.00000000")()
+				},
+				Config:      api.ProviderBlock(),
+				ExpectError: refused,
+			},
+			{
+				PreConfig: func() {
+					if ids := api.IDs("/v1/cost-alerts"); len(ids) != 1 {
+						t.Errorf("cost alerts = %v, want the refused destroy to keep it", ids)
+					}
+				},
+				Config: api.ProviderBlock(),
+			},
+		},
+	})
+}
+
+// An alert deleted elsewhere after its destroy was refused as stale is gone when read again, so the
+// destroy succeeds rather than retrying or reporting a change.
+func TestCostAlertDestroyRefusedAsStaleSucceedsWhenTheAlertIsGone(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	var deleted string
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{Config: costAlertConfig(api, "Spend", 10, "")},
+			{
+				PreConfig: func() {
+					deleted = costAlertOnlyID(t, api)
+					api.FailNext(http.MethodDelete, "/v1/cost-alerts/"+deleted,
+						fakeapi.Problem(http.StatusPreconditionFailed, "precondition_failed", "The resource changed since it was read"))
+					api.BeforeNext(http.MethodDelete, "/v1/cost-alerts/"+deleted, func() { api.Remove("/v1/cost-alerts", deleted) })
+				},
+				Config: api.ProviderBlock(),
+				Check: func(*terraform.State) error {
+					if deletes := api.Requests(http.MethodDelete, "/v1/cost-alerts/"+deleted); len(deletes) != 1 {
+						return fmt.Errorf("sent %d deletes, want the refused one alone", len(deletes))
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+// costAlertEvaluationWrites is what an evaluation writes to an alert, attribute by attribute.
+var costAlertEvaluationWrites = map[string]func(obj map[string]any){
+	"status":            func(obj map[string]any) { obj["status"] = "triggered" },
+	"last_evaluated_at": func(obj map[string]any) { obj["lastEvaluatedAt"] = "2026-10-05T12:00:00Z" },
+	"updated_at":        func(obj map[string]any) { obj["updatedAt"] = "2026-10-05T12:00:00Z" },
+}
+
+// A stale destroy is retried over a change to any one attribute an evaluation writes, and refused
+// over a change to any other attribute the API returns, even with a whole evaluation landing beside
+// it. Every attribute of the resource must be listed here, so a new one is classified before it
+// ships.
+func TestCostAlertStaleDestroyIsRetriedOnlyOverWhatAnEvaluationWrites(t *testing.T) {
+	t.Parallel()
+	edits := map[string]func(obj map[string]any){
+		"name":            func(obj map[string]any) { obj["name"] = "Edited elsewhere" },
+		"threshold_type":  func(obj map[string]any) { obj["thresholdType"] = costfluent.CostAlertThresholdAbsolute },
+		"threshold_value": func(obj map[string]any) { obj["thresholdValue"] = "25.00000000" },
+		"comparison_period": func(obj map[string]any) {
+			obj["comparisonPeriod"] = map[bool]string{true: "previousWeek", false: "previousMonth"}[obj["comparisonPeriod"] == "previousMonth"]
+		},
+		"minimum_amount":               func(obj map[string]any) { obj["minimumAmount"] = "5.00000000" },
+		"provider_ids":                 func(obj map[string]any) { obj["providerIds"] = []any{costAlertProvider} },
+		"filter":                       func(obj map[string]any) { obj["filter"] = costAlertStored },
+		"app_ids":                      func(obj map[string]any) { obj["appIds"] = []any{costAlertApp} },
+		"evaluation_frequency_minutes": func(obj map[string]any) { obj["evaluationFrequencyMinutes"] = 1440 },
+		// Paused is read from the status an evaluation also writes, so a pause must not hide behind it.
+		"is_paused":  func(obj map[string]any) { obj["status"] = "paused" },
+		"created_at": func(obj map[string]any) { obj["createdAt"] = "2026-09-01T09:00:00Z" },
+		"condition": func(obj map[string]any) {
+			obj["condition"] = map[string]any{"compare": "previousPeriod", "direction": "increase", "by": "percent", "measure": "total"}
+		},
+		"group_by":            func(obj map[string]any) { obj["groupBy"] = map[string]any{"dimension": "service"} },
+		"severity":            func(obj map[string]any) { obj["severity"] = "critical" },
+		"archived_at":         func(obj map[string]any) { obj["archivedAt"] = "2026-10-05T12:00:00Z" },
+		"unit_cost_metric_id": func(obj map[string]any) { obj["unitCostMetricId"] = "bm_0000000000000000000005" },
+		"unit_cost_label_filter": func(obj map[string]any) {
+			obj["unitCostLabelFilter"] = []any{map[string]any{"key": "team", "values": []any{"web"}}}
+		},
+		"unit_cost_scale": func(obj map[string]any) { obj["unitCostScale"] = 1000 },
+		"saved_filter_id": func(obj map[string]any) { obj["savedFilterId"] = "sfl_0000000000000000000003" },
+		"amount":          func(obj map[string]any) { obj["amount"] = "list" },
+		"blocks": func(obj map[string]any) {
+			obj["blocks"] = []any{map[string]any{"kind": "topGroups", "limit": 5, "groupBy": []any{map[string]any{"dimension": "region"}}}}
+		},
+	}
+	// The read again addresses the alert by its workspace and id.
+	unread := []string{"id", "workspace_id"}
+	requireEveryAttributeListed(t, resources.CostAlertResourceModel{}, edits, costAlertEvaluationWrites, unread)
+
+	refused := regexp.MustCompile(`Cost alert changed outside Terraform`)
+	for attribute, edit := range edits {
+		t.Run(attribute, func(t *testing.T) {
+			t.Parallel()
+			api := fakeapi.New(t)
+			fakeCostAlerts(api)
+			destroyChangedBefore(t, api, "/v1/cost-alerts", costAlertConfig(api, "Spend", 10, ""), func(obj map[string]any) {
+				for _, evaluation := range costAlertEvaluationWrites {
+					evaluation(obj)
+				}
+				edit(obj)
+			}, refused)
+		})
+	}
+	for attribute, evaluation := range costAlertEvaluationWrites {
+		t.Run(attribute, func(t *testing.T) {
+			t.Parallel()
+			api := fakeapi.New(t)
+			fakeCostAlerts(api)
+			destroyChangedBefore(t, api, "/v1/cost-alerts", costAlertConfig(api, "Spend", 10, ""), evaluation, nil)
+		})
+	}
+}
+
+func TestCostAlertBlocksAreSentKeptChangedAndRemoved(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+	period := "  comparison_period = \"previousWeek\"\n"
+	withBlocks := func(name, blocks string) string {
+		return costAlertConfig(api, name, 20, period+blocks)
+	}
+	twoBlocks := `  blocks = [
+    { kind = "topGroups", group_by = [{ dimension = "serviceName" }] },
+    { kind = "changes", limit = 20, group_by = [{ dimension = "region" }], direction = "increases" },
+  ]
+`
+	oneBlock := `  blocks = [{ kind = "topGroups", limit = 10, group_by = [{ dimension = "region" }] }]
+`
+	stored := func(kinds ...string) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			obj, _ := api.Get("/v1/cost-alerts", costAlertOnlyID(t, api))
+			blocks, _ := obj["blocks"].([]any)
+			if len(blocks) != len(kinds) {
+				return fmt.Errorf("stored blocks = %v, want %v", obj["blocks"], kinds)
+			}
+			for i, kind := range kinds {
+				if blocks[i].(map[string]any)["kind"] != kind {
+					return fmt.Errorf("stored blocks = %v, want %v", obj["blocks"], kinds)
+				}
+			}
+			return nil
+		}
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: withBlocks("Spend", twoBlocks),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "blocks.#", "2"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "blocks.1.limit", "20"),
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "blocks.0.limit"),
+					stored("topGroups", "changes"),
+				),
+			},
+			// The API fills each block's defaults; the configuration that left them out plans nothing.
+			{Config: withBlocks("Spend", twoBlocks), PlanOnly: true},
+			{
+				Config: withBlocks("Spend", oneBlock),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "blocks.#", "1"),
+					resource.TestCheckResourceAttr("costfluent_cost_alert.a", "blocks.0.limit", "10"),
+					stored("topGroups"),
+				),
+			},
+			{
+				Config: withBlocks("Spend", ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_cost_alert.a", "blocks.#"),
+					stored(),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+						if blocks, ok := update.Body["blocks"].([]any); !ok || len(blocks) != 0 {
+							return fmt.Errorf("removing the blocks sent %s, want blocks: []", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config: withBlocks("Spend, renamed", ""),
+				Check: func(*terraform.State) error {
+					update := api.LastRequest(http.MethodPut, "/v1/cost-alerts/"+costAlertOnlyID(t, api))
+					if _, sent := update.Body["blocks"]; sent {
+						return fmt.Errorf("a rename of an alert without blocks sent blocks: %s", update.Raw)
+					}
+					return nil
+				},
+			},
+		},
+	})
+}
+
+func TestCostAlertBlocksTheAPIRefusesAreRefusedAtPlan(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	fakeCostAlerts(api)
+
+	for blocks, refusal := range map[string]string{
+		`[{ kind = "text", text = "Hello" }]`: `value must be one of`,
+		`[{ kind = "topGroups" }]`:            `A topGroups block groups by at least one dimension`,
+		`[{ kind = "topGroups", limit = 21, group_by = [{ dimension = "serviceName" }] }]`:                                     `must be between 5 and 20`,
+		`[{ kind = "topGroups", direction = "both", group_by = [{ dimension = "serviceName" }] }]`:                             `A topGroups block takes no direction`,
+		`[{ kind = "changes", text = "Hi", group_by = [{ dimension = "serviceName" }] }]`:                                      `A changes block takes no text`,
+		`[{ kind = "topGroups", savings_view_id = "svw_0000000000000000000001", group_by = [{ dimension = "serviceName" }] }]`: `A topGroups block takes no savings_view_id`,
+		`[` + strings.Repeat(`{ kind = "topGroups", group_by = [{ dimension = "serviceName" }] },`, 4) + `]`:                   `at most 3`,
+	} {
+		resource.UnitTest(t, resource.TestCase{
+			ProtoV6ProviderFactories: factories,
+			Steps: []resource.TestStep{{
+				Config:      costAlertConfig(api, "Spend", 20, "  blocks = "+blocks+"\n"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(regexp.QuoteMeta(refusal)),
+			}},
+		})
+	}
 }

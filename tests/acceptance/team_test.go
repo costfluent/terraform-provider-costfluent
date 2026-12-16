@@ -86,6 +86,111 @@ func TestAccTeam_withWorkspaceAccess(t *testing.T) {
 	})
 }
 
+// A grant's default scope and amount reach the API, survive an import and a level change, and
+// removing them from the configuration clears them.
+func TestAccTeam_reportDefaults(t *testing.T) {
+	testAccUseAdminKey(t)
+	rName := acctest.RandomWithPrefix("tf-acc-test")
+
+	resource.Test(t, resource.TestCase{
+		PreCheck:                 func() { testAccPreCheck(t) },
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckGone("costfluent_team", teamExists),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccTeamReportDefaultsConfig(rName, "canView", true, "billed"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttrPair("costfluent_team_workspace_access.test", "default_saved_filter_id",
+						"costfluent_saved_filter.scope", "id"),
+					resource.TestCheckResourceAttr("costfluent_team_workspace_access.test", "default_cost_amount", "billed"),
+					testAccCheckTeamReportDefaults(true, "billed"),
+				),
+			},
+			{
+				ResourceName:      "costfluent_team_workspace_access.test",
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+			{
+				Config: testAccTeamReportDefaultsConfig(rName, "canEdit", true, "contracted"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr("costfluent_team_workspace_access.test", "access_level", "canEdit"),
+					testAccCheckTeamReportDefaults(true, "contracted"),
+				),
+			},
+			{
+				Config: testAccTeamReportDefaultsConfig(rName, "canEdit", false, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckNoResourceAttr("costfluent_team_workspace_access.test", "default_saved_filter_id"),
+					resource.TestCheckNoResourceAttr("costfluent_team_workspace_access.test", "default_cost_amount"),
+					testAccCheckTeamReportDefaults(false, ""),
+				),
+			},
+		},
+	})
+}
+
+// testAccTeamReportDefaultsConfig grants the team level on the fixture workspace, with the
+// workspace's saved filter as its default scope when scoped, and amount as its default amount when
+// not empty.
+func testAccTeamReportDefaultsConfig(name, level string, scoped bool, amount string) string {
+	attrs := ""
+	if scoped {
+		attrs += "  default_saved_filter_id = costfluent_saved_filter.scope.id\n"
+	}
+	if amount != "" {
+		attrs += fmt.Sprintf("  default_cost_amount     = %q\n", amount)
+	}
+	return testAccWorkspaceFixture(name) + fmt.Sprintf(`
+resource "costfluent_saved_filter" "scope" {
+  workspace_id = costfluent_workspace.fixture.id
+  title        = "%[1]s scope"
+  filter       = "costs.provider = 'aws'"
+}
+
+resource "costfluent_team" "test" {
+  name = %[1]q
+}
+
+resource "costfluent_team_workspace_access" "test" {
+  team_id      = costfluent_team.test.id
+  workspace_id = costfluent_workspace.fixture.id
+  access_level = %[2]q
+%[3]s}
+`, name, level, attrs)
+}
+
+// testAccCheckTeamReportDefaults reads the team back through the API and finds the fixture
+// workspace with the saved filter as its scope when scoped, and amount, or none when empty.
+func testAccCheckTeamReportDefaults(scoped bool, amount string) resource.TestCheckFunc {
+	return func(s *terraform.State) error {
+		team := s.RootModule().Resources["costfluent_team.test"].Primary.ID
+		workspace := s.RootModule().Resources["costfluent_workspace.fixture"].Primary.ID
+		filter := s.RootModule().Resources["costfluent_saved_filter.scope"].Primary.ID
+		detail, err := testAccClient().GetTeam(context.Background(), team)
+		if err != nil {
+			return err
+		}
+		for _, a := range detail.WorkspaceAccess {
+			if a.WorkspaceID != workspace {
+				continue
+			}
+			gotFilter, gotAmount := "", ""
+			if a.DefaultSavedFilterID != nil {
+				gotFilter = *a.DefaultSavedFilterID
+			}
+			if a.DefaultCostAmount != nil {
+				gotAmount = *a.DefaultCostAmount
+			}
+			if (gotFilter == filter) != scoped || (!scoped && gotFilter != "") || gotAmount != amount {
+				return fmt.Errorf("team %s defaults on %s = %q, %q, want scoped=%v, %q", team, workspace, gotFilter, gotAmount, scoped, amount)
+			}
+			return nil
+		}
+		return fmt.Errorf("team %s has no access to %s", team, workspace)
+	}
+}
+
 // A team's description and visibility reach the API, survive an import, and removing them from the
 // configuration clears the description and keeps the visibility, as the API keeps an omitted one.
 func TestAccTeam_descriptionAndVisibility(t *testing.T) {

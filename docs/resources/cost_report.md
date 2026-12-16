@@ -139,14 +139,14 @@ resource "costfluent_cost_report" "checkout_team" {
 
 - `chart_axis` (String) What the chart sets along its horizontal axis: `date`, or `group`, the report's grouping, which a `bar` or `stackedBar` chart of a grouped report in a bin other than `cumulative` draws. Left out, the report keeps its axis while its chart can draw it and draws by date otherwise.
 - `chart_type` (String) How the report is drawn: `line`, `bar`, `stackedBar`, `area`, `pie`, `table`, or `waterfall`, each group's change from the comparison, which the API refuses on a report that compares with nothing. Left out of a new report, it is `stackedBar`.
-- `date_bin` (String) Bucket size the cost is grouped into over time.
+- `date_bin` (String) Bucket size the cost is grouped into over time: `hour` (the UTC hours of the connections that keep hourly cost), `day`, `week`, `month`, `quarter` or `cumulative`.
 - `date_interval` (String) Window the report covers, such as `last30Days`, `last3CompleteMonths` (the three whole months before this one), `throughNext3Months` (the first of this month to the last day of the third month after it; with `settings.show_forecast` on, the forecast fills the days to come) or `custom` (start_date to end_date). https://docs.costfluent.com/api/cost-reports lists every value.
 - `end_date` (String) Inclusive last day, for a `custom` window. Removed from the configuration, it is cleared while `date_interval` is a relative window and kept while it is `custom`, which needs both dates. A report moved to a relative window in the console keeps its stored dates, so importing it with a configuration that sets none plans clearing them.
 - `filter` (String) The cost filter as its JSON document or as CQL text, such as `costs.provider = 'aws' OR costs.region LIKE 'eu-%'`. The configured text is kept while it means the filter the API stores. Omit for a report with no filter.
 - `folder_id` (String) Folder token the report is filed under. Removing it takes the report out of its folder.
 - `group_by` (Attributes List) Up to 3 slots the report breaks its window down by, outermost first, no slot twice. Omitted, the report groups by ServiceName. Set to `[]` for a single total. (see [below for nested schema](#nestedatt--group_by))
 - `saved_filter_id` (String) Saved filter token of the report's workspace, read on top of `filter` and any folder's saved filter. It stays a live reference: editing the saved filter changes what the report reads. Removing it reads the report through none.
-- `settings` (Attributes) What the report counts and what it charts beside it. `amount` (or `amortize`), `include_credits`, `include_refunds` and `include_tax` decide which money the report counts; `measure` chooses whether it charts that cost, a usage or a count; `show_forecast`, `compare_to_last_period` and `comparison_mode` draw a forecast and a comparison beside it, and the `unit_cost_*` settings a unit cost, none of which changes the money counted. A setting left out takes the workspace's report default on create and keeps the report's own on update, and a comparison window set in the app is kept. (see [below for nested schema](#nestedatt--settings))
+- `settings` (Attributes) What the report counts and what it charts beside it. `amount` (or `amortize`), `include_credits`, `include_refunds` and `include_tax` decide which money the report counts; `measure` chooses whether it charts that cost, a usage or a count; `show_forecast`, `compare_to_last_period` and `comparison_mode` draw a forecast and a comparison beside it, `show_change_points` marks where the total moved to a new level, and the `unit_cost_*` settings a unit cost, none of which changes the money counted. A setting left out takes the workspace's report default on create and keeps the report's own on update, and a comparison window set in the app is kept. (see [below for nested schema](#nestedatt--settings))
 - `start_date` (String) Inclusive first day, for a `custom` window. Removed from the configuration, it is cleared while `date_interval` is a relative window and kept while it is `custom`, which needs both dates. A report moved to a relative window in the console keeps its stored dates, so importing it with a configuration that sets none plans clearing them.
 
 ### Read-Only
@@ -160,11 +160,11 @@ resource "costfluent_cost_report" "checkout_team" {
 
 Required:
 
-- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily. Cluster and Namespace group Kubernetes cost by the cluster and namespace it was allocated to.
+- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily, LookupColumn. Cluster and Namespace group Kubernetes cost by the cluster and namespace it was allocated to.
 
 Optional:
 
-- `key` (String) What the dimension needs to name a group, and only Tag and VirtualTag take one: the tag key, at most 142 characters, for Tag; the `id` of a `costfluent_virtual_tag`, not its `key`, for VirtualTag.
+- `key` (String) What the dimension needs to name a group, and only Tag, VirtualTag and LookupColumn take one: the tag key, at most 142 characters, for Tag; the `id` of a `costfluent_virtual_tag`, not its `key`, for VirtualTag; the `id` of a `costfluent_allocation_lookup` and one of its column names, joined by a dot, for LookupColumn.
 
 
 <a id="nestedatt--settings"></a>
@@ -174,18 +174,53 @@ Optional:
 
 - `amortize` (Boolean) Show amortized rather than actual cost. The two are different measurements and are never mixed in one total. Read back as true exactly when `amount` is `effective`; set `amount` instead to choose list or contracted cost.
 - `amount` (String) Which cost the report sums: `billed`, `effective`, `list` or `contracted`. List and contracted count only the rows whose source states them, and the report's data names the providers left out. Set it or `amortize`, not both; left out, `amortize` decides, and with neither the report takes the workspace's default on create and keeps its own on update.
+- `change_points_ignore_weekends` (Boolean) Whether change points leave Saturdays and Sundays out of a daily report, so a workload that sleeps at weekends is no change. True needs `show_change_points`, and turning change points off turns this off with them. Left out, a new report has it off and an update keeps the report's own.
 - `compare_to_last_period` (Boolean)
 - `comparison_mode` (String) What `compare_to_last_period` compares the report with: `previousPeriod`, the period before the report's window, or `samePeriodLastYear`, the same days a year earlier (by day a calendar year back, 29 February to the 28th; by week 52 weeks back, so weekdays pair; by month and quarter twelve months back). A comparison window set in the app wins over it on the report's own range; the mode decides under every dashboard range. Left out, a new report compares with `previousPeriod` and an update keeps the report's own.
+- `forecast_by_group` (Boolean) Whether a `line` chart grouped by at least one dimension forecasts each group it draws, the remainder none, from that group's own history, so the groups need not add up to the total's forecast. True needs `show_forecast`, and turning the forecast off turns this off with it. Any other chart keeps it and draws the total's forecast. Left out, a new report has it off and an update keeps the report's own.
+- `formula` (String) What the report charts over its own cost, `A`, and its `series`, such as `(A + B) / C` or `(A - B) / B`: the letters, numbers, `+`, `-`, `*`, `/` and parentheses. A bin whose figure has no reading, such as a zero divisor, has none rather than zero. Not beside `unit_cost_metric_id`. Unset charts the report's own cost.
 - `include_credits` (Boolean)
 - `include_estimates` (Boolean) Whether the report shows the unbilled-day estimates of each source billed by the month beside its billed cost in the app, its shared links and dashboard widgets: the source's last billed month's cost per day, carried onto each later day until the next bill. The report's data read through the API stays billed cost whatever it says. Left out, a new report takes the workspace's default, on unless turned off, and an update keeps the report's own.
 - `include_refunds` (Boolean)
 - `include_tax` (Boolean)
-- `measure` (String) What the report charts: `cost`, `usage` (the consumed quantity, each unit apart) or `count` (distinct resources). A count has no `Cumulative` date bin. Defaults to `cost`.
+- `measure` (String) What the report charts: `cost`, `usage` (the consumed quantity, each unit apart) or `count` (distinct resources). A count has no `cumulative` date bin. Defaults to `cost`.
+- `series` (Attributes List) The series, at most 5, the report reads beside its own cost, which is `A`, for `formula` to name. Unset, the report has none. (see [below for nested schema](#nestedatt--settings--series))
+- `show_change_points` (Boolean) Whether the report marks where its total per period moved to a new level and stayed there, at most five, on its chart and in its data. Left out, a new report has them off and an update keeps the report's own.
 - `show_forecast` (Boolean)
 - `unit_cost_calculation` (String) How the unit cost metric is charted: `perUnit`, each bin's cost or usage over the metric's amount; `grossMargin`, revenue less cost over revenue as a fraction, on the `cost` measure and a metric whose unit is the report's currency code; or `metricValue`, the metric's own amount, on any measure. Needs `unit_cost_metric_id`. Left out, a new report charts `perUnit` and an update keeps the report's own.
 - `unit_cost_label_filter` (Attributes List) Which of the unit cost metric's values the report counts: a value counts when its label in every listed column is one of that column's values. Each `key` is a label column of the metric, listed once ignoring case, in at most 5 conditions. Needs `unit_cost_metric_id`; unset counts every value. (see [below for nested schema](#nestedatt--settings--unit_cost_label_filter))
-- `unit_cost_metric_id` (String) A `costfluent_business_metric` of the report's workspace to chart beside the report, bin by bin, as `unit_cost_calculation` says. Needs a date bin other than `Cumulative` and a measure the calculation charts. Unset charts the measure alone and returns the calculation and scale to `perUnit` and `1`.
+- `unit_cost_metric_id` (String) A `costfluent_business_metric` of the report's workspace to chart beside the report, bin by bin, as `unit_cost_calculation` says. Needs a date bin other than `cumulative` and a measure the calculation charts. Unset charts the measure alone and returns the calculation and scale to `perUnit` and `1`.
 - `unit_cost_scale` (Number) How many units of the metric a `perUnit` figure is charted per: `1`, `100`, `1000`, `1000000` or `1000000000`. Other than `1` only with `perUnit` and `unit_cost_metric_id`. Left out, a new report charts per `1` and an update keeps the report's own.
+- `unit_cost_target_max` (String) The high end of the unit cost's target band, at least `unit_cost_target_min`, in the same terms. Unset leaves the high end open.
+- `unit_cost_target_min` (String) The low end of the unit cost's target band, as a decimal string ("0.05"), in the figure's terms: a cost per `unit_cost_scale` units of the metric for `perUnit`, never below zero, or a gross margin in percent for `grossMargin`, which may be below zero. Needs `unit_cost_metric_id`; `metricValue` takes no band. Unset leaves the low end open.
+
+<a id="nestedatt--settings--series"></a>
+### Nested Schema for `settings.series`
+
+Required:
+
+- `kind` (String) `cost`, the report's window read through a filter, measure and amount of its own, optionally `shift` bins back; `metric`, a `costfluent_business_metric` of the report's workspace rolled up per bin as the metric says; or `budget`, a `costfluent_budget` of the report's workspace spread over the bins, not in an `hour` or `cumulative` report.
+- `letter` (String) The series' letter, `B` to `F`, each once.
+
+Optional:
+
+- `amount` (String) Which cost a `cost` series sums, as the report's `amount` takes it. Unset takes the report's.
+- `budget_id` (String) A `budget` series' budget, of the report's workspace. On a report grouped by the dimension the budget's lines split it by, each group reads its line.
+- `filter` (String) A `cost` series' filter, as the report's `filter` takes one: a JSON document or a query. Unset reads every cost of the workspace, whatever the report's own filter.
+- `measure` (String) What a `cost` series sums: `cost`, `usage` or `count`. Unset sums `cost`.
+- `metric_id` (String) A `metric` series' business metric, of the report's workspace.
+- `metric_label_filter` (Attributes List) Which of a `metric` series' values it counts: a value counts when its label in every listed column is one of that column's values. Unset counts every value. (see [below for nested schema](#nestedatt--settings--series--metric_label_filter))
+- `shift` (Number) How many of the report's bins back a `cost` series reads, 0 to 12, so `(A - B) / B` with `B` one bin back is the change from the bin before. Unset reads none back, and a `cumulative` report takes none.
+
+<a id="nestedatt--settings--series--metric_label_filter"></a>
+### Nested Schema for `settings.series.metric_label_filter`
+
+Required:
+
+- `key` (String) A label column of the metric, at most 100 characters.
+- `values` (List of String) The labels of that column the unit cost counts, any one of them: at most 100 different ones, each at most 100 characters.
+
+
 
 <a id="nestedatt--settings--unit_cost_label_filter"></a>
 ### Nested Schema for `settings.unit_cost_label_filter`

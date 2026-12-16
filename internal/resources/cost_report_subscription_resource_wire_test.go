@@ -640,6 +640,75 @@ func TestCostReportSubscriptionBlocksAndWeekdayRoundTripAndClear(t *testing.T) {
 	})
 }
 
+// A savings block is sent with its view, read back without a diff and imported as configured; a
+// change elsewhere sends no blocks.
+func TestCostReportSubscriptionSavingsBlockRoundTrips(t *testing.T) {
+	t.Parallel()
+	api := fakeapi.New(t)
+	subscriptionFake(api)
+	const res = "costfluent_cost_report_subscription.s"
+	const view = "svw_0000000000000000000001"
+	blocks := func(view string) string {
+		return fmt.Sprintf("  blocks = [{ kind = \"summary\" }, { kind = \"savings\", savings_view_id = %q }]\n", view)
+	}
+
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories,
+		Steps: []resource.TestStep{
+			{
+				Config: subscriptionConfig(api, blocks(view)),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(res, "blocks.1.kind", "savings"),
+					resource.TestCheckResourceAttr(res, "blocks.1.savings_view_id", view),
+					resource.TestCheckNoResourceAttr(res, "blocks.0.savings_view_id"),
+					func(*terraform.State) error {
+						create := api.LastRequest(http.MethodPost, "/v1/cost-report-subscriptions")
+						sent, _ := create.Body["blocks"].([]any)
+						if len(sent) != 2 {
+							return fmt.Errorf("create body = %s", create.Raw)
+						}
+						if savings := sent[1].(map[string]any); savings["kind"] != "savings" || savings["savingsViewId"] != view || len(savings) != 2 {
+							return fmt.Errorf("savings block = %v", savings)
+						}
+						if summary := sent[0].(map[string]any); len(summary) != 1 {
+							return fmt.Errorf("a summary block sent options: %v", summary)
+						}
+						return nil
+					},
+				),
+			},
+			{
+				Config:           subscriptionConfig(api, blocks(view)),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			},
+			{
+				Config:          subscriptionConfig(api, blocks(view)),
+				ResourceName:    res,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+				ImportStateIdFunc: func(*terraform.State) (string, error) {
+					return testWorkspace + ":" + subscriptionOnlyID(t, api), nil
+				},
+				ImportPlanChecks: resource.ImportPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}},
+			},
+			{
+				Config: subscriptionConfig(api, blocks("svw_0000000000000000000002")),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(res, "blocks.1.savings_view_id", "svw_0000000000000000000002"),
+					func(*terraform.State) error {
+						update := api.LastRequest(http.MethodPatch, "/v1/cost-report-subscriptions/"+subscriptionOnlyID(t, api))
+						sent, _ := update.Body["blocks"].([]any)
+						if len(sent) != 2 || sent[1].(map[string]any)["savingsViewId"] != "svw_0000000000000000000002" {
+							return fmt.Errorf("update body = %s", update.Raw)
+						}
+						return nil
+					},
+				),
+			},
+		},
+	})
+}
+
 // A monthly schedule moves between the n-th weekday and a day of the month, and back to the 1st
 // when neither is configured, in place.
 func TestCostReportSubscriptionMonthlyDaysMoveBetweenWeekAndDay(t *testing.T) {
@@ -724,7 +793,10 @@ func TestCostReportSubscriptionDaysAndBlocksTheAPIRefusesAreRefusedAtPlan(t *tes
 		{"weekly", "  blocks = [{ kind = \"text\" }]\n", `needs its text`},
 		{"weekly", fmt.Sprintf("  blocks = [{ kind = \"text\", text = %q }]\n", strings.Repeat("x", 1001)), `at most 1000 characters`},
 		{"weekly", "  blocks = [" + strings.Repeat(changes+", ", 4) + "]\n", `at most 3 changes blocks`},
-		{"weekly", "  blocks = [{ kind = \"savings\" }]\n", `value must be one of`},
+		{"weekly", "  blocks = [{ kind = \"savings\" }]\n", `A savings block names its saved savings view`},
+		{"weekly", "  blocks = [{ kind = \"text\", text = \"Hi\", savings_view_id = \"svw_0000000000000000000001\" }]\n", `A text block takes no savings_view_id`},
+		{"weekly", "  blocks = [{ kind = \"savings\", savings_view_id = \"flt_0000000000000000000001\" }]\n", `svw_`},
+		{"weekly", "  blocks = [{ kind = \"savings\", savings_view_id = \"svw_0000000000000000000001\", limit = 5 }]\n", `A savings block takes no limit`},
 		{"weekly", "  blocks = [{ kind = \"topGroups\", limit = 51 }]\n", `between 5 and 50`},
 		{"weekly", "  blocks = [{ kind = \"changes\", group_by = [{ dimension = \"ServiceName\" }], min_amount = \"-1\" }]\n", `non-negative decimal`},
 	}

@@ -42,7 +42,7 @@ func dashboardFake(api *fakeapi.Server) {
 				"dateBin":      "day",
 				"widgets":      []any{},
 				"tags":         []any{},
-				"context":      map[string]any{"comparisonMode": nil, "groupBy": []any{}},
+				"context":      map[string]any{"comparisonMode": nil, "groupBy": []any{}, "amount": nil},
 				"createdAt":    "2026-10-02T08:00:00Z",
 			}
 			describeDashboard(obj, body)
@@ -89,13 +89,13 @@ func describeDashboard(obj, body map[string]any) {
 	if v, ok := body["ownerId"]; ok {
 		obj["ownerId"] = v
 	}
-	// A context replaces both members whole, a member left out cleared.
+	// A context replaces every member whole, a member left out cleared.
 	if sent, ok := body["context"].(map[string]any); ok {
 		groupBy, _ := sent["groupBy"].([]any)
 		if groupBy == nil {
 			groupBy = []any{}
 		}
-		obj["context"] = map[string]any{"comparisonMode": sent["comparisonMode"], "groupBy": groupBy}
+		obj["context"] = map[string]any{"comparisonMode": sent["comparisonMode"], "groupBy": groupBy, "amount": sent["amount"]}
 	}
 }
 
@@ -1031,7 +1031,7 @@ func TestDashboardContextIsSentReplacedWholeAndClearedWhenRemoved(t *testing.T) 
 
 	grouped := "  comparison_mode = \"previousPeriod\"\n" +
 		"  group_by = [{ dimension = \"ServiceName\" }, { dimension = \"Tag\", key = \"team\" }]\n"
-	regrouped := "  comparison_mode = \"samePeriodLastYear\"\n  group_by = [{ dimension = \"region\" }]\n"
+	regrouped := "  comparison_mode = \"samePeriodLastYear\"\n  group_by = [{ dimension = \"region\" }]\n  amount = \"effective\"\n"
 
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories,
@@ -1064,9 +1064,11 @@ func TestDashboardContextIsSentReplacedWholeAndClearedWhenRemoved(t *testing.T) 
 					resource.TestCheckResourceAttr("costfluent_dashboard.d", "comparison_mode", "samePeriodLastYear"),
 					resource.TestCheckResourceAttr("costfluent_dashboard.d", "group_by.#", "1"),
 					resource.TestCheckResourceAttr("costfluent_dashboard.d", "group_by.0.dimension", "region"),
+					resource.TestCheckResourceAttr("costfluent_dashboard.d", "amount", "effective"),
 					sentContext(http.MethodPut, map[string]any{
 						"comparisonMode": "samePeriodLastYear",
 						"groupBy":        []any{map[string]any{"dimension": "region"}},
+						"amount":         "effective",
 					}),
 				),
 			},
@@ -1078,6 +1080,7 @@ func TestDashboardContextIsSentReplacedWholeAndClearedWhenRemoved(t *testing.T) 
 				Config: dashboardConfig(api, "Renamed", "  group_by = [{ dimension = \"Region\" }]\n"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "comparison_mode"),
+					resource.TestCheckNoResourceAttr("costfluent_dashboard.d", "amount"),
 					sentContext(http.MethodPut, map[string]any{"groupBy": []any{map[string]any{"dimension": "Region"}}}),
 				),
 			},
@@ -1150,7 +1153,7 @@ func TestDashboardRefusesAnInvalidComparisonOrGroupingAtPlan(t *testing.T) {
 		"comparison in lowercase": {"  comparison_mode = \"previousperiod\"\n", `value must be one of`},
 		"unknown dimension":       {"  group_by = [{ dimension = \"Colour\" }]\n", `value must be one of`},
 		"tag without a key":       {"  group_by = [{ dimension = \"Tag\" }]\n", `needs the key it groups on`},
-		"key on an unkeyed slot":  {"  group_by = [{ dimension = \"Region\", key = \"x\" }]\n", `only Tag and VirtualTag take a key`},
+		"key on an unkeyed slot":  {"  group_by = [{ dimension = \"Region\", key = \"x\" }]\n", `only\s+Tag,\s+VirtualTag\s+and\s+LookupColumn\s+take\s+a\s+key;`},
 		"slot twice":              {"  group_by = [{ dimension = \"Region\" }, { dimension = \"region\" }]\n", `repeats group_by\[0\]`},
 		"four slots": {"  group_by = [{ dimension = \"Region\" }, { dimension = \"Provider\" }, " +
 			"{ dimension = \"Sku\" }, { dimension = \"ServiceName\" }]\n", `at most 3`},

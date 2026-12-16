@@ -55,3 +55,21 @@ resource "costfluent_dashboard_widget" "notes" {
   content      = "Compute is *up* after the migration; storage should fall next month."
   position     = { x = 8, y = 0, w = 4, h = 4 }
 }
+
+resource "costfluent_budget" "cloud" {
+  workspace_id = costfluent_workspace.production.id
+  name         = "Cloud budget"
+  amount       = "10000"
+  currency     = "USD"
+  start_date   = "2026-01-01"
+}
+
+# A budget's standing this period: its spend against its amount and where it lands at this pace
+resource "costfluent_dashboard_widget" "budget" {
+  workspace_id = costfluent_workspace.production.id
+  dashboard_id = costfluent_dashboard.engineering.id
+  type         = "budget"
+  budget_id    = costfluent_budget.cloud.id
+  title        = "Cloud budget"
+  position     = { x = 8, y = 4, w = 4, h = 4 }
+}

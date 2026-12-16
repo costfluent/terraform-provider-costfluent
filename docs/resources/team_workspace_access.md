@@ -3,12 +3,12 @@
 page_title: "costfluent_team_workspace_access Resource - Costfluent"
 subcategory: ""
 description: |-
-  Manages what one team's members may do in one workspace. Needs an organization token with manageWorkspaceAccess, viewMembers, viewWorkspace and viewDashboards.
+  Manages what one team's members may do in one workspace. Needs an organization token with manageWorkspaceAccess, viewMembers, viewWorkspace, viewDashboards and viewCostReports.
 ---
 
 # costfluent_team_workspace_access (Resource)
 
-Manages what one team's members may do in one workspace. Needs an organization token with `manageWorkspaceAccess`, `viewMembers`, `viewWorkspace` and `viewDashboards`.
+Manages what one team's members may do in one workspace. Needs an organization token with `manageWorkspaceAccess`, `viewMembers`, `viewWorkspace`, `viewDashboards` and `viewCostReports`.
 
 ## Example Usage
 
@@ -48,7 +48,9 @@ resource "costfluent_team_workspace_access" "platform_production" {
 
 ### Optional
 
+- `default_cost_amount` (String) The amount the team's members' new reports open in: one of billed, effective, list or contracted; not allowed with noAccess. Remove it for the workspace's. Setting or clearing it also needs `viewCostReports`.
 - `default_dashboard_id` (String) ID of a dashboard in the workspace that the team's members open after signing in, unless they chose their own; not allowed with noAccess. Remove it to clear the default. Setting or clearing it also needs `viewDashboards`. Changing the team's default in the console shows as drift, which the next apply sets back; deleting the dashboard clears the default.
+- `default_saved_filter_id` (String) ID of a saved filter in the workspace that the team's members' new reports open narrowed by, labelled with the team; not allowed with noAccess. Remove it to clear it. Setting or clearing it also needs `viewCostReports`. A member in several teams takes the scope of the first team they joined that sets one. Deleting the saved filter is refused while a team names it.
 
 ### Read-Only
 

@@ -173,9 +173,10 @@ func TestBudgetUpgradeState_v021CarriesTheBudgetOver(t *testing.T) {
 	wantString(t, attrs, "segment_id", "seg_1")
 	wantString(t, attrs, "current_spend", "412.25")
 	wantString(t, attrs, "created_at", "2026-09-01T00:00:00Z")
-	// The cadence's start, the report scope, the channels, the unconverted spend and the history
-	// floor did not exist in v0.2.1; the next read fills in what the API keeps for the budget.
-	for _, name := range []string{"start_date", "periods", "cost_report_id", "app_ids", "state", "updated_at", "usage_unit", "unconverted", "history_floor"} {
+	// The cadence's start, the report scope, the channels, the unconverted spend, the history floor
+	// and the cost amount did not exist in v0.2.1; the next read fills in what the API keeps for the
+	// budget.
+	for _, name := range []string{"start_date", "periods", "cost_report_id", "app_ids", "state", "updated_at", "usage_unit", "unconverted", "history_floor", "cost_amount"} {
 		wantNull(t, attrs, name)
 	}
 
@@ -485,6 +486,7 @@ func TestBudgetUpgradeState_FromVersion2CarriesOn(t *testing.T) {
 	}
 	wantNull(t, attrs, "split")
 	wantNull(t, attrs, "lines")
+	wantNull(t, attrs, "cost_amount")
 	wantAlerts(t, attrs, "actual 80")
 
 	prior, planned, _ := planUpgradedBudget(t, server, upgraded, map[string]any{
@@ -580,4 +582,34 @@ func objectList(listType tftypes.Type, elements []map[string]any) []tftypes.Valu
 		values = append(values, tftypes.NewValue(objectType, attrs))
 	}
 	return values
+}
+
+// A version 3 state written before cost_amount reads it as null and plans nothing, so an unchanged
+// budget is not updated until the next refresh reads the amount it counts.
+func TestBudgetStateWithoutACostAmountPlansNothing(t *testing.T) {
+	t.Parallel()
+	raw := budgetStateJSON(map[string]any{
+		"id": "bud_1", "workspace_id": "wsp_1", "name": "Cloud", "amount": "1000", "currency": "EUR",
+		"measure": "cost", "usage_unit": nil, "start_date": "2026-10-01", "interval_count": 1,
+		"interval_unit": "month", "periods": nil, "segment_id": nil, "cost_report_id": nil,
+		"app_ids": nil, "alerts": []any{map[string]any{"threshold_percent": 80, "basis": "actual"}},
+		"current_spend": "10.00000000", "percent_used": 1, "spend_availability": "computed", "unconverted": []any{},
+		"history_floor": nil, "state": "onTrack", "status": "active", "created_at": "2026-10-01T00:00:00Z",
+		"updated_at": "2026-10-02T00:00:00Z", "split": nil, "lines": nil, "carry_on": true,
+	})
+	attrs, server, upgraded, diags := tryUpgradeBudgetFrom(t, 3, raw)
+	for _, d := range diags {
+		if d.Severity == tfprotov6.DiagnosticSeverityError {
+			t.Fatalf("upgrade failed: %s: %s", d.Summary, d.Detail)
+		}
+	}
+	wantNull(t, attrs, "cost_amount")
+
+	prior, planned, _ := planUpgradedBudget(t, server, upgraded, map[string]any{
+		"workspace_id": "wsp_1", "name": "Cloud", "amount": "1000", "currency": "EUR",
+		"alerts": []map[string]any{{"threshold_percent": 80}},
+	})
+	if diffs, err := prior.Diff(planned); err != nil || len(diffs) != 0 {
+		t.Fatalf("plan changes the stored state: %v %v", diffs, err)
+	}
 }

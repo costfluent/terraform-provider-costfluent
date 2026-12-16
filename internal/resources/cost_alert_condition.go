@@ -143,8 +143,9 @@ func costAlertGroupBySchema() schema.SingleNestedAttribute {
 			},
 			"key": schema.StringAttribute{
 				Optional: true,
-				Description: "The tag key for Tag, or the `id` of a `costfluent_virtual_tag` for VirtualTag; no other " +
-					"dimension takes one.",
+				Description: "The tag key for Tag, the `id` of a `costfluent_virtual_tag` for VirtualTag, or the `id` of a " +
+					"`costfluent_allocation_lookup` and one of its column names, joined by a dot, for LookupColumn; no " +
+					"other dimension takes one.",
 			},
 		},
 	}

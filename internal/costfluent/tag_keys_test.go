@@ -48,3 +48,26 @@ func TestListTagKeysWithoutOptionsSendsNoFilter(t *testing.T) {
 		t.Errorf("query %v, want none", q)
 	}
 }
+
+// Only the fields set are sent, so a restriction leaves the menu placement as it is, and the key comes
+// back as stored.
+func TestUpdateTagKeySendsOnlyTheFieldsSet(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"id":"tag_1","key":"env","providerKeys":["aws"],"createdAt":"2026-09-01T00:00:00Z",` +
+		`"isHidden":false,"isPreferred":true,"isRestricted":true}`})
+
+	restricted := true
+	key, err := c.UpdateTagKey(context.Background(), "tag_1", &UpdateTagKeyInput{IsRestricted: &restricted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRequest(t, (*got)[0], "PATCH", "/v1/tag-keys/tag_1")
+	if body := (*got)[0].Body; len(body) != 1 || body["isRestricted"] != true {
+		t.Fatalf("sent %v, want only isRestricted = true", body)
+	}
+	if v, sent := (*got)[0].Query["workspaceId"]; sent {
+		t.Errorf("sent workspaceId = %v to an organization write", v)
+	}
+	if !key.IsRestricted || !key.IsPreferred || key.IsHidden {
+		t.Fatalf("decoded %+v", key)
+	}
+}

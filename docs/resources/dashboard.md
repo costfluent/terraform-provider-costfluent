@@ -23,13 +23,14 @@ resource "costfluent_dashboard" "executive" {
   date_bin      = "day"
 }
 
-# Quarterly view, binned by week, every report widget compared with the quarter before, and
-# the widgets that opt in with use_dashboard_grouping broken down by team
+# Quarterly view, binned by week, every report widget compared with the quarter before and read
+# in billed cost, and the widgets that opt in with use_dashboard_grouping broken down by team
 resource "costfluent_dashboard" "engineering" {
   title           = "Engineering Costs"
   date_interval   = "lastQuarter"
   date_bin        = "week"
   comparison_mode = "previousPeriod"
+  amount          = "billed"
   group_by        = [{ dimension = "Tag", key = "team" }]
 }
 
@@ -63,8 +64,9 @@ resource "costfluent_dashboard" "production" {
 
 ### Optional
 
+- `amount` (String) The cost every CostReport widget on the dashboard reads in place of its report's: billed, effective, list or contracted. Remove it to leave each report's own amount.
 - `comparison_mode` (String) What every CostReport widget on the dashboard compares with: previousPeriod or samePeriodLastYear. A widget whose range sets a comparison_mode of its own keeps it. Remove it to leave each report's own comparison.
-- `date_bin` (String) Period each point covers: day, week, month or quarter.
+- `date_bin` (String) Period each point covers: hour, day, week, month or quarter.
 - `date_interval` (String) Window the dashboard shows, such as last30Days, last3CompleteMonths (the three whole months before this one), throughNext3Months (the first of this month to the last day of the third month after it; a widget whose report shows its forecast fills the days to come) or custom. https://docs.costfluent.com/api/dashboards lists every value.
 - `description` (String) What the dashboard is for, plain text of 1 to 500 characters. Remove it to clear the description.
 - `end_date` (String) Last day of a custom date_interval, YYYY-MM-DD; required with custom and ignored otherwise.
@@ -86,7 +88,7 @@ resource "costfluent_dashboard" "production" {
 
 Required:
 
-- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily.
+- `dimension` (String) One of Provider, ProviderName, SubAccount, ServiceName, Region, ResourceName, ChargeCategory, Tag, VirtualTag, Segment, Cluster, Namespace, BillingAccount, ServiceCategory, ServiceSubcategory, UsageUnit, ChargeClass, Tagged, ResourceId, CommitmentStatus, CommitmentType, PricingCategory, Sku, CommitmentId, Operation, ChargeDescription, ResourceType, ProductFamily, SkuId, InvoiceId, InvoiceIssuer, BillingPeriod, ResourceGroup, AvailabilityZone, ChargeFrequency, Marketplace, RegionCountry, Workload, NodePool, MachineType, MachineFamily, LookupColumn.
 
 Optional:
 

@@ -40,3 +40,28 @@ resource "costfluent_allocation_lookup" "account_owners" {
     { key = row.account, values = [row.team, row.cost_centre] }
   ]
 }
+
+# Each Google Cloud project's team, kept as a YAML file: a project the file does not name takes the
+# first pattern its ID matches.
+locals {
+  project_teams = yamldecode(file("${path.module}/project-teams.yaml"))
+}
+
+resource "costfluent_allocation_lookup" "project_teams" {
+  workspace_id = costfluent_workspace.production.id
+  name         = "Project teams"
+  key_field    = "SubAccount"
+  filter       = "costs.provider = 'gcp'"
+
+  columns = [{ name = "team", default_value = "unowned" }]
+
+  entries = [
+    for project, team in local.project_teams.projects :
+    { key = project, values = [team] }
+  ]
+
+  patterns = [
+    for rule in local.project_teams.patterns :
+    { pattern = rule.pattern, values = [rule.team] }
+  ]
+}

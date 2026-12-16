@@ -117,6 +117,9 @@ type CostAlert struct {
 	// ArchivedAt is when the alert was archived: kept, never evaluated, and out of the default
 	// list; nil while it is not.
 	ArchivedAt *time.Time `json:"archivedAt,omitempty"`
+	// Restricted is true when only the principals its access list names reach it
+	// (GetCostAlertAccess).
+	Restricted bool `json:"restricted"`
 	// Amount is the cost the alert measures, one of the Amount constants; nil reads AmountEffective.
 	Amount *string `json:"amount,omitempty"`
 	// Blocks are the breakdowns the alert's message adds after its figures, in order: top groups
@@ -236,6 +239,14 @@ type CreateCostAlertInput struct {
 	// SavedFilterID measures the alert through one of its workspace's saved filters on top of
 	// Filter; the API answers 404 for another workspace's.
 	SavedFilterID *string `json:"savedFilterId,omitempty"`
+	// Amount is the cost the alert measures, one of the Amount constants; nil measures
+	// AmountEffective. The API refuses one on tagCoverageBelow, anomaly and a commitmentCoverage
+	// condition, which measure no cost.
+	Amount *string `json:"amount,omitempty"`
+	// Blocks are the breakdowns the alert's message adds after its figures, one to three:
+	// topGroups, grouped by its own one to three groupings, and changes, which only an alert
+	// comparing two windows takes; each lists 5 to 20 rows. Nil adds none.
+	Blocks []CostReportSubscriptionBlock `json:"blocks,omitempty"`
 }
 
 // CreateCostAlert creates a new cost alert and returns it as stored
@@ -268,25 +279,29 @@ func (c *Client) CreateCostAlert(ctx context.Context, input *CreateCostAlertInpu
 // Name and Severity are stated in the message; MessageDay picks the notifying day whose message the
 // preview carries (the latest when nil) and AppKey the channel kind it is written for (email when nil).
 // SavedFilterID reads the replay through a saved filter of the workspace, as a saved alert is read.
+// Amount replays the cost the alert would measure, as CreateCostAlertInput takes it, and Blocks
+// adds the breakdowns its message would carry, read for the message's day only.
 type PreviewCostAlertInput struct {
-	WorkspaceID         string                   `json:"workspaceId"`
-	ThresholdType       string                   `json:"thresholdType"`
-	ThresholdValue      Decimal                  `json:"thresholdValue"`
-	ComparisonPeriod    *string                  `json:"comparisonPeriod,omitempty"`
-	MinimumAmount       *Decimal                 `json:"minimumAmount,omitempty"`
-	ProviderIDs         []string                 `json:"providerIds,omitempty"`
-	Filter              *string                  `json:"filter,omitempty"`
-	Days                *int                     `json:"days,omitempty"`
-	Condition           *CostAlertCondition      `json:"condition,omitempty"`
-	GroupBy             *Grouping                `json:"groupBy,omitempty"`
-	UnitCostMetricID    *string                  `json:"unitCostMetricId,omitempty"`
-	UnitCostLabelFilter []UnitCostLabelCondition `json:"unitCostLabelFilter,omitempty"`
-	UnitCostScale       *int                     `json:"unitCostScale,omitempty"`
-	Name                *string                  `json:"name,omitempty"`
-	Severity            *string                  `json:"severity,omitempty"`
-	MessageDay          *string                  `json:"messageDay,omitempty"`
-	AppKey              *string                  `json:"appKey,omitempty"`
-	SavedFilterID       *string                  `json:"savedFilterId,omitempty"`
+	WorkspaceID         string                        `json:"workspaceId"`
+	ThresholdType       string                        `json:"thresholdType"`
+	ThresholdValue      Decimal                       `json:"thresholdValue"`
+	ComparisonPeriod    *string                       `json:"comparisonPeriod,omitempty"`
+	MinimumAmount       *Decimal                      `json:"minimumAmount,omitempty"`
+	ProviderIDs         []string                      `json:"providerIds,omitempty"`
+	Filter              *string                       `json:"filter,omitempty"`
+	Days                *int                          `json:"days,omitempty"`
+	Condition           *CostAlertCondition           `json:"condition,omitempty"`
+	GroupBy             *Grouping                     `json:"groupBy,omitempty"`
+	UnitCostMetricID    *string                       `json:"unitCostMetricId,omitempty"`
+	UnitCostLabelFilter []UnitCostLabelCondition      `json:"unitCostLabelFilter,omitempty"`
+	UnitCostScale       *int                          `json:"unitCostScale,omitempty"`
+	Name                *string                       `json:"name,omitempty"`
+	Severity            *string                       `json:"severity,omitempty"`
+	MessageDay          *string                       `json:"messageDay,omitempty"`
+	AppKey              *string                       `json:"appKey,omitempty"`
+	SavedFilterID       *string                       `json:"savedFilterId,omitempty"`
+	Amount              *string                       `json:"amount,omitempty"`
+	Blocks              []CostReportSubscriptionBlock `json:"blocks,omitempty"`
 }
 
 // CostAlertPreview is the days an unsaved alert would have fired, replayed from today's cost, in
@@ -407,6 +422,12 @@ type UpdateCostAlertInput struct {
 	// ClearSavedFilter removes it, and the API refuses both together.
 	SavedFilterID    *string `json:"savedFilterId,omitempty"`
 	ClearSavedFilter bool    `json:"clearSavedFilter,omitempty"`
+	// Amount changes the cost the alert measures, one of the Amount constants; nil keeps the stored
+	// one, and AmountEffective returns it to the default.
+	Amount *string `json:"amount,omitempty"`
+	// Blocks replaces the message's breakdowns, as CreateCostAlertInput takes them; nil keeps the
+	// stored ones, and an empty slice removes them.
+	Blocks *[]CostReportSubscriptionBlock `json:"blocks,omitempty"`
 }
 
 // UpdateCostAlert updates an existing cost alert and returns it as stored

@@ -123,6 +123,28 @@ func TestQueryCostDataByUsage(t *testing.T) {
 	}
 }
 
+func TestQueryCostDataByNormalizedUsage(t *testing.T) {
+	c, got := testClient(t, stub{200, `{"links":{"self":"s"},"data":[{"date":"2026-09-01","cost":"0.00000000",
+		"currency":"EUR","dimensions":{"MachineFamily":"m5"},"quantity":80,"unit":"normalized units"}],
+		"meta":{"startDate":"2026-09-01","endDate":"2026-09-01","granularity":"day","measure":"normalizedUsage","totalRecords":1,
+		"currency":"EUR"}}`})
+
+	resp, err := c.QueryCostData(context.Background(), &CostDataQuery{
+		CostFilterOptions: CostFilterOptions{StartDate: "2026-09-01", EndDate: "2026-09-01"},
+		GroupBy:           []Grouping{{Dimension: "MachineFamily"}},
+		Measure:           MeasureNormalizedUsage,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantQuery(t, (*got)[0], "measure", "normalizedUsage")
+	row := resp.Data[0]
+	if row.Quantity == nil || *row.Quantity != 80 || row.Unit == nil || *row.Unit != "normalized units" ||
+		resp.Meta.Measure != MeasureNormalizedUsage {
+		t.Fatalf("decoded %+v", resp)
+	}
+}
+
 func TestGetCostSummary(t *testing.T) {
 	c, got := testClient(t, stub{200, `{"totalCost":"100.00000000","currency":"EUR","costChangePercent":-5,
 		"topServices":[{"serviceName":"EC2","cost":"60.00000000","percentage":60}],
@@ -402,8 +424,7 @@ func TestCommitmentDiscountPlacementsMatchTheContract(t *testing.T) {
 }
 
 func TestMeasuresMatchTheContract(t *testing.T) {
-	wantContractValues(t, "CostMeasure", []string{MeasureCost, MeasureUsage, MeasureCount},
-		contractOmission{"normalizedUsage", "the API refuses it until a release that reads it is on prod"})
+	wantContractValues(t, "CostMeasure", []string{MeasureCost, MeasureUsage, MeasureCount, MeasureNormalizedUsage})
 }
 
 func TestGranularitiesMatchTheContract(t *testing.T) {

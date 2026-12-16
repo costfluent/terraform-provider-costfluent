@@ -509,6 +509,69 @@ func TestGetBudgetDecodesUnconvertedAndHistoryFloor(t *testing.T) {
 	}
 }
 
+// A budget sends the cost amount it counts only when one is chosen, on create and on update, and
+// decodes it with the providers whose rows state no such amount; a report budget decodes none.
+func TestBudgetCostAmount(t *testing.T) {
+	c, got := testClient(t,
+		stub{201, `{"id":"bdg_1","costAmount":"contracted","amountUnstated":[]}`},
+		stub{201, `{"id":"bdg_2","costAmount":"effective","amountUnstated":[]}`},
+		stub{200, `{"id":"bdg_1","costAmount":"billed","amountUnstated":[]}`},
+		stub{200, `{"id":"bdg_1","costAmount":"billed","amountUnstated":[]}`},
+		stub{200, `{"id":"bdg_1","costAmount":"list","amountUnstated":[{"provider":"azure","cost":"42.50000000"},{"provider":"gcp","cost":null}]}`},
+		stub{200, `{"id":"bdg_3","costReportId":"crp_1","costAmount":null,"amountUnstated":[]}`},
+	)
+	ctx := context.Background()
+	amount := Decimal("1000")
+	contracted, billed := AmountContracted, AmountBilled
+
+	created, err := c.CreateBudget(ctx, &CreateBudgetInput{Name: "Cloud", Amount: &amount, Currency: "EUR", CostAmount: &contracted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CreateBudget(ctx, &CreateBudgetInput{Name: "Cloud", Amount: &amount, Currency: "EUR"}); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := c.UpdateBudget(ctx, "bdg_1", &UpdateBudgetInput{CostAmount: &billed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.UpdateBudget(ctx, "bdg_1", &UpdateBudgetInput{Amount: &amount}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := c.GetBudget(ctx, "bdg_1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := c.GetBudget(ctx, "bdg_3")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantBody(t, (*got)[0], "costAmount", "contracted")
+	if _, sent := (*got)[1].Body["costAmount"]; sent {
+		t.Errorf("a create without a cost amount sent costAmount = %v", (*got)[1].Body["costAmount"])
+	}
+	wantBody(t, (*got)[2], "costAmount", "billed")
+	if len((*got)[2].Body) != 1 {
+		t.Errorf("a cost amount change sent %v, want the cost amount alone", (*got)[2].Body)
+	}
+	if _, sent := (*got)[3].Body["costAmount"]; sent {
+		t.Errorf("an update without a cost amount sent costAmount = %v", (*got)[3].Body["costAmount"])
+	}
+	if created.CostAmount == nil || *created.CostAmount != AmountContracted ||
+		updated.CostAmount == nil || *updated.CostAmount != AmountBilled {
+		t.Errorf("decoded cost amounts %v and %v", created.CostAmount, updated.CostAmount)
+	}
+	if read.CostAmount == nil || *read.CostAmount != AmountList || len(read.AmountUnstated) != 2 ||
+		read.AmountUnstated[0].Provider != "azure" || read.AmountUnstated[0].Cost == nil || *read.AmountUnstated[0].Cost != "42.50000000" ||
+		read.AmountUnstated[1].Provider != "gcp" || read.AmountUnstated[1].Cost != nil {
+		t.Errorf("decoded %v with amountUnstated %+v, want list naming azure's 42.50 and gcp's unknown cost", read.CostAmount, read.AmountUnstated)
+	}
+	if report.CostAmount != nil || len(report.AmountUnstated) != 0 {
+		t.Errorf("a report budget decoded cost amount %v and amountUnstated %+v, want none", report.CostAmount, report.AmountUnstated)
+	}
+}
+
 func TestBudgetAlertBasesMatchTheContract(t *testing.T) {
 	wantContractValues(t, "BudgetAlertBasis", []string{BudgetAlertBasisActual, BudgetAlertBasisForecast})
 }

@@ -2,6 +2,7 @@ package resources
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/costfluent/terraform-provider-costfluent/internal/apidiag"
@@ -37,17 +38,18 @@ type AllocationLookupResource struct {
 }
 
 type AllocationLookupResourceModel struct {
-	ID          types.String                  `tfsdk:"id"`
-	WorkspaceID types.String                  `tfsdk:"workspace_id"`
-	Name        types.String                  `tfsdk:"name"`
-	KeyField    types.String                  `tfsdk:"key_field"`
-	KeyTagKey   types.String                  `tfsdk:"key_tag_key"`
-	Columns     []AllocationLookupColumnModel `tfsdk:"columns"`
-	Filter      types.String                  `tfsdk:"filter"`
-	Entries     []AllocationLookupEntryModel  `tfsdk:"entries"`
-	EntryCount  types.Int64                   `tfsdk:"entry_count"`
-	CreatedAt   types.String                  `tfsdk:"created_at"`
-	UpdatedAt   types.String                  `tfsdk:"updated_at"`
+	ID          types.String                   `tfsdk:"id"`
+	WorkspaceID types.String                   `tfsdk:"workspace_id"`
+	Name        types.String                   `tfsdk:"name"`
+	KeyField    types.String                   `tfsdk:"key_field"`
+	KeyTagKey   types.String                   `tfsdk:"key_tag_key"`
+	Columns     []AllocationLookupColumnModel  `tfsdk:"columns"`
+	Filter      types.String                   `tfsdk:"filter"`
+	Entries     []AllocationLookupEntryModel   `tfsdk:"entries"`
+	EntryCount  types.Int64                    `tfsdk:"entry_count"`
+	Patterns    []AllocationLookupPatternModel `tfsdk:"patterns"`
+	CreatedAt   types.String                   `tfsdk:"created_at"`
+	UpdatedAt   types.String                   `tfsdk:"updated_at"`
 }
 
 type AllocationLookupColumnModel struct {
@@ -63,6 +65,13 @@ type AllocationLookupEntryModel struct {
 	ValidUntil types.String   `tfsdk:"valid_until"`
 }
 
+type AllocationLookupPatternModel struct {
+	Pattern    types.String   `tfsdk:"pattern"`
+	Values     []types.String `tfsdk:"values"`
+	ValidFrom  types.String   `tfsdk:"valid_from"`
+	ValidUntil types.String   `tfsdk:"valid_until"`
+}
+
 // The API's limits on a lookup table.
 const (
 	allocationLookupMaxNameLength       = 100
@@ -71,6 +80,8 @@ const (
 	allocationLookupMaxEntries          = 10_000
 	allocationLookupMaxKeyLength        = 256
 	allocationLookupMaxValueLength      = 256
+	allocationLookupMaxPatterns         = 100
+	allocationLookupMaxPatternLength    = 256
 )
 
 // allocationLookupKeyFieldTag is the key field whose table names the tag key it looks up.
@@ -209,6 +220,44 @@ func (r *AllocationLookupResource) Schema(_ context.Context, _ resource.SchemaRe
 					},
 				},
 			},
+			"patterns": schema.ListNestedAttribute{
+				Optional: true,
+				Description: "Values for the keys no entry in force names, at most 100: such a key takes the first pattern in " +
+					"force, in this order, that matches it. The same expression may be listed twice only with dates that do " +
+					"not overlap. Terraform manages the patterns even when this is omitted, unlike the entries: omitted or " +
+					"empty, the table holds none, and a plan shows the removal of any added in the console or over the API.",
+				Validators: []validator.List{
+					listvalidator.SizeAtMost(allocationLookupMaxPatterns),
+				},
+				NestedObject: schema.NestedAttributeObject{
+					Attributes: map[string]schema.Attribute{
+						"pattern": schema.StringAttribute{
+							Required: true,
+							Description: "A regular expression in RE2 syntax, matched anywhere in the key and case-sensitive: start it " +
+								"with ^ to match from the key's first character, and with (?i) to ignore case.",
+							Validators: []validator.String{
+								validators.UTF16LengthBetween(1, allocationLookupMaxPatternLength),
+								validators.Regexp(),
+							},
+						},
+						"values": schema.ListAttribute{
+							Required:    true,
+							ElementType: types.StringType,
+							Description: "One value per column, in the columns' order.",
+						},
+						"valid_from": schema.StringAttribute{
+							Optional:    true,
+							Description: "The first day the pattern is in force, as YYYY-MM-DD; omitted for every day before its end.",
+							Validators:  date,
+						},
+						"valid_until": schema.StringAttribute{
+							Optional:    true,
+							Description: "The first day it is no longer in force, as YYYY-MM-DD; omitted for no end.",
+							Validators:  date,
+						},
+					},
+				},
+			},
 			"entry_count": schema.Int64Attribute{
 				Computed:    true,
 				Description: "How many entries the table holds, whoever manages them.",
@@ -239,6 +288,7 @@ func (r *AllocationLookupResource) Create(ctx context.Context, req resource.Crea
 		KeyTagKey:   plan.KeyTagKey.ValueStringPointer(),
 		Columns:     allocationLookupColumnsOf(plan.Columns),
 		Filter:      plan.Filter.ValueStringPointer(),
+		Patterns:    allocationLookupPatternsOf(plan.Patterns),
 	}
 	if plan.Entries != nil {
 		input.Entries = allocationLookupEntriesOf(plan.Entries)
@@ -295,13 +345,16 @@ func (r *AllocationLookupResource) Update(ctx context.Context, req resource.Upda
 	}
 
 	// The whole definition in one edit. Entries left out of the configuration are left out of the
-	// request, which keeps whatever the table holds.
+	// request, which keeps whatever the table holds; patterns are always sent, so removing them from
+	// the configuration clears them.
+	patterns := allocationLookupPatternsOf(plan.Patterns)
 	input := &costfluent.UpdateAllocationLookupInput{
 		Name:      plan.Name.ValueString(),
 		KeyField:  plan.KeyField.ValueString(),
 		KeyTagKey: plan.KeyTagKey.ValueStringPointer(),
 		Columns:   allocationLookupColumnsOf(plan.Columns),
 		Filter:    plan.Filter.ValueStringPointer(),
+		Patterns:  &patterns,
 	}
 	if plan.Entries != nil {
 		entries := allocationLookupEntriesOf(plan.Entries)
@@ -388,6 +441,23 @@ func allocationLookupEntriesOf(entries []AllocationLookupEntryModel) []costfluen
 	return out
 }
 
+func allocationLookupPatternsOf(patterns []AllocationLookupPatternModel) []costfluent.AllocationLookupPattern {
+	out := make([]costfluent.AllocationLookupPattern, 0, len(patterns))
+	for _, p := range patterns {
+		values := make([]string, 0, len(p.Values))
+		for _, v := range p.Values {
+			values = append(values, v.ValueString())
+		}
+		out = append(out, costfluent.AllocationLookupPattern{
+			Pattern:    p.Pattern.ValueString(),
+			Values:     values,
+			ValidFrom:  p.ValidFrom.ValueStringPointer(),
+			ValidUntil: p.ValidUntil.ValueStringPointer(),
+		})
+	}
+	return out
+}
+
 // ValidateConfig refuses at plan what the API would not store as written: a tag key on a table
 // keyed on anything but a tag, which it drops, and a tag table without one, which it refuses.
 func (r *AllocationLookupResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
@@ -411,7 +481,8 @@ func (r *AllocationLookupResource) ValidateConfig(ctx context.Context, req resou
 // mapAllocationLookupToModel writes the stored table into the model. The API returns the filter as
 // its JSON document, so a configured filter that means the stored one is kept as written. Entries
 // are read only while the model manages them: a configuration that leaves them out keeps them out
-// of state, whatever the table holds.
+// of state, whatever the table holds. Patterns are always read, so any the configuration does not
+// name show as a change; a table without them keeps an omitted list omitted.
 func mapAllocationLookupToModel(
 	ctx context.Context, client *costfluent.Client, lookup *costfluent.AllocationLookup, model *AllocationLookupResourceModel,
 ) diag.Diagnostics {
@@ -467,6 +538,21 @@ func mapAllocationLookupToModel(
 			})
 		}
 	}
+	if model.Patterns != nil || len(lookup.Patterns) > 0 {
+		model.Patterns = make([]AllocationLookupPatternModel, 0, len(lookup.Patterns))
+		for _, p := range lookup.Patterns {
+			values := make([]types.String, 0, len(p.Values))
+			for _, v := range p.Values {
+				values = append(values, types.StringValue(v))
+			}
+			model.Patterns = append(model.Patterns, AllocationLookupPatternModel{
+				Pattern:    types.StringValue(p.Pattern),
+				Values:     values,
+				ValidFrom:  types.StringPointerValue(p.ValidFrom),
+				ValidUntil: types.StringPointerValue(p.ValidUntil),
+			})
+		}
+	}
 	return diags
 }
 
@@ -476,7 +562,8 @@ func allocationLookupModelsEqual(a, b AllocationLookupResourceModel) bool {
 	if !a.ID.Equal(b.ID) || !a.WorkspaceID.Equal(b.WorkspaceID) || !a.Name.Equal(b.Name) || !a.KeyField.Equal(b.KeyField) ||
 		!a.KeyTagKey.Equal(b.KeyTagKey) || !a.Filter.Equal(b.Filter) || !a.EntryCount.Equal(b.EntryCount) ||
 		!a.CreatedAt.Equal(b.CreatedAt) || !a.UpdatedAt.Equal(b.UpdatedAt) ||
-		len(a.Columns) != len(b.Columns) || len(a.Entries) != len(b.Entries) || (a.Entries == nil) != (b.Entries == nil) {
+		len(a.Columns) != len(b.Columns) || len(a.Entries) != len(b.Entries) || (a.Entries == nil) != (b.Entries == nil) ||
+		(a.Patterns == nil) != (b.Patterns == nil) {
 		return false
 	}
 	for i := range a.Columns {
@@ -486,14 +573,13 @@ func allocationLookupModelsEqual(a, b AllocationLookupResourceModel) bool {
 	}
 	for i := range a.Entries {
 		x, y := a.Entries[i], b.Entries[i]
-		if !x.Key.Equal(y.Key) || !x.ValidFrom.Equal(y.ValidFrom) || !x.ValidUntil.Equal(y.ValidUntil) || len(x.Values) != len(y.Values) {
+		if !x.Key.Equal(y.Key) || !x.ValidFrom.Equal(y.ValidFrom) || !x.ValidUntil.Equal(y.ValidUntil) ||
+			!slices.Equal(x.Values, y.Values) {
 			return false
 		}
-		for j := range x.Values {
-			if !x.Values[j].Equal(y.Values[j]) {
-				return false
-			}
-		}
 	}
-	return true
+	return slices.EqualFunc(a.Patterns, b.Patterns, func(x, y AllocationLookupPatternModel) bool {
+		return x.Pattern.Equal(y.Pattern) && x.ValidFrom.Equal(y.ValidFrom) && x.ValidUntil.Equal(y.ValidUntil) &&
+			slices.Equal(x.Values, y.Values)
+	})
 }
